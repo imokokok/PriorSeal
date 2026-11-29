@@ -11,6 +11,8 @@ type CheckCommand = 'check' | 'other'
 type Reservation = 'reserved' | 'duplicate' | 'in_progress' | 'rate_limited'
 const EVIDENCE_RETENTION_SECONDS = 30 * 86_400
 const MAX_SOURCE_EVIDENCE_RECORDS = 100
+const EVENT_MARKET_PAGE_SIZE = 8
+type EventMarketOption = { id: string; slug: string; question: string; label: string }
 export const SPONSORED_TRIAL_MONTHLY_CREDIT_CAP = 200
 export const MAX_SCENARIO_REQUESTS_PER_HOUR = 60
 export const MAX_SCENARIO_REQUESTS_PER_DAY = 500
@@ -74,6 +76,12 @@ export class TelegramBotState extends DurableObject<Env> {
         expires_at INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0
       )`)
       ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS market_selections_expiry ON market_selections(expires_at)')
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS event_market_selections (
+        token TEXT PRIMARY KEY, telegram_user_id TEXT NOT NULL, event_slug TEXT NOT NULL,
+        event_title TEXT NOT NULL, markets_json TEXT NOT NULL, expires_at INTEGER NOT NULL,
+        consumed INTEGER NOT NULL DEFAULT 0
+      )`)
+      ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS event_market_selections_expiry ON event_market_selections(expires_at)')
       ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS scenario_quotes (
         token TEXT PRIMARY KEY, telegram_user_id TEXT NOT NULL, scenario TEXT NOT NULL,
         request_json TEXT NOT NULL, quoted_cost INTEGER NOT NULL, expires_at INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0
@@ -372,6 +380,83 @@ export class TelegramBotState extends DurableObject<Env> {
     if (!Array.isArray(outcomes) || outcomes.length !== 2 || outcomes.some((value) => typeof value !== 'string')) return null
     sql.exec('UPDATE market_selections SET consumed = 1 WHERE token = ? AND consumed = 0', token)
     return { marketId: row.market_id, marketSlug: row.market_slug, question: row.question, outcome: outcomes[outcomeIndex] as string }
+  }
+
+  createEventMarketSelection(
+    token: string,
+    telegramUserId: number,
+    eventSlug: string,
+    eventTitle: string,
+    markets: EventMarketOption[],
+    expiresAt: number,
+    now: number,
+  ): void {
+    if (!/^[a-f0-9]{24}$/.test(token) || !Number.isSafeInteger(telegramUserId) || telegramUserId <= 0 ||
+        !/^[a-z0-9][a-z0-9_-]{1,199}$/i.test(eventSlug) || !eventTitle.trim() || eventTitle.length > 2_000 ||
+        markets.length < 2 || markets.length > 500 ||
+        markets.some((market) => !/^[0-9]{1,100}$/.test(market.id) || !/^[a-z0-9][a-z0-9_-]{1,199}$/i.test(market.slug) ||
+          !market.question.trim() || market.question.length > 2_000 || !market.label.trim() || market.label.length > 240) ||
+        new TextEncoder().encode(JSON.stringify(markets)).byteLength > 256 * 1024 ||
+        !Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt > now + 600) {
+      throw new TypeError('Invalid Polymarket event selection')
+    }
+    const sql = this.ctx.storage.sql
+    sql.exec('DELETE FROM event_market_selections WHERE expires_at <= ?', now)
+    sql.exec(
+      'INSERT INTO event_market_selections(token, telegram_user_id, event_slug, event_title, markets_json, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
+      token, String(telegramUserId), eventSlug, eventTitle, JSON.stringify(markets), expiresAt,
+    )
+  }
+
+  getEventMarketSelectionPage(token: string, telegramUserId: number, page: number, now: number): {
+    eventSlug: string; eventTitle: string; page: number; pageCount: number; markets: EventMarketOption[]
+  } | null {
+    if (!Number.isSafeInteger(page) || page < 0) return null
+    const row = this.ctx.storage.sql.exec<{
+      event_slug: string; event_title: string; markets_json: string; expires_at: number; consumed: number
+    }>(
+      'SELECT event_slug, event_title, markets_json, expires_at, consumed FROM event_market_selections WHERE token = ? AND telegram_user_id = ? LIMIT 1',
+      token, String(telegramUserId),
+    ).toArray()[0]
+    if (!row || row.expires_at <= now || row.consumed !== 0) return null
+    let parsed: unknown
+    try { parsed = JSON.parse(row.markets_json) as unknown } catch { return null }
+    if (!Array.isArray(parsed) || parsed.length < 2 || parsed.length > 500 || parsed.some((item) =>
+      !item || typeof item !== 'object' || Array.isArray(item) ||
+      typeof item.id !== 'string' || !/^[0-9]{1,100}$/.test(item.id) ||
+      typeof item.slug !== 'string' || !/^[a-z0-9][a-z0-9_-]{1,199}$/i.test(item.slug) ||
+      typeof item.question !== 'string' || !item.question.trim() || item.question.length > 2_000 ||
+      typeof item.label !== 'string' || !item.label.trim() || item.label.length > 240)) return null
+    const options = parsed as EventMarketOption[]
+    const pageCount = Math.ceil(options.length / EVENT_MARKET_PAGE_SIZE)
+    if (page >= pageCount) return null
+    return {
+      eventSlug: row.event_slug,
+      eventTitle: row.event_title,
+      page,
+      pageCount,
+      markets: options.slice(page * EVENT_MARKET_PAGE_SIZE, (page + 1) * EVENT_MARKET_PAGE_SIZE),
+    }
+  }
+
+  consumeEventMarketSelection(token: string, telegramUserId: number, page: number, index: number, now: number): EventMarketOption | null {
+    if (!Number.isSafeInteger(page) || page < 0 || !Number.isSafeInteger(index) || index < 0 || index >= EVENT_MARKET_PAGE_SIZE) return null
+    const row = this.ctx.storage.sql.exec<{ markets_json: string; expires_at: number; consumed: number }>(
+      'SELECT markets_json, expires_at, consumed FROM event_market_selections WHERE token = ? AND telegram_user_id = ? LIMIT 1',
+      token, String(telegramUserId),
+    ).toArray()[0]
+    if (!row || row.expires_at <= now || row.consumed !== 0) return null
+    let parsed: unknown
+    try { parsed = JSON.parse(row.markets_json) as unknown } catch { return null }
+    if (!Array.isArray(parsed) || parsed.length < 2 || parsed.length > 500) return null
+    const option = parsed[page * EVENT_MARKET_PAGE_SIZE + index]
+    if (!option || typeof option !== 'object' || Array.isArray(option) ||
+        typeof option.id !== 'string' || !/^[0-9]{1,100}$/.test(option.id) ||
+        typeof option.slug !== 'string' || !/^[a-z0-9][a-z0-9_-]{1,199}$/i.test(option.slug) ||
+        typeof option.question !== 'string' || !option.question.trim() || option.question.length > 2_000 ||
+        typeof option.label !== 'string' || !option.label.trim() || option.label.length > 240) return null
+    this.ctx.storage.sql.exec('UPDATE event_market_selections SET consumed = 1 WHERE token = ? AND consumed = 0', token)
+    return option as EventMarketOption
   }
 
   createScenarioQuote(token: string, telegramUserId: number, scenario: string, requestJson: string, cost: number, expiresAt: number, now: number): void {
