@@ -11,7 +11,6 @@ function lazyPage<K extends string>(load: () => Promise<Record<K, ComponentType>
 const PrivacyPage = lazyPage(() => import('./pages/PrivacyPage'), 'PrivacyPage')
 const PublicTermsPage = lazyPage(() => import('./pages/PublicTermsPage'), 'PublicTermsPage')
 const SupportPage = lazyPage(() => import('./pages/SupportPage'), 'SupportPage')
-const TelegramScenarioMiniAppPage = lazyPage(() => import('./pages/TelegramScenarioMiniAppPage'), 'TelegramScenarioMiniAppPage')
 const McpPage = lazyPage(() => import('./pages/McpPage'), 'McpPage')
 const MonadProofPage = lazyPage(() => import('./pages/MonadProofPage'), 'MonadProofPage')
 const TransactionRecoveryDemoPage = lazyPage(() => import('./pages/TransactionRecoveryDemoPage'), 'TransactionRecoveryDemoPage')
@@ -101,5 +100,5 @@ function RouteFallback() {
 }
 
 export default function RootApp() {
-  return <BrowserRouter><a className="skip-link" href="#main-content">Skip to main content</a><ScrollManager /><RouteAccessibility /><Suspense fallback={<RouteFallback />}><Routes><Route path="/" element={<LandingPage />} /><Route path="/solutions" element={<SolutionsPage />} /><Route path="/capabilities" element={<CapabilitiesPage />} /><Route path="/proof-cases" element={<MonadProofPage />} /><Route path="/demo/transaction-recovery" element={<TransactionRecoveryDemoPage />} /><Route path="/monad" element={<Navigate replace to="/proof-cases" />} /><Route path="/integrations/mcp" element={<McpPage />} /><Route path="/privacy" element={<PrivacyPage />} /><Route path="/terms" element={<PublicTermsPage />} /><Route path="/support" element={<SupportPage />} /><Route path="/telegram/scenarios" element={<TelegramScenarioMiniAppPage />} /><Route path="/app/*" element={<Console />} /><Route path="*" element={<PublicNotFoundPage />} /></Routes></Suspense><PrivacyPreferences /></BrowserRouter>
+  return <BrowserRouter><a className="skip-link" href="#main-content">Skip to main content</a><ScrollManager /><RouteAccessibility /><Suspense fallback={<RouteFallback />}><Routes><Route path="/" element={<LandingPage />} /><Route path="/solutions" element={<SolutionsPage />} /><Route path="/capabilities" element={<CapabilitiesPage />} /><Route path="/proof-cases" element={<MonadProofPage />} /><Route path="/demo/transaction-recovery" element={<TransactionRecoveryDemoPage />} /><Route path="/monad" element={<Navigate replace to="/proof-cases" />} /><Route path="/integrations/mcp" element={<McpPage />} /><Route path="/privacy" element={<PrivacyPage />} /><Route path="/terms" element={<PublicTermsPage />} /><Route path="/support" element={<SupportPage />} /><Route path="/app/*" element={<Console />} /><Route path="*" element={<PublicNotFoundPage />} /></Routes></Suspense><PrivacyPreferences /></BrowserRouter>
 }
