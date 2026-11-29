@@ -68,6 +68,13 @@ jobs:
           fi
           npm run worker:deploy
 
+      - name: Verify public MCP protocol compatibility
+        id: mcp-compatibility
+        if: steps.release-current.outputs.current == 'true'
+        env:
+          PRIORSEAL_BASE_URL: https://priorseal.xyz
+        run: npm run mcp:compatibility:check
+
       - name: Verify production with read-only smoke
         id: read-only-smoke
         if: steps.release-current.outputs.current == 'true'
@@ -76,6 +83,45 @@ jobs:
           PRIORSEAL_EXPECTED_VERSION: ${{ github.event.workflow_run.head_sha }}
         run: npm run production:smoke -- --read-only
 
+      - name: Finalize production release manifest
+        if: always()
+        env:
+          RELEASE_MANIFEST_PATH: ${{ runner.temp }}/priorseal-release-${{ github.run_id }}-${{ github.run_attempt }}.json
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+          RELEASE_TREE_SHA: ${{ github.event.workflow_run.head_sha }}
+          CI_RUN_ID: ${{ github.event.workflow_run.id }}
+          DEPLOY_RUN_ID: ${{ github.run_id }}
+          RELEASE_CURRENT: ${{ steps.release-current.outputs.current }}
+          WORKER_VERSION_ID: ${{ steps.worker-deploy.outputs.worker_version_id }}
+          WORKER_VERSION_NUMBER: ${{ steps.worker-deploy.outputs.worker_version_number }}
+          DEPLOY_OUTCOME: ${{ steps.worker-deploy.outcome }}
+          MCP_OUTCOME: ${{ steps.mcp-compatibility.outcome }}
+          SMOKE_OUTCOME: ${{ steps.read-only-smoke.outcome }}
+        run: |
+          node <<'NODE'
+          const { writeFileSync } = require('node:fs');
+          const { execFileSync } = require('node:child_process');
+          const valueOrNull = (value) => value ? value : null;
+          const treeSha = execFileSync('git', ['rev-parse', `${process.env.RELEASE_TREE_SHA}^{tree}`], { encoding: 'utf8' }).trim();
+          const manifest = {
+            schema: 'priorseal.production-release.v1',
+            createdAt: new Date().toISOString(),
+            repository: process.env.GITHUB_REPOSITORY,
+            sourceCiRunId: process.env.CI_RUN_ID,
+            deployRunId: process.env.DEPLOY_RUN_ID,
+            commitSha: process.env.RELEASE_SHA,
+            treeSha,
+            releaseCurrent: process.env.RELEASE_CURRENT === 'true',
+            workerVersionId: valueOrNull(process.env.WORKER_VERSION_ID),
+            workerVersionNumber: valueOrNull(process.env.WORKER_VERSION_NUMBER),
+            workerTrafficPercent: process.env.WORKER_VERSION_ID ? 100 : null,
+            deployOutcome: valueOrNull(process.env.DEPLOY_OUTCOME),
+            mcpCompatibilityOutcome: valueOrNull(process.env.MCP_OUTCOME),
+            readOnlySmokeOutcome: valueOrNull(process.env.SMOKE_OUTCOME),
+          };
+          writeFileSync(process.env.RELEASE_MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
+          NODE
+
       - name: Record release evidence
         if: always()
         env:
@@ -83,7 +129,9 @@ jobs:
           CI_RUN_ID: ${{ github.event.workflow_run.id }}
           DEPLOY_RUN_ID: ${{ github.run_id }}
           RELEASE_CURRENT: ${{ steps.release-current.outputs.current }}
+          WORKER_VERSION_ID: ${{ steps.worker-deploy.outputs.worker_version_id }}
           DEPLOY_OUTCOME: ${{ steps.worker-deploy.outcome }}
+          MCP_OUTCOME: ${{ steps.mcp-compatibility.outcome }}
           SMOKE_OUTCOME: ${{ steps.read-only-smoke.outcome }}
         run: |
           {
@@ -94,9 +142,20 @@ jobs:
             echo "- Deploy run: [$DEPLOY_RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$DEPLOY_RUN_ID)"
             if [[ "$RELEASE_CURRENT" != "true" ]]; then
               echo "- Release result: skipped because a newer main commit superseded this run"
-            elif [[ "$DEPLOY_OUTCOME" == "success" && "$SMOKE_OUTCOME" == "success" ]]; then
-              echo "- Post-deploy check: read-only GET smoke passed; no synthetic authorization rows written"
+            elif [[ "$DEPLOY_OUTCOME" == "success" && "$MCP_OUTCOME" == "success" && "$SMOKE_OUTCOME" == "success" ]]; then
+              echo "- Worker version: \`${WORKER_VERSION_ID:-unknown}\`"
+              echo "- Post-deploy checks: MCP protocol compatibility and read-only GET smoke passed; no synthetic authorization rows written"
+              echo "- Structured release manifest: attached as a same-run artifact"
             else
-              echo "- Release result: deploy=${DEPLOY_OUTCOME:-not-run}, read-only-smoke=${SMOKE_OUTCOME:-not-run}"
+              echo "- Release result: deploy=${DEPLOY_OUTCOME:-not-run}, mcp=${MCP_OUTCOME:-not-run}, read-only-smoke=${SMOKE_OUTCOME:-not-run}"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Retain structured release manifest
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: priorseal-production-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/priorseal-release-${{ github.run_id }}-${{ github.run_attempt }}.json
+          if-no-files-found: error
+          retention-days: 90

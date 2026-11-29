@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
+import { appendFileSync } from 'node:fs';
 
 type WorkerVersion = {
   id: string;
@@ -66,6 +67,9 @@ if (status !== 0) {
         if (!activeDeployment) throw new Error(`Cloudflare Worker version ${version.number} is not deployed at 100%`);
 
         console.log(`Verified uploaded Cloudflare Worker version ${version.number} (${version.id}) at 100% with Git SHA ${revision}`);
+        if (process.env.GITHUB_OUTPUT) {
+          appendFileSync(process.env.GITHUB_OUTPUT, `worker_version_id=${version.id}\nworker_version_number=${version.number}\n`);
+        }
         return;
       } catch (error) {
         lastError = error;
