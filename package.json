@@ -146,7 +146,7 @@
     "@biomejs/biome": "^2.6.8",
     "@electric-sql/pglite": "^0.5.17",
     "@playwright/test": "^1.65.1",
-    "@types/node": "^26.6.6",
+    "@types/node": "^22.20.7",
     "@types/pg": "^8.23.1",
     "@x402/evm": "^2.32.0",
     "@x402/fetch": "^2.32.0",
