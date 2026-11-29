@@ -1,9 +1,7 @@
 name: Production deploy
 
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
+  push:
     branches: [main]
 
 concurrency:
@@ -16,18 +14,20 @@ permissions:
 jobs:
   deploy:
     name: Deploy verified main to Cloudflare
-    if: >-
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_branch == 'main'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      checks: read
+      pull-requests: read
     environment: Production
     timeout-minutes: 30
     steps:
-      - name: Check out the exact successful CI commit
+      - name: Check out the exact merged main commit
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
 
       - name: Set up Node.js
@@ -39,7 +39,7 @@ jobs:
       - name: Confirm this is still the current main commit
         id: release-current
         env:
-          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+          RELEASE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           main_sha="$(git ls-remote origin refs/heads/main | cut -f1)"
@@ -57,6 +57,13 @@ jobs:
           npm ci --prefix examples/aps-priorseal-decision-binding-v1 --ignore-scripts
           npm run sdk:build
           npm run core:build:operations
+
+      - name: Verify merged PR checks and tested tree
+        id: verify-pr
+        if: steps.release-current.outputs.current == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node --import tsx scripts/verify-merged-pr-checks.mts
 
       - name: Deploy and verify the exact Worker version
         id: worker-deploy
@@ -78,7 +85,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+          RELEASE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           if [[ -z "$CLOUDFLARE_API_TOKEN" || -z "$CLOUDFLARE_ACCOUNT_ID" ]]; then
@@ -138,7 +145,7 @@ jobs:
         if: steps.release-current.outputs.current == 'true'
         env:
           PRIORSEAL_BASE_URL: https://priorseal.xyz
-          PRIORSEAL_EXPECTED_VERSION: ${{ github.event.workflow_run.head_sha }}
+          PRIORSEAL_EXPECTED_VERSION: ${{ github.sha }}
         run: |
           set -uo pipefail
           attempt=1
@@ -174,7 +181,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           PRIORSEAL_BASE_URL: https://priorseal.xyz
-          PRIORSEAL_EXPECTED_VERSION: ${{ github.event.workflow_run.head_sha }}
+          PRIORSEAL_EXPECTED_VERSION: ${{ github.sha }}
           PRIORSEAL_DEPLOYED_WORKER_VERSION_ID: ${{ steps.worker-deploy.outputs.worker_version_id }}
           PRIORSEAL_PREVIOUS_WORKER_VERSION_ID: ${{ steps.worker-deploy.outputs.previous_worker_version_id }}
           PRIORSEAL_PREVIOUS_RELEASE_SHA: ${{ steps.worker-deploy.outputs.previous_release_sha }}
@@ -184,9 +191,12 @@ jobs:
         if: always()
         env:
           RELEASE_MANIFEST_PATH: ${{ runner.temp }}/priorseal-release-${{ github.run_id }}-${{ github.run_attempt }}.json
-          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
-          RELEASE_TREE_SHA: ${{ github.event.workflow_run.head_sha }}
-          CI_RUN_ID: ${{ github.event.workflow_run.id }}
+          RELEASE_SHA: ${{ github.sha }}
+          RELEASE_TREE_SHA: ${{ github.sha }}
+          CI_RUN_ID: ${{ steps.verify-pr.outputs.ci_run_id }}
+          VERIFIED_PR_NUMBER: ${{ steps.verify-pr.outputs.pr_number }}
+          VERIFIED_PR_HEAD_SHA: ${{ steps.verify-pr.outputs.pr_head_sha }}
+          VERIFIED_TREE_SHA: ${{ steps.verify-pr.outputs.tree_sha }}
           DEPLOY_RUN_ID: ${{ github.run_id }}
           RELEASE_CURRENT: ${{ steps.release-current.outputs.current }}
           WORKER_VERSION_ID: ${{ steps.worker-deploy.outputs.worker_version_id }}
@@ -215,9 +225,12 @@ jobs:
             createdAt: new Date().toISOString(),
             repository: process.env.GITHUB_REPOSITORY,
             sourceCiRunId: process.env.CI_RUN_ID,
+            sourcePrNumber: process.env.VERIFIED_PR_NUMBER ? Number(process.env.VERIFIED_PR_NUMBER) : null,
+            sourcePrHeadSha: valueOrNull(process.env.VERIFIED_PR_HEAD_SHA),
             deployRunId: process.env.DEPLOY_RUN_ID,
             commitSha: process.env.RELEASE_SHA,
             treeSha,
+            verifiedTreeSha: valueOrNull(process.env.VERIFIED_TREE_SHA),
             releaseCurrent: process.env.RELEASE_CURRENT === 'true',
             workerVersionId: valueOrNull(process.env.WORKER_VERSION_ID),
             workerVersionNumber: valueOrNull(process.env.WORKER_VERSION_NUMBER),
@@ -243,8 +256,8 @@ jobs:
       - name: Record release evidence
         if: always()
         env:
-          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
-          CI_RUN_ID: ${{ github.event.workflow_run.id }}
+          RELEASE_SHA: ${{ github.sha }}
+          CI_RUN_ID: ${{ steps.verify-pr.outputs.ci_run_id }}
           DEPLOY_RUN_ID: ${{ github.run_id }}
           RELEASE_CURRENT: ${{ steps.release-current.outputs.current }}
           WORKER_VERSION_ID: ${{ steps.worker-deploy.outputs.worker_version_id }}
