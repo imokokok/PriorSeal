@@ -52,6 +52,7 @@ const onDemandToolSources = [
   "scripts/verify-interai-d8-03-identity-preflight.mts"
 ].map((path) => join(projectRoot, path));
 const onDemandOperationSources = [
+  "scripts/verify-merged-pr-checks.mts",
   "scripts/auto-rollback-cloudflare.mts",
   "scripts/erc4337-pilot-doctor.mts",
   "scripts/erc4337-eip7702-doctor.mts",
