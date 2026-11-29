@@ -67,4 +67,4 @@ The closed Base lending Mini App and old perp/swap artifact importer show a stag
 
 ## Data handling
 
-The Durable Object deduplicates Telegram updates, enforces per-chat request limits, caps the sponsored sample at one successful assessment per Telegram account, and retains previously collected signed Polymarket evidence for at most 30 days. New evidence collection is paused during this pilot. It does not store message text, usernames, or user wallet secrets. Logs may include bounded failure codes, never payloads, credentials, link challenges, or API keys.
+The Durable Object deduplicates Telegram updates, enforces per-chat request limits, caps the sponsored sample at one successful assessment per Telegram account, and retains previously collected signed Polymarket evidence for at most 30 days. New evidence collection requires a linked Insight account, explicit confirmation, and reviewed BLS market bindings; each successful signed record is billed to the user and retained for at most 30 days. It does not store message text, usernames, or user wallet secrets. Logs may include bounded failure codes, never payloads, credentials, link challenges, or API keys.

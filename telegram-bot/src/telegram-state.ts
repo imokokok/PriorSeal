@@ -87,6 +87,11 @@ export class TelegramBotState extends DurableObject<Env> {
         request_json TEXT NOT NULL, quoted_cost INTEGER NOT NULL, expires_at INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0
       )`)
       ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS scenario_quotes_expiry ON scenario_quotes(expires_at)')
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS evidence_quotes (
+        token TEXT PRIMARY KEY, telegram_user_id TEXT NOT NULL, market_id TEXT NOT NULL,
+        quoted_cost INTEGER NOT NULL, expires_at INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0
+      )`)
+      ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS evidence_quotes_expiry ON evidence_quotes(expires_at)')
       ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS user_preferences (
         telegram_user_id TEXT PRIMARY KEY, locale TEXT NOT NULL CHECK (locale IN ('en', 'zh'))
       )`)
@@ -487,6 +492,30 @@ export class TelegramBotState extends DurableObject<Env> {
   clearScenarioQuotes(telegramUserId: number): void {
     if (!Number.isSafeInteger(telegramUserId) || telegramUserId <= 0) throw new TypeError('Invalid Telegram user id')
     this.ctx.storage.sql.exec('DELETE FROM scenario_quotes WHERE telegram_user_id = ?', String(telegramUserId))
+  }
+
+  createEvidenceQuote(token: string, telegramUserId: number, marketId: string, cost: number, expiresAt: number, now: number): void {
+    if (!/^[a-f0-9]{24}$/.test(token) || !Number.isSafeInteger(telegramUserId) || telegramUserId <= 0 ||
+        !/^[a-z0-9][a-z0-9_-]{0,99}$/i.test(marketId) || !Number.isSafeInteger(cost) || cost <= 0 ||
+        !Number.isSafeInteger(now) || !Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt > now + 7 * 86_400) {
+      throw new TypeError('Invalid Telegram source-evidence quote')
+    }
+    const sql = this.ctx.storage.sql
+    sql.exec('DELETE FROM evidence_quotes WHERE expires_at <= ?', now)
+    sql.exec('INSERT INTO evidence_quotes(token, telegram_user_id, market_id, quoted_cost, expires_at) VALUES (?, ?, ?, ?, ?)',
+      token, String(telegramUserId), marketId, cost, expiresAt)
+  }
+
+  consumeEvidenceQuote(token: string, telegramUserId: number, now: number): { marketId: string; cost: number } | null {
+    const sql = this.ctx.storage.sql
+    const row = sql.exec<{ market_id: string; quoted_cost: number; expires_at: number; consumed: number }>(
+      'SELECT market_id, quoted_cost, expires_at, consumed FROM evidence_quotes WHERE token = ? AND telegram_user_id = ? LIMIT 1',
+      token, String(telegramUserId),
+    ).toArray()[0]
+    if (!row || row.expires_at <= now || row.consumed !== 0 || !/^[a-z0-9][a-z0-9_-]{0,99}$/i.test(row.market_id) ||
+        !Number.isSafeInteger(row.quoted_cost) || row.quoted_cost <= 0) return null
+    sql.exec('UPDATE evidence_quotes SET consumed = 1 WHERE token = ? AND consumed = 0', token)
+    return { marketId: row.market_id, cost: row.quoted_cost }
   }
 
   recordPolymarketLatency(durationMs: number, now: number): void {
