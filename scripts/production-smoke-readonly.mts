@@ -91,7 +91,12 @@ export async function runReadOnlySmoke({ env = process.env, fetcher = fetch, log
 
   const htmlPath = env.PRIORSEAL_EXPECTED_HTML_FILE ?? fileURLToPath(new URL('../web/dist/index.html', import.meta.url));
   const localHtml = await readFile(htmlPath, 'utf8');
-  const entry = localHtml.match(/<script\b[^>]*src=["']([^"']+)["'][^>]*>/i)?.[1];
+  const entry = [...localHtml.matchAll(/<script\b([^>]*)>/gi)]
+    .map(([, attributes]) => {
+      const type = attributes.match(/\btype=["']([^"']+)["']/i)?.[1];
+      return type === 'module' ? attributes.match(/\bsrc=["']([^"']+)["']/i)?.[1] : undefined;
+    })
+    .find((value) => value !== undefined);
   if (!entry?.startsWith('/assets/') || !entry.endsWith('.js')) throw new Error('Build the current console before checking its deployed asset identity');
   const pagePaths = ['/', '/integrations/mcp', '/app', '/app/intents/exact-call', '/app/verify', '/app/archive', '/app/quickstart'];
   for (const path of pagePaths) {
