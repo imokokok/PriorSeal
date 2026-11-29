@@ -199,6 +199,7 @@ async function answerTelegramCallback(env: Env, callbackQueryId: string, text?: 
 function assessmentMenu(): Record<string, unknown> {
   return { inline_keyboard: [
     [{ text: 'Assess Polymarket', callback_data: 'market:generic:menu' }, { text: 'Assess Base lending', callback_data: 'scene:lending' }],
+    [{ text: 'Explore Polymarket events', url: 'https://www.oracleinsight.xyz/polymarket/markets' }, { text: 'View positions', url: 'https://www.oracleinsight.xyz/polymarket' }],
     [{ text: 'Assess Hyperliquid perps', callback_data: 'scene:perp' }, { text: 'Assess DEX swap', callback_data: 'scene:swap' }],
     [{ text: 'Link Insight account', callback_data: 'account:link' }, { text: 'Credits & account', callback_data: 'account:status' }],
     [{ text: '🌐 中文', callback_data: 'language:zh' }],
@@ -209,6 +210,7 @@ function localizedMenu(locale: 'en' | 'zh'): Record<string, unknown> {
   if (locale === 'en') return assessmentMenu()
   return { inline_keyboard: [
     [{ text: '评估 Polymarket', callback_data: 'market:generic:menu' }, { text: '评估 Base 借贷', callback_data: 'scene:lending' }],
+    [{ text: '浏览 Polymarket 事件', url: 'https://www.oracleinsight.xyz/polymarket/markets' }, { text: '查看持仓', url: 'https://www.oracleinsight.xyz/polymarket' }],
     [{ text: '评估 Hyperliquid 永续', callback_data: 'scene:perp' }, { text: '评估 DEX Swap', callback_data: 'scene:swap' }],
     [{ text: '绑定 Insight 账户', callback_data: 'account:link' }, { text: '积分与账户', callback_data: 'account:status' }],
     [{ text: '🌐 English', callback_data: 'language:en' }],
