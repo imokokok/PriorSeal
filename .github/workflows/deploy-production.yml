@@ -52,7 +52,9 @@ jobs:
 
       - name: Install locked dependencies
         if: steps.release-current.outputs.current == 'true'
-        run: npm ci
+        run: |
+          npm ci
+          npm ci --prefix examples/aps-priorseal-decision-binding-v1 --ignore-scripts
 
       - name: Deploy and verify the exact Worker version
         id: worker-deploy
