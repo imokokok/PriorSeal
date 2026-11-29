@@ -13,7 +13,14 @@ import {
   quoteExpiryMs,
   USER_REVIEW_WINDOW_MS,
 } from './assessment-window.js'
-import { fetchMarketReference, fetchPolymarketMarketChoice, type MarketReference } from './market-data.js'
+import {
+  fetchMarketReference,
+  fetchPolymarketEventChoice,
+  fetchPolymarketMarketChoice,
+  type MarketReference,
+  type PolymarketEventChoice,
+  type PolymarketEventMarketChoice,
+} from './market-data.js'
 import { createInsightFetcher } from './insight-fetch.js'
 import {
   MAX_SCENARIO_REQUESTS_PER_DAY,
@@ -41,6 +48,7 @@ type TelegramCallbackQuery = { id: string; from: { id: number; language_code?: s
 type TelegramUpdate = { update_id: number; message?: TelegramMessage; callback_query?: TelegramCallbackQuery }
 type GuardVerdict = 'ALLOW' | 'CAUTION' | 'BLOCK'
 type BotCommand = 'start' | 'help' | 'menu' | 'usage' | 'privacy' | 'language' | 'cancel' | 'check' | 'evidence' | 'evidence-record' | 'link' | 'unlink' | 'account' | 'lending' | 'perp' | 'swap' | 'scenario-run'
+type PolymarketReference = { kind: 'event' | 'market'; value: string; allowEventFallback: boolean }
 type TelegramScenario = 'base_lending' | 'hyperliquid_perps' | 'dex_swap'
 
 const MAX_BODY_BYTES = 32 * 1024
@@ -262,17 +270,45 @@ function marketSelectionKeyboard(token: string, outcomes: string[], locale: 'en'
   ] }
 }
 
-function polymarketReference(raw: string): string | null {
+function eventMarketSelectionKeyboard(token: string, page: number, pageCount: number, markets: PolymarketEventMarketChoice[], locale: 'en' | 'zh'): Record<string, unknown> {
+  const rows = markets.map((market, index) => [{
+    text: market.label.slice(0, 48),
+    callback_data: `market:event:${token}:select:${page}:${index}`,
+  }])
+  const navigation = [
+    ...(page > 0 ? [{ text: locale === 'zh' ? '上一页' : 'Previous', callback_data: `market:event:${token}:page:${page - 1}` }] : []),
+    ...(page + 1 < pageCount ? [{ text: locale === 'zh' ? '下一页' : 'Next', callback_data: `market:event:${token}:page:${page + 1}` }] : []),
+  ]
+  return { inline_keyboard: [...rows, ...(navigation.length ? [navigation] : []), [{ text: locale === 'zh' ? '取消' : 'Cancel', callback_data: 'menu:cancel' }]] }
+}
+
+function polymarketReference(raw: string): PolymarketReference | null {
   const value = raw.trim()
-  if (/^[0-9]{1,100}$/.test(value) || /^[a-z0-9][a-z0-9_-]{1,199}$/i.test(value)) return value
+  if (/^[0-9]{1,100}$/.test(value)) return { kind: 'market', value, allowEventFallback: false }
+  if (/^[a-z0-9][a-z0-9_-]{1,199}$/i.test(value)) return { kind: 'market', value, allowEventFallback: true }
   try {
     const url = new URL(value)
     if (url.protocol !== 'https:' || !['polymarket.com', 'www.polymarket.com'].includes(url.hostname.toLowerCase()) ||
         url.username || url.password || url.port) return null
     const parts = url.pathname.split('/').filter(Boolean)
-    const slug = parts[0] === 'market' ? parts[1] : parts[0] === 'event' && parts.length >= 3 ? parts[2] : null
-    return slug && /^[a-z0-9][a-z0-9_-]{1,199}$/i.test(slug) ? slug : null
+    const isSlug = (slug: string | undefined) => Boolean(slug && /^[a-z0-9][a-z0-9_-]{1,199}$/i.test(slug))
+    if (parts[0] === 'event' && parts.length === 2 && isSlug(parts[1])) {
+      return { kind: 'event', value: parts[1]!, allowEventFallback: false }
+    }
+    if (parts[0] === 'event' && parts.length >= 3 && isSlug(parts[2])) {
+      return { kind: 'market', value: parts[2]!, allowEventFallback: false }
+    }
+    if (parts[0] === 'market' && isSlug(parts[1])) {
+      return { kind: 'market', value: parts[1]!, allowEventFallback: false }
+    }
+    return null
   } catch { return null }
+}
+
+function directPolymarketLinkCommand(text: string): { command: 'check'; args: string } | null {
+  if (text.length > 2_000 || !polymarketReference(text)) return null
+  if (!/^https:\/\/(?:www\.)?polymarket\.com\/(?:event|market)\//i.test(text.trim())) return null
+  return { command: 'check', args: text.trim() }
 }
 
 function parseCheckArgs(raw: string): { market: string | null; outcome: string | null } {
@@ -905,7 +941,7 @@ export default {
           en: [
             { command: 'start', description: 'Open the assessment menu' },
             { command: 'menu', description: 'Choose an assessment scenario' },
-            { command: 'check', description: 'Assess a Polymarket binary market' },
+            { command: 'check', description: 'Assess a Polymarket market or event' },
             { command: 'link', description: 'Link your Insight account' },
             { command: 'account', description: 'View credits and account' },
             { command: 'usage', description: 'View recent assessments' },
@@ -965,7 +1001,8 @@ export default {
     const callback = update.callback_query
     const message = update.message ?? callback?.message
     if (!message) return new Response('ok')
-    let command = commandOf(message.text ?? '')
+    const messageText = message.text ?? ''
+    let command = commandOf(messageText) ?? directPolymarketLinkCommand(messageText)
     let confirmedAssessment: {
       slug: string; side: string; cost: number; referencePrice: number; tickSize: number; expiresAt: number
     } | null = null
@@ -995,9 +1032,37 @@ export default {
       if (callbackData === 'market:generic:menu') {
         await answerTelegramCallback(env, callback.id)
         await sendTelegramMessage(env, message.chat.id, locale === 'zh'
-          ? '发送一个 Polymarket 市场链接、市场 slug 或市场 ID。我会读取该市场的二元选项，供你选择；会先展示报价和余额，只有你确认后才运行评估。支持明确的二元市场，不限 BTC 或时间窗口。'
-          : 'Send a Polymarket market link, market slug, or market ID. I will load its binary outcomes for you to choose. The quote and balance appear first; assessment runs only after confirmation. Supported binary markets are not limited to BTC or a time window.')
+          ? '直接发送 Polymarket event 或 market 链接；也可用 /check <链接|slug|ID>。Event 会先列出开放的子市场，再选择 Yes/No。报价、费用和余额会先展示，只有你确认后才评估。'
+          : 'Send a Polymarket event or market link directly, or use /check <link|slug|ID>. For an event, choose an open market and then Yes/No. The quote, cost, and balance appear before assessment; nothing runs until you confirm.')
         return new Response('ok')
+      }
+      const eventPageMatch = /^market:event:([a-f0-9]{24}):page:([0-9]{1,2})$/.exec(callbackData)
+      const eventMarketMatch = /^market:event:([a-f0-9]{24}):select:([0-9]{1,2}):([0-7])$/.exec(callbackData)
+      if (eventPageMatch || eventMarketMatch) {
+        const token = (eventPageMatch ?? eventMarketMatch)![1]!
+        const state = env.STATE.getByName(String(message.chat.id))
+        const now = Math.floor(Date.now() / 1_000)
+        if (eventMarketMatch) {
+          const market = await state.consumeEventMarketSelection(token, message.chat.id, Number(eventMarketMatch[2]), Number(eventMarketMatch[3]), now)
+          if (!market) {
+            await answerTelegramCallback(env, callback.id, locale === 'zh' ? '候选项已过期，请重新发送 event 链接。' : 'These market choices expired. Send the event link again.')
+            return new Response('ok')
+          }
+          await answerTelegramCallback(env, callback.id, locale === 'zh' ? '已选择市场，正在读取 Yes/No 选项。' : 'Market selected. Loading its Yes/No outcomes.')
+          command = { command: 'check', args: market.id }
+        } else {
+          const page = await state.getEventMarketSelectionPage(token, message.chat.id, Number(eventPageMatch![2]), now)
+          if (!page) {
+            await answerTelegramCallback(env, callback.id, locale === 'zh' ? '候选项已过期，请重新发送 event 链接。' : 'These market choices expired. Send the event link again.')
+            return new Response('ok')
+          }
+          await answerTelegramCallback(env, callback.id)
+          await sendTelegramMessage(env, message.chat.id, locale === 'zh'
+            ? `${safeField(page.eventTitle, 220)}\n选择一个开放的子市场（第 ${page.page + 1}/${page.pageCount} 页），然后选择 Yes 或 No。`
+            : `${safeField(page.eventTitle, 220)}\nChoose an open market (page ${page.page + 1} of ${page.pageCount}), then choose Yes or No.`,
+          eventMarketSelectionKeyboard(token, page.page, page.pageCount, page.markets, locale))
+          return new Response('ok')
+        }
       }
       if (callbackData.startsWith('market:select:')) {
         const match = /^market:select:([a-f0-9]{24}):([01])$/.exec(callbackData)
@@ -1092,11 +1157,12 @@ export default {
     const requestedMarket = checkArgs.market
     const requestedSide = checkArgs.outcome
     const normalizedMarket = requestedMarket ? polymarketReference(requestedMarket) : null
-    const requestedSlug = requestedMarket && /^(btc|bitcoin)$/i.test(requestedMarket)
-      ? assessableBtcPriceContractSlug()
+    const requestedReference = requestedMarket && /^(btc|bitcoin)$/i.test(requestedMarket)
+      ? { kind: 'market' as const, value: assessableBtcPriceContractSlug(), allowEventFallback: false }
       : normalizedMarket
-    const validMarketLookup = command.command === 'check' && Boolean(requestedSlug && !requestedSide)
-    const validCheck = command.command === 'check' && Boolean(requestedSlug && requestedSide && requestedSide.trim().length <= 100 &&
+    const requestedSlug = requestedReference?.value ?? null
+    const validMarketLookup = command.command === 'check' && Boolean(requestedReference && !requestedSide)
+    const validCheck = command.command === 'check' && requestedReference?.kind === 'market' && Boolean(requestedSlug && requestedSide && requestedSide.trim().length <= 100 &&
       !/[\u0000-\u001f\u007f]/.test(requestedSide) && requestedSide.trim())
     const evidenceArgs = command.command === 'evidence' ? command.args.split(/\s+/).filter(Boolean) : []
     const [requestedMarketId, ...extraEvidenceArgs] = evidenceArgs
@@ -1186,21 +1252,48 @@ export default {
       }
     } else if (command.command === 'check' && validMarketLookup && requestedSlug) {
       try {
-        const choice = await fetchPolymarketMarketChoice(requestedSlug)
-        const token = Array.from(crypto.getRandomValues(new Uint8Array(12)), byte => byte.toString(16).padStart(2, '0')).join('')
-        const now = Math.floor(Date.now() / 1_000)
-        object.createMarketSelection(token, message.chat.id, choice.id, choice.slug, choice.question, choice.outcomes, now + 300, now)
-        const title = safeField(choice.question, 240)
-        reply = locale === 'zh'
-          ? `Polymarket 市场\n${title}\n市场 ID：${choice.id}\n\n选择要评估的结果。下一步会显示当前报价、评估费用和可用余额；只有确认后才读取评估数据。`
-          : `Polymarket market\n${title}\nMarket ID: ${choice.id}\n\nChoose an outcome to assess. The next step shows the current quote, assessment cost, and available balance. Assessment data is read only after confirmation.`
-        replyMarkup = marketSelectionKeyboard(token, choice.outcomes, locale)
+        let choice: Awaited<ReturnType<typeof fetchPolymarketMarketChoice>> | null = null
+        let eventChoice: PolymarketEventChoice | null = null
+        if (requestedReference?.kind === 'event') {
+          eventChoice = await fetchPolymarketEventChoice(requestedSlug)
+        } else {
+          try {
+            choice = await fetchPolymarketMarketChoice(requestedSlug)
+          } catch (error) {
+            if (!requestedReference?.allowEventFallback || safeOperationalErrorCode(error) !== 'POLYMARKET_MARKET_UNAVAILABLE') throw error
+            eventChoice = await fetchPolymarketEventChoice(requestedSlug)
+          }
+        }
+        if (eventChoice && eventChoice.markets.length === 1) {
+          choice = await fetchPolymarketMarketChoice(eventChoice.markets[0]!.id)
+          eventChoice = null
+        }
+        if (eventChoice) {
+          const token = Array.from(crypto.getRandomValues(new Uint8Array(12)), byte => byte.toString(16).padStart(2, '0')).join('')
+          const now = Math.floor(Date.now() / 1_000)
+          object.createEventMarketSelection(token, message.chat.id, eventChoice.slug, eventChoice.title, eventChoice.markets, now + 600, now)
+          reply = locale === 'zh'
+            ? `Polymarket event\n${safeField(eventChoice.title, 220)}\n${eventChoice.markets.length} 个开放子市场。请选择具体市场，再选 Yes 或 No。确认前会显示该市场报价和账户费用；不会把各子市场概率相加。`
+            : `Polymarket event\n${safeField(eventChoice.title, 220)}\n${eventChoice.markets.length} open markets. Choose a specific market, then Yes or No. Its quote and account cost appear before confirmation; probabilities across markets are not combined.`
+          replyMarkup = eventMarketSelectionKeyboard(token, 0, Math.ceil(eventChoice.markets.length / 8), eventChoice.markets.slice(0, 8), locale)
+        } else if (choice) {
+          const token = Array.from(crypto.getRandomValues(new Uint8Array(12)), byte => byte.toString(16).padStart(2, '0')).join('')
+          const now = Math.floor(Date.now() / 1_000)
+          object.createMarketSelection(token, message.chat.id, choice.id, choice.slug, choice.question, choice.outcomes, now + 300, now)
+          const title = safeField(choice.question, 240)
+          reply = locale === 'zh'
+            ? `Polymarket 市场\n${title}\n市场 ID：${choice.id}\n\n选择要评估的结果。下一步会显示当前报价、评估费用和可用余额；只有确认后才读取评估数据。`
+            : `Polymarket market\n${title}\nMarket ID: ${choice.id}\n\nChoose an outcome to assess. The next step shows the current quote, assessment cost, and available balance. Assessment data is read only after confirmation.`
+          replyMarkup = marketSelectionKeyboard(token, choice.outcomes, locale)
+        } else {
+          throw new Error('POLYMARKET_MARKET_UNAVAILABLE')
+        }
       } catch (error) {
         const reason = safeOperationalErrorCode(error)
-        console.error(JSON.stringify({ event: 'polymarket_market_lookup_failed', code: reason }))
+        console.error(JSON.stringify({ event: 'polymarket_input_lookup_failed', code: reason }))
         reply = locale === 'zh'
-          ? '无法读取该 Polymarket 市场。请使用具体市场页面链接、market slug 或市场 ID；目前只评估有两个可交易结果的开放市场。'
-          : 'Could not load that Polymarket market. Send a specific market page link, market slug, or market ID. The current flow supports open markets with exactly two tradable outcomes.'
+          ? '无法读取该 Polymarket event 或市场。请确认链接对应开放 event/market；若 event 有很多选项，也可直接发送其中一个具体 market 链接。'
+          : 'Could not load that Polymarket event or market. Check that it is open; for a very large event, send a specific market link instead.'
       }
     } else if (command.command === 'check' && validCheck && requestedSlug && requestedSide && !confirmedAssessment) {
       try {
@@ -1267,8 +1360,8 @@ export default {
       }
       if (command.command === 'help') {
         reply = locale === 'zh'
-          ? '使用 /menu 选择场景。/account 查看余额，/usage 查看最近评估记录，/link 或 /unlink 管理账户绑定，/privacy 查看隐私说明，/cancel 取消当前步骤。只读评估不会代表你交易。'
-          : 'Use /menu to choose a scenario. /account shows your balance; /usage shows recent assessments; /link and /unlink manage account linking; /privacy explains data use; /cancel exits the current step. Read-only assessments never trade for you.'
+          ? '使用 /menu 选择场景。Polymarket 可直接发送 event/market 链接；多市场 event 会先选择子市场，再选择 Yes/No。也可用 /check <链接|slug|ID>。/account 查看余额，/usage 查看记录，/link 或 /unlink 管理账户绑定，/privacy 查看隐私说明，/cancel 取消。只读评估不会代表你交易。'
+          : 'Use /menu to choose a scene. Send a Polymarket event or market link directly; for multi-market events, choose a market and then Yes/No. You can also use /check <link|slug|ID>. /account shows your balance; /usage shows recent assessments; /link and /unlink manage account linking; /privacy explains data use; /cancel exits. Read-only assessments never trade for you.'
         replyMarkup = localizedMenu(locale)
       } else {
         const cost = linkedAccount?.assessmentCostCredits
@@ -1278,8 +1371,8 @@ export default {
             ? (locale === 'zh' ? `可体验一次试点赞助评估；每个账户一次，试点每月上限 ${SPONSORED_TRIAL_MONTHLY_CREDIT_CAP} 积分。` : `You can try one sponsored pilot assessment per Telegram account, within a global monthly ceiling of ${SPONSORED_TRIAL_MONTHLY_CREDIT_CAP} credits.`)
             : (locale === 'zh' ? '暂时无法确认账户状态和评估价格，评估功能暂不可用；请稍后重试。' : 'Account status and assessment pricing are temporarily unavailable. Assessments stay disabled; please retry later.')
         reply = locale === 'zh'
-          ? `欢迎使用 Insight × PriorSeal。选择下方四个只读评估场景。\nPolymarket：发送开放二元市场链接、slug 或 ID，再选择结果；不限币种或时长。\n借贷与永续：填写假设仓位；DEX：查看 Base 已审查 Aerodrome 池报价。\n先看费用与报价，再确认评估。Polymarket 报价最长有效 2 分钟；其他场景确认有效期为 7 天。无需 JSON 或时间戳。\n机器人不会连接钱包、读取真实仓位、签名、授权或提交交易。`
-          : `Welcome to Insight × PriorSeal. Choose one of the four read-only scenes below.\nPolymarket: send an open binary-market link, slug, or ID, then choose an outcome. Any asset or duration is supported.\nLending and perps use your what-if inputs. DEX shows reviewed Aerodrome pools on Base.\nReview the quote and cost before confirming. Polymarket quotes last up to 2 minutes; other scene confirmations last 7 days. No JSON or timestamps needed.\nThe bot never connects a wallet, reads live positions, signs, authorizes, or submits transactions.`
+          ? `欢迎使用 Insight × PriorSeal。选择下方四个只读评估场景。\nPolymarket：直接发送开放 event 或 market 链接。Event 可先选子市场，再选 Yes/No；不限标的或时间。\n借贷与永续：填写假设仓位；DEX：查看 Base 已审查 Aerodrome 池报价。\n先看费用与报价，再确认评估。Polymarket 报价最长有效 2 分钟；其他场景确认有效期为 7 天。无需 JSON 或时间戳。\n机器人不会连接钱包、读取真实仓位、签名、授权或提交交易。`
+          : `Welcome to Insight × PriorSeal. Choose one of the four read-only scenes below.\nPolymarket: send an open event or market link directly. For an event, choose a market and then Yes/No. Any asset or duration is supported.\nLending and perps use your what-if inputs. DEX shows reviewed Aerodrome pools on Base.\nReview the quote and cost before confirming. Polymarket quotes last up to 2 minutes; other scene confirmations last 7 days. No JSON or timestamps needed.\nThe bot never connects a wallet, reads live positions, signs, authorizes, or submits transactions.`
         replyMarkup = localizedMenu(locale)
       }
     } else if (command.command === 'privacy') {
@@ -1340,14 +1433,14 @@ export default {
       if (command.command === 'check' && (!validCheck || !requestedSlug || !requestedSide)) {
         const hasSupportedShape = Boolean(requestedSlug && isSupportedPriceContractSlug(requestedSlug))
         if (!requestedSlug) reply = locale === 'zh'
-          ? '用法：/check <Polymarket 市场链接|slug|ID> [结果名称]。省略结果名称时会先显示该二元市场的可选结果。'
-          : 'Usage: /check <Polymarket market link|slug|ID> [outcome]. Omit the outcome to choose from the market’s binary outcomes first.'
+          ? '用法：/check <Polymarket event/market 链接|slug|ID> [结果名称]。Event 链接会先列出开放子市场；也可直接发送链接。'
+          : 'Usage: /check <Polymarket event/market link|slug|ID> [outcome]. Event links list open markets first; you can also send a link directly.'
         else if (hasSupportedShape) reply = locale === 'zh'
           ? '请在 /check 后提供市场链接、slug 或 ID；如知道结果名称，可一并提供。'
           : 'Provide a market link, slug, or ID after /check; add the exact outcome name if you already know it.'
         else reply = locale === 'zh'
-          ? '无法识别市场或结果名称。请使用具体的 Polymarket 市场页面链接、slug 或 ID；仅支持开放且有两个可交易结果的市场。'
-          : 'Market or outcome not recognized. Use a specific Polymarket market link, slug, or ID. Only open markets with two tradable outcomes are supported.'
+          ? '无法识别市场、event 或结果名称。请使用 Polymarket event/market 链接、slug 或 ID；event 需要先选具体开放市场。'
+          : 'Market, event, or outcome not recognized. Use a Polymarket event/market link, slug, or ID; events require selecting a specific open market first.'
       } else if (command.command === 'evidence' && (!validEvidence || !requestedMarketId)) {
         reply = 'Polymarket source evidence is paused in this pilot. It will reopen after per-user credits and evidence delivery are connected.'
       } else if (command.command === 'evidence-record' && !validEvidenceRecord) {

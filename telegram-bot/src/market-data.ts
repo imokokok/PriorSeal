@@ -7,6 +7,19 @@ export type PolymarketMarketChoice = {
   outcomes: string[]
 }
 
+export type PolymarketEventMarketChoice = {
+  id: string
+  slug: string
+  question: string
+  label: string
+}
+
+export type PolymarketEventChoice = {
+  slug: string
+  title: string
+  markets: PolymarketEventMarketChoice[]
+}
+
 export type MarketReference = { price: number; tickSize: number }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -50,14 +63,14 @@ function tokensOf(market: Record<string, unknown>): MarketToken[] | null {
   return null
 }
 
-async function getJson(url: URL, service: 'GAMMA' | 'CLOB'): Promise<unknown> {
+async function getJson(url: URL, service: 'GAMMA' | 'CLOB', maxBytes = 128 * 1024): Promise<unknown> {
   let response: Response
   try {
     response = await fetch(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(5_000) })
   } catch { throw new Error(`POLYMARKET_${service}_UNAVAILABLE`) }
   if (!response.ok) throw new Error(`POLYMARKET_${service}_UNAVAILABLE`)
   const length = Number(response.headers.get('content-length'))
-  if (Number.isFinite(length) && length > 128 * 1024) throw new Error(`POLYMARKET_${service}_INVALID_RESPONSE`)
+  if (Number.isFinite(length) && length > maxBytes) throw new Error(`POLYMARKET_${service}_INVALID_RESPONSE`)
   if (!response.body) throw new Error(`POLYMARKET_${service}_UNAVAILABLE`)
 
   const reader = response.body.getReader()
@@ -68,7 +81,7 @@ async function getJson(url: URL, service: 'GAMMA' | 'CLOB'): Promise<unknown> {
     try { part = await reader.read() } catch { throw new Error(`POLYMARKET_${service}_UNAVAILABLE`) }
     if (part.done) break
     size += part.value.byteLength
-    if (size > 128 * 1024) {
+    if (size > maxBytes) {
       await reader.cancel()
       throw new Error(`POLYMARKET_${service}_INVALID_RESPONSE`)
     }
@@ -86,6 +99,17 @@ async function getJson(url: URL, service: 'GAMMA' | 'CLOB'): Promise<unknown> {
   try { return JSON.parse(text) as unknown } catch { throw new Error(`POLYMARKET_${service}_INVALID_RESPONSE`) }
 }
 
+function marketChoiceFromRecord(market: Record<string, unknown>): PolymarketMarketChoice | null {
+  const tokens = tokensOf(market)
+  if (!tokens || tokens.length !== 2 || tokens.some((token) => !token.outcome.trim())) return null
+  const id = typeof market.id === 'string' || typeof market.id === 'number' ? String(market.id) : ''
+  const slug = typeof market.slug === 'string' ? market.slug : ''
+  const question = typeof market.question === 'string' ? market.question : ''
+  if (!/^[0-9]{1,100}$/.test(id) || !/^[a-z0-9][a-z0-9_-]{1,199}$/i.test(slug) ||
+      !question.trim() || question.length > 2_000) return null
+  return { id, slug, question, outcomes: tokens.map((token) => token.outcome.trim()) }
+}
+
 async function fetchGammaMarket(reference: string): Promise<Record<string, unknown>> {
   if (!/^(?:[a-z0-9][a-z0-9_-]{1,199}|[0-9]{1,100})$/i.test(reference)) throw new Error('POLYMARKET_MARKET_INVALID')
   const marketUrl = new URL('https://gamma-api.polymarket.com/markets')
@@ -101,15 +125,41 @@ async function fetchGammaMarket(reference: string): Promise<Record<string, unkno
 
 export async function fetchPolymarketMarketChoice(reference: string): Promise<PolymarketMarketChoice> {
   const market = await fetchGammaMarket(reference)
-  const tokens = tokensOf(market)
-  if (!tokens || tokens.length !== 2 || tokens.some((token) => !token.outcome.trim())) throw new Error('POLYMARKET_MARKET_INVALID')
-  const id = typeof market.id === 'string' || typeof market.id === 'number' ? String(market.id) : ''
-  const slug = typeof market.slug === 'string' ? market.slug : ''
-  const question = typeof market.question === 'string' ? market.question : ''
-  if (!/^[0-9]{1,100}$/.test(id) || !/^[a-z0-9][a-z0-9_-]{1,199}$/i.test(slug) || !question.trim() || question.length > 2_000) {
-    throw new Error('POLYMARKET_MARKET_INVALID')
+  const choice = marketChoiceFromRecord(market)
+  if (!choice) throw new Error('POLYMARKET_MARKET_INVALID')
+  return choice
+}
+
+export async function fetchPolymarketEventChoice(reference: string): Promise<PolymarketEventChoice> {
+  if (!/^(?:[a-z0-9][a-z0-9_-]{1,199}|[0-9]{1,100})$/i.test(reference)) throw new Error('POLYMARKET_EVENT_INVALID')
+  const eventUrl = /^[0-9]+$/.test(reference)
+    ? new URL(`https://gamma-api.polymarket.com/events/${reference}`)
+    : new URL(`https://gamma-api.polymarket.com/events/slug/${encodeURIComponent(reference)}`)
+  const rawEvent = await getJson(eventUrl, 'GAMMA', 512 * 1024)
+  if (!record(rawEvent)) throw new Error('POLYMARKET_EVENT_UNAVAILABLE')
+  if (rawEvent.active !== true || rawEvent.closed !== false) throw new Error('POLYMARKET_EVENT_CLOSED')
+  const eventSlug = typeof rawEvent.slug === 'string' ? rawEvent.slug : ''
+  const title = typeof rawEvent.title === 'string' ? rawEvent.title : ''
+  if (!/^[a-z0-9][a-z0-9_-]{1,199}$/i.test(eventSlug) || !title.trim() || title.length > 2_000 || !Array.isArray(rawEvent.markets)) {
+    throw new Error('POLYMARKET_EVENT_INVALID')
   }
-  return { id, slug, question, outcomes: tokens.map((token) => token.outcome.trim()) }
+  const unique = new Map<string, PolymarketEventMarketChoice>()
+  for (const value of rawEvent.markets) {
+    if (!record(value) || value.active !== true || value.closed !== false || value.acceptingOrders === false) continue
+    const market = marketChoiceFromRecord(value)
+    if (!market || unique.has(market.id)) continue
+    const groupTitle = typeof value.groupItemTitle === 'string' ? value.groupItemTitle.trim() : ''
+    unique.set(market.id, {
+      id: market.id,
+      slug: market.slug,
+      question: market.question,
+      label: (groupTitle || market.question).slice(0, 240),
+    })
+    if (unique.size > 500) throw new Error('POLYMARKET_EVENT_TOO_MANY_MARKETS')
+  }
+  const markets = [...unique.values()]
+  if (markets.length === 0) throw new Error('POLYMARKET_EVENT_NO_OPEN_MARKETS')
+  return { slug: eventSlug, title, markets }
 }
 
 export async function fetchMarketReference(reference: string, outcome: string): Promise<MarketReference> {
