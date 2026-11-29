@@ -55,6 +55,7 @@ jobs:
         run: |
           npm ci
           npm ci --prefix examples/aps-priorseal-decision-binding-v1 --ignore-scripts
+          npm run core:build:operations
 
       - name: Deploy and verify the exact Worker version
         id: worker-deploy
@@ -106,7 +107,30 @@ jobs:
         if: steps.release-current.outputs.current == 'true'
         env:
           PRIORSEAL_BASE_URL: https://priorseal.xyz
-        run: npm run mcp:compatibility:check
+        run: |
+          set -uo pipefail
+          attempt=1
+          while [ "$attempt" -le 3 ]; do
+            set +e
+            node scripts/mcp-compatibility-proof.mjs
+            check_status=$?
+            set -e
+            if [ "$check_status" -eq 0 ]; then
+              echo "classification=none" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [ "$check_status" -eq 1 ]; then
+              echo "classification=application" >> "$GITHUB_OUTPUT"
+              echo "::error::MCP compatibility failed an application contract check; production rollback is required."
+              exit 1
+            fi
+            echo "::warning::MCP compatibility could not reach an application verdict (exit $check_status); infrastructure attempt $attempt of 3."
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 15)); fi
+            attempt=$((attempt + 1))
+          done
+          echo "classification=infrastructure" >> "$GITHUB_OUTPUT"
+          echo "::error::MCP compatibility remained unreachable after three infrastructure attempts; automatic rollback is withheld."
+          exit 1
 
       - name: Verify production with read-only smoke
         id: read-only-smoke
@@ -114,7 +138,46 @@ jobs:
         env:
           PRIORSEAL_BASE_URL: https://priorseal.xyz
           PRIORSEAL_EXPECTED_VERSION: ${{ github.event.workflow_run.head_sha }}
-        run: npm run production:smoke -- --read-only
+        run: |
+          set -uo pipefail
+          attempt=1
+          while [ "$attempt" -le 3 ]; do
+            set +e
+            node scripts/production-smoke-readonly.mjs
+            check_status=$?
+            set -e
+            if [ "$check_status" -eq 0 ]; then
+              echo "classification=none" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [ "$check_status" -eq 1 ]; then
+              echo "classification=application" >> "$GITHUB_OUTPUT"
+              echo "::error::Read-only production smoke failed an application contract check; production rollback is required."
+              exit 1
+            fi
+            echo "::warning::Read-only production smoke could not reach an application verdict (exit $check_status); infrastructure attempt $attempt of 3."
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 15)); fi
+            attempt=$((attempt + 1))
+          done
+          echo "classification=infrastructure" >> "$GITHUB_OUTPUT"
+          echo "::error::Read-only production smoke remained unreachable after three infrastructure attempts; automatic rollback is withheld."
+          exit 1
+
+      - name: Roll back after an application failure
+        id: rollback
+        if: >-
+          failure() &&
+          (steps.mcp-compatibility.outputs.classification == 'application' ||
+           steps.read-only-smoke.outputs.classification == 'application')
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          PRIORSEAL_BASE_URL: https://priorseal.xyz
+          PRIORSEAL_EXPECTED_VERSION: ${{ github.event.workflow_run.head_sha }}
+          PRIORSEAL_DEPLOYED_WORKER_VERSION_ID: ${{ steps.worker-deploy.outputs.worker_version_id }}
+          PRIORSEAL_PREVIOUS_WORKER_VERSION_ID: ${{ steps.worker-deploy.outputs.previous_worker_version_id }}
+          PRIORSEAL_PREVIOUS_RELEASE_SHA: ${{ steps.worker-deploy.outputs.previous_release_sha }}
+        run: node scripts/auto-rollback-cloudflare.mjs
 
       - name: Finalize production release manifest
         if: always()
@@ -127,10 +190,16 @@ jobs:
           RELEASE_CURRENT: ${{ steps.release-current.outputs.current }}
           WORKER_VERSION_ID: ${{ steps.worker-deploy.outputs.worker_version_id }}
           WORKER_VERSION_NUMBER: ${{ steps.worker-deploy.outputs.worker_version_number }}
+          PREVIOUS_WORKER_VERSION_ID: ${{ steps.worker-deploy.outputs.previous_worker_version_id }}
+          PREVIOUS_RELEASE_SHA: ${{ steps.worker-deploy.outputs.previous_release_sha }}
           TELEGRAM_WORKER_VERSION_ID: ${{ steps.telegram-worker-deploy.outputs.version_id }}
           TELEGRAM_WORKER_VERSION_NUMBER: ${{ steps.telegram-worker-deploy.outputs.version_number }}
           DEPLOY_OUTCOME: ${{ steps.worker-deploy.outcome }}
           TELEGRAM_DEPLOY_OUTCOME: ${{ steps.telegram-worker-deploy.outcome }}
+          ROLLBACK_OUTCOME: ${{ steps.rollback.outputs.rollback }}
+          ROLLBACK_WORKER_VERSION_ID: ${{ steps.rollback.outputs.rollback_worker_version_id }}
+          MCP_CLASSIFICATION: ${{ steps.mcp-compatibility.outputs.classification }}
+          SMOKE_CLASSIFICATION: ${{ steps.read-only-smoke.outputs.classification }}
           MCP_OUTCOME: ${{ steps.mcp-compatibility.outcome }}
           SMOKE_OUTCOME: ${{ steps.read-only-smoke.outcome }}
         run: |
@@ -151,6 +220,12 @@ jobs:
             workerVersionId: valueOrNull(process.env.WORKER_VERSION_ID),
             workerVersionNumber: valueOrNull(process.env.WORKER_VERSION_NUMBER),
             workerTrafficPercent: process.env.WORKER_VERSION_ID ? 100 : null,
+            previousWorkerVersionId: valueOrNull(process.env.PREVIOUS_WORKER_VERSION_ID),
+            previousReleaseSha: valueOrNull(process.env.PREVIOUS_RELEASE_SHA),
+            rollbackOutcome: valueOrNull(process.env.ROLLBACK_OUTCOME),
+            rollbackWorkerVersionId: valueOrNull(process.env.ROLLBACK_WORKER_VERSION_ID),
+            mcpFailureClassification: valueOrNull(process.env.MCP_CLASSIFICATION),
+            readOnlySmokeFailureClassification: valueOrNull(process.env.SMOKE_CLASSIFICATION),
             telegramWorkerVersionId: valueOrNull(process.env.TELEGRAM_WORKER_VERSION_ID),
             telegramWorkerVersionNumber: valueOrNull(process.env.TELEGRAM_WORKER_VERSION_NUMBER),
             telegramWorkerTrafficPercent: process.env.TELEGRAM_WORKER_VERSION_ID ? 100 : null,
@@ -170,9 +245,15 @@ jobs:
           DEPLOY_RUN_ID: ${{ github.run_id }}
           RELEASE_CURRENT: ${{ steps.release-current.outputs.current }}
           WORKER_VERSION_ID: ${{ steps.worker-deploy.outputs.worker_version_id }}
+          PREVIOUS_WORKER_VERSION_ID: ${{ steps.worker-deploy.outputs.previous_worker_version_id }}
+          PREVIOUS_RELEASE_SHA: ${{ steps.worker-deploy.outputs.previous_release_sha }}
           DEPLOY_OUTCOME: ${{ steps.worker-deploy.outcome }}
           TELEGRAM_WORKER_VERSION_ID: ${{ steps.telegram-worker-deploy.outputs.version_id }}
           TELEGRAM_DEPLOY_OUTCOME: ${{ steps.telegram-worker-deploy.outcome }}
+          ROLLBACK_OUTCOME: ${{ steps.rollback.outputs.rollback }}
+          ROLLBACK_WORKER_VERSION_ID: ${{ steps.rollback.outputs.rollback_worker_version_id }}
+          MCP_CLASSIFICATION: ${{ steps.mcp-compatibility.outputs.classification }}
+          SMOKE_CLASSIFICATION: ${{ steps.read-only-smoke.outputs.classification }}
           MCP_OUTCOME: ${{ steps.mcp-compatibility.outcome }}
           SMOKE_OUTCOME: ${{ steps.read-only-smoke.outcome }}
         run: |
@@ -188,9 +269,12 @@ jobs:
               echo "- Worker version: \`${WORKER_VERSION_ID:-unknown}\`"
               echo "- Telegram Worker version: \`${TELEGRAM_WORKER_VERSION_ID:-unknown}\` at 100%"
               echo "- Post-deploy checks: Telegram Worker SHA and traffic verified; MCP protocol compatibility and read-only GET smoke passed; no synthetic authorization rows written"
+              echo "- Rollback target: \`${PREVIOUS_WORKER_VERSION_ID:-none}\` (${PREVIOUS_RELEASE_SHA:-no prior release SHA})"
               echo "- Structured release manifest: attached as a same-run artifact"
             else
               echo "- Release result: core-deploy=${DEPLOY_OUTCOME:-not-run}, telegram-deploy=${TELEGRAM_DEPLOY_OUTCOME:-not-run}, mcp=${MCP_OUTCOME:-not-run}, read-only-smoke=${SMOKE_OUTCOME:-not-run}"
+              echo "- Failure classification: mcp=${MCP_CLASSIFICATION:-not-run}, read-only-smoke=${SMOKE_CLASSIFICATION:-not-run}"
+              echo "- Automatic rollback: ${ROLLBACK_OUTCOME:-not-triggered}; target=${ROLLBACK_WORKER_VERSION_ID:-${PREVIOUS_WORKER_VERSION_ID:-none}}"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 

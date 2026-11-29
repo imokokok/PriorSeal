@@ -3,6 +3,14 @@ import { pathToFileURL } from 'node:url';
 type JsonRecord = Record<string, unknown>;
 type ProofOptions = { env?: NodeJS.ProcessEnv; fetcher?: typeof fetch; log?: (message: string) => void };
 
+class InfrastructureFailure extends Error {}
+
+function exitForFailure(error: unknown): number {
+  if (error instanceof InfrastructureFailure || error instanceof TypeError) return 2;
+  if (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)) return 2;
+  return 1;
+}
+
 const endpointPath = '/mcp';
 const expectedTools = [
   'priorseal_get_capabilities', 'priorseal_prepare_authorization', 'priorseal_prepare_controlled_execution', 'priorseal_accept_authorization', 'priorseal_get_authorization',
@@ -27,8 +35,29 @@ export async function runMcpCompatibilityProof({ env = process.env, fetcher = fe
   let requestCount = 0;
 
   async function post(body: JsonRecord, headers: Record<string, string> = {}) {
-    requestCount += 1;
-    const response = await fetcher(endpoint, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(20_000) });
+    let response: Response | undefined;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      requestCount += 1;
+      try {
+        response = await fetcher(endpoint, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(20_000) });
+      } catch (error) {
+        if (attempt < 2) {
+          await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1000));
+          continue;
+        }
+        throw new InfrastructureFailure(`MCP ${String(body.method)} could not reach the production service: ${error instanceof Error ? error.name : 'unknown transport error'}`);
+      }
+      if ([429, 502, 503, 504].includes(response.status) && attempt < 2) {
+        await response.body?.cancel();
+        await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1000));
+        continue;
+      }
+      break;
+    }
+    if (!response) throw new InfrastructureFailure(`MCP ${String(body.method)} did not complete after three attempts`);
+    if ([429, 502, 503, 504].includes(response.status)) {
+      throw new InfrastructureFailure(`MCP ${String(body.method)} remained unavailable after three attempts (HTTP ${response.status})`);
+    }
     assert(response.status === 200, `MCP ${String(body.method)} returned HTTP ${response.status}`);
     const parsed = record(await response.json(), `MCP ${String(body.method)} response`);
     assert(!('error' in parsed), `MCP ${String(body.method)} returned JSON-RPC error ${JSON.stringify(parsed.error)}`);
@@ -66,4 +95,11 @@ export async function runMcpCompatibilityProof({ env = process.env, fetcher = fe
   return result;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await runMcpCompatibilityProof();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    await runMcpCompatibilityProof();
+  } catch (error) {
+    console.error(error);
+    process.exitCode = exitForFailure(error);
+  }
+}
