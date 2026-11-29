@@ -68,11 +68,20 @@ export class TelegramBotState extends DurableObject<Env> {
         consumed INTEGER NOT NULL DEFAULT 0
       )`)
       ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS assessment_quotes_expiry ON assessment_quotes(expires_at)')
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS market_selections (
+        token TEXT PRIMARY KEY, telegram_user_id TEXT NOT NULL, market_id TEXT NOT NULL,
+        market_slug TEXT NOT NULL, question TEXT NOT NULL, outcomes_json TEXT NOT NULL,
+        expires_at INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0
+      )`)
+      ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS market_selections_expiry ON market_selections(expires_at)')
       ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS scenario_quotes (
         token TEXT PRIMARY KEY, telegram_user_id TEXT NOT NULL, scenario TEXT NOT NULL,
         request_json TEXT NOT NULL, quoted_cost INTEGER NOT NULL, expires_at INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0
       )`)
       ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS scenario_quotes_expiry ON scenario_quotes(expires_at)')
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS user_preferences (
+        telegram_user_id TEXT PRIMARY KEY, locale TEXT NOT NULL CHECK (locale IN ('en', 'zh'))
+      )`)
       ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS polymarket_latency_samples (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         duration_ms INTEGER NOT NULL,
@@ -126,6 +135,24 @@ export class TelegramBotState extends DurableObject<Env> {
 
     sql.exec('INSERT INTO updates(update_id, created_at, completed) VALUES (?, ?, 0)', updateId, now)
     return 'reserved'
+  }
+
+  getLocale(telegramUserId: number): 'en' | 'zh' {
+    if (!Number.isSafeInteger(telegramUserId) || telegramUserId <= 0) return 'en'
+    const row = this.ctx.storage.sql.exec<{ locale: string }>(
+      'SELECT locale FROM user_preferences WHERE telegram_user_id = ? LIMIT 1', String(telegramUserId),
+    ).toArray()[0]
+    return row?.locale === 'zh' ? 'zh' : 'en'
+  }
+
+  setLocale(telegramUserId: number, locale: 'en' | 'zh'): void {
+    if (!Number.isSafeInteger(telegramUserId) || telegramUserId <= 0 || !['en', 'zh'].includes(locale)) {
+      throw new TypeError('Invalid Telegram language preference')
+    }
+    this.ctx.storage.sql.exec(
+      'INSERT INTO user_preferences(telegram_user_id, locale) VALUES (?, ?) ON CONFLICT(telegram_user_id) DO UPDATE SET locale = excluded.locale',
+      String(telegramUserId), locale,
+    )
   }
 
   completeUpdate(updateId: number): void {
@@ -268,7 +295,7 @@ export class TelegramBotState extends DurableObject<Env> {
     token: string,
     telegramUserId: number,
     slug: string,
-    side: 'up' | 'down',
+    side: string,
     cost: number,
     referencePrice: number,
     tickSize: number,
@@ -276,8 +303,8 @@ export class TelegramBotState extends DurableObject<Env> {
     now: number,
   ): void {
     if (!/^[a-f0-9]{24}$/.test(token) || !Number.isSafeInteger(telegramUserId) || telegramUserId <= 0 ||
-        !/^[a-z0-9][a-z0-9_-]{1,199}$/i.test(slug) || !Number.isSafeInteger(cost) || cost < 0 ||
-        (side !== 'up' && side !== 'down') || !Number.isFinite(referencePrice) || referencePrice < 0 || referencePrice > 1 ||
+        !/^(?:[a-z0-9][a-z0-9_-]{1,199}|[0-9]{1,100})$/i.test(slug) || !Number.isSafeInteger(cost) || cost < 0 ||
+        !side.trim() || side.length > 100 || !Number.isFinite(referencePrice) || referencePrice < 0 || referencePrice > 1 ||
         !Number.isFinite(tickSize) || tickSize <= 0 || tickSize > 1 || !Number.isSafeInteger(now) || now < 0 ||
         !Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt > now + 120) {
       throw new TypeError('Invalid assessment quote')
@@ -289,7 +316,7 @@ export class TelegramBotState extends DurableObject<Env> {
   }
 
   consumeAssessmentQuote(token: string, telegramUserId: number, now: number): {
-    slug: string; side: 'up' | 'down'; cost: number; referencePrice: number; tickSize: number; expiresAt: number
+    slug: string; side: string; cost: number; referencePrice: number; tickSize: number; expiresAt: number
   } | null {
     const sql = this.ctx.storage.sql
     const row = sql.exec<{
@@ -298,13 +325,53 @@ export class TelegramBotState extends DurableObject<Env> {
       'SELECT market_slug, side, quoted_cost, reference_price, tick_size, expires_at, consumed FROM assessment_quotes WHERE token = ? AND telegram_user_id = ? LIMIT 1',
       token, String(telegramUserId),
     ).toArray()[0]
-    if (!row || row.expires_at <= now || row.consumed !== 0 || (row.side !== 'up' && row.side !== 'down') ||
+    if (!row || row.expires_at <= now || row.consumed !== 0 || !row.side.trim() || row.side.length > 100 ||
         !Number.isFinite(row.reference_price) || !Number.isFinite(row.tick_size)) return null
     sql.exec('UPDATE assessment_quotes SET consumed = 1 WHERE token = ? AND consumed = 0', token)
     return {
       slug: row.market_slug, side: row.side, cost: row.quoted_cost,
       referencePrice: row.reference_price, tickSize: row.tick_size, expiresAt: row.expires_at,
     }
+  }
+
+  createMarketSelection(
+    token: string,
+    telegramUserId: number,
+    marketId: string,
+    marketSlug: string,
+    question: string,
+    outcomes: string[],
+    expiresAt: number,
+    now: number,
+  ): void {
+    if (!/^[a-f0-9]{24}$/.test(token) || !Number.isSafeInteger(telegramUserId) || telegramUserId <= 0 ||
+        !/^[0-9]{1,100}$/.test(marketId) || !/^[a-z0-9][a-z0-9_-]{1,199}$/i.test(marketSlug) ||
+        !question.trim() || question.length > 2_000 || outcomes.length !== 2 ||
+        outcomes.some((outcome) => !outcome.trim() || outcome.length > 100) ||
+        !Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt > now + 300) {
+      throw new TypeError('Invalid Polymarket selection')
+    }
+    const sql = this.ctx.storage.sql
+    sql.exec('DELETE FROM market_selections WHERE expires_at <= ?', now)
+    sql.exec('INSERT INTO market_selections(token, telegram_user_id, market_id, market_slug, question, outcomes_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      token, String(telegramUserId), marketId, marketSlug, question, JSON.stringify(outcomes), expiresAt)
+  }
+
+  consumeMarketSelection(token: string, telegramUserId: number, outcomeIndex: number, now: number): {
+    marketId: string; marketSlug: string; question: string; outcome: string
+  } | null {
+    if (!Number.isSafeInteger(outcomeIndex) || outcomeIndex < 0 || outcomeIndex > 1) return null
+    const sql = this.ctx.storage.sql
+    const row = sql.exec<{ market_id: string; market_slug: string; question: string; outcomes_json: string; expires_at: number; consumed: number }>(
+      'SELECT market_id, market_slug, question, outcomes_json, expires_at, consumed FROM market_selections WHERE token = ? AND telegram_user_id = ? LIMIT 1',
+      token, String(telegramUserId),
+    ).toArray()[0]
+    if (!row || row.expires_at <= now || row.consumed !== 0) return null
+    let outcomes: unknown
+    try { outcomes = JSON.parse(row.outcomes_json) as unknown } catch { return null }
+    if (!Array.isArray(outcomes) || outcomes.length !== 2 || outcomes.some((value) => typeof value !== 'string')) return null
+    sql.exec('UPDATE market_selections SET consumed = 1 WHERE token = ? AND consumed = 0', token)
+    return { marketId: row.market_id, marketSlug: row.market_slug, question: row.question, outcome: outcomes[outcomeIndex] as string }
   }
 
   createScenarioQuote(token: string, telegramUserId: number, scenario: string, requestJson: string, cost: number, expiresAt: number, now: number): void {
