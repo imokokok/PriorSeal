@@ -123,7 +123,7 @@ async function runAgentRetailReadiness({ env = process.env, fetcher = fetch, log
   assert(live.body.status === "ok", "Liveness is not healthy");
   assert(ready.body.status === "ready" && ready.body.storage === "d1", "Durable storage is not ready");
   const releaseVersion = string(version.body.version, "Release version");
-  assert(/^[0-9a-f]{40}$/.test(releaseVersion), "Release version is not an immutable Git SHA");
+  assert(/^[0-9a-f]{40}$/.test(releaseVersion), `Release version ${JSON.stringify(releaseVersion)} is not an immutable Git SHA`);
   assert(version.body.service === "priorseal", "Version endpoint is not PriorSeal");
   assert(!version.headers.has("x-render-origin-server") && !version.headers.has("rndr-id"), "Readiness request reached a retired origin");
   assert(capabilities.body.schema === "priorseal.capabilities.v1", "Capabilities schema is unavailable");
