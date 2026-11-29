@@ -1,10 +1,371 @@
-import { AppShell, Notice, PageHeader } from '../components'
+import { useEffect, useMemo, useState } from 'react'
+import { Notice, PageHeader } from '../components'
 import './base-lending-telegram.css'
+import './telegram-defi-mini-app.css'
+
+type Scenario = 'base_lending' | 'hyperliquid_perps' | 'dex_swap'
+type TelegramWebApp = {
+  initDataUnsafe?: { user?: { language_code?: string } }
+  ready?: () => void
+  expand?: () => void
+  sendData?: (data: string) => void
+}
+
+declare global {
+  interface Window {
+    Telegram?: { WebApp?: TelegramWebApp }
+  }
+}
+
+const DEX_ROUTES = [
+  ['base-aerodrome-slipstream-weth-usdc-cl100', 'Base · Aerodrome · WETH / USDC'],
+  ['base-aerodrome-slipstream-usdc-usdt-cl1', 'Base · Aerodrome · USDC / USDT'],
+  ['base-weth-usdc', 'Base · Uniswap · WETH / USDC'],
+  ['base-uniswap-v3-weth-usdc-500', 'Base · Uniswap · WETH / USDC · 0.05% pool'],
+  ['base-pancakeswap-v3-usdc-usdt', 'Base · PancakeSwap · USDC / USDT'],
+  ['bnb-pancakeswap-v3-usdt-usdc', 'BNB Chain · PancakeSwap · USDT / USDC'],
+  ['bnb-pancakeswap-v3-usdt-wbnb', 'BNB Chain · PancakeSwap · USDT / WBNB'],
+  ['monad-wmon-usdc', 'Monad · Uniswap · WMON / USDC'],
+] as const
+const DEX_ASSETS: Record<(typeof DEX_ROUTES)[number][0], [string, string]> = {
+  'base-aerodrome-slipstream-weth-usdc-cl100': ['WETH', 'USDC'],
+  'base-aerodrome-slipstream-usdc-usdt-cl1': ['USDC', 'USDT'],
+  'base-weth-usdc': ['WETH', 'USDC'],
+  'base-uniswap-v3-weth-usdc-500': ['WETH', 'USDC'],
+  'base-pancakeswap-v3-usdc-usdt': ['USDC', 'USDT'],
+  'bnb-pancakeswap-v3-usdt-usdc': ['USDT', 'USDC'],
+  'bnb-pancakeswap-v3-usdt-wbnb': ['USDT', 'WBNB'],
+  'monad-wmon-usdc': ['WMON', 'USDC'],
+}
+
+const copy = {
+  en: {
+    eyebrow: 'INSIGHT × PRIORSEAL / TELEGRAM',
+    title: 'Choose a risk check',
+    intro: 'Tell us what you are considering. We will show the inputs and credit cost in Telegram before checking live data.',
+    mode: 'Assessment only',
+    noWallet: 'No wallet connection. No transaction or order is created.',
+    lending: 'Lending',
+    lendingSub: 'Check a what-if borrow against current protocol limits.',
+    perp: 'Perpetuals',
+    perpSub: 'Check leverage, market depth, oracle prices, and funding.',
+    swap: 'DEX swap',
+    swapSub: 'Review a quote and spot-to-TWAP price difference.',
+    scenario: 'Scenario',
+    protocol: 'Protocol',
+    action: 'What are you planning?',
+    collateral: 'Collateral asset',
+    loan: 'Borrow asset',
+    collateralValue: 'Collateral value after the action (USD)',
+    debtValue: 'Total debt after the action (USD)',
+    size: 'Position size (USD)',
+    margin: 'Margin (USD)',
+    market: 'Market',
+    side: 'Direction',
+    route: 'Reviewed swap route',
+    amount: 'Amount to swap',
+    direction: 'Swap direction',
+    forward: 'First asset to second',
+    reverse: 'Second asset to first',
+    long: 'Long · benefit if price rises',
+    short: 'Short · benefit if price falls',
+    supply: 'Supply',
+    borrow: 'Borrow',
+    prepare: 'Continue in Telegram',
+    notInTelegram: 'Open this page from the bot menu in Telegram to send your choices securely.',
+    sent: 'Sent to the bot. Review the displayed credit cost and press Confirm to start the assessment.',
+    amountHint: 'Enter a positive number. USD values are your own estimate; we do not read your wallet.',
+    lendHint: 'Use the total collateral and debt you expect after the action. Current on-chain risk limits are checked.',
+    perpHint: 'The assessment checks reviewed BTC/ETH markets, declared leverage, cross-oracle prices, and live venue data.',
+    swapHint: 'Only the listed reviewed pools are available. The quote is indicative and no slippage-protected order is built.',
+    disclaimer: 'The result is a read-only risk assessment, not a prediction, financial advice, or permission to trade.',
+  },
+  zh: {
+    eyebrow: 'INSIGHT × PRIORSEAL / TELEGRAM',
+    title: '选择风险评估',
+    intro: '告诉我们你正在考虑的操作。读取实时数据前，机器人会先展示参数和积分费用。',
+    mode: '仅评估',
+    noWallet: '不连接钱包，也不会创建交易或订单。',
+    lending: '借贷',
+    lendingSub: '按协议当前参数检查假设中的借款风险。',
+    perp: '永续合约',
+    perpSub: '检查杠杆、盘口深度、预言机价格和资金费率。',
+    swap: 'DEX 兑换',
+    swapSub: '查看报价与现货/TWAP 价格偏差。',
+    scenario: '场景',
+    protocol: '协议',
+    action: '你准备做什么？',
+    collateral: '抵押资产',
+    loan: '借款资产',
+    collateralValue: '操作后的抵押品总价值（美元）',
+    debtValue: '操作后的债务总额（美元）',
+    size: '仓位名义价值（美元）',
+    margin: '保证金（美元）',
+    market: '交易对',
+    side: '方向',
+    route: '已审核兑换池',
+    amount: '兑换数量',
+    direction: '兑换方向',
+    forward: '池中第一种资产 → 第二种',
+    reverse: '池中第二种资产 → 第一种',
+    long: '做多 · 价格上涨时获益',
+    short: '做空 · 价格下跌时获益',
+    supply: '存入',
+    borrow: '借款',
+    prepare: '继续到 Telegram 确认',
+    notInTelegram: '请从 Telegram 机器人菜单打开此页面，才能安全地把选项发送给机器人。',
+    sent: '已发送给机器人。请先查看积分费用，再点击“确认”开始评估。',
+    amountHint: '请输入大于 0 的数字。美元估值由你填写；我们不会读取钱包。',
+    lendHint: '填写操作完成后的抵押品与债务总额。评估会读取协议链上风险参数。',
+    perpHint: '评估会检查已审核的 BTC/ETH 市场、杠杆、跨源预言机价格和实时盘口数据。',
+    swapHint: '只能选择列表中的已审核池。报价仅供参考，不会生成带滑点保护的交易。',
+    disclaimer: '结果是只读风险评估，不是预测、投资建议或交易许可。',
+  },
+} as const
+
+function positive(value: string): number | null {
+  if (!/^(?:0|[1-9]\d*)(?:\.\d{1,8})?$/.test(value)) return null
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+}
+
+function requestedScenario(): Scenario {
+  const value = new URLSearchParams(window.location.search).get('scenario')
+  return value === 'hyperliquid_perps' || value === 'dex_swap' ? value : 'base_lending'
+}
 
 export function TelegramScenarioMiniAppPage() {
-  return <AppShell><div className="lending-mini-app" data-telegram-mini-app="true">
-    <PageHeader eyebrow="INSIGHT × PRIORSEAL / TELEGRAM" title="Assessment review">The Telegram product is being rolled out in stages. The Polymarket market assessment is the only active user flow today.</PageHeader>
-    <Notice tone="info" title="Other assessment reviews are not enabled">Base lending, Hyperliquid perps, and DEX swap will appear here after each scenario has a guided input form, account-aware usage limits, and an assessment-only response that contains no executable call or order envelope.</Notice>
-    <section className="panel lending-form"><div className="lending-form-heading"><span className="exact-index">READ ONLY</span><h2>No wallet or transaction access</h2><p>Insight and PriorSeal will provide risk assessments and verifiable evidence. They will not connect to user wallets, request transaction signatures, create authorizations, submit orders, or relay user transactions through this Telegram product.</p></div></section>
-  </div></AppShell>
+  const [language, setLanguage] = useState<'en' | 'zh'>('en')
+  const [scenario, setScenario] = useState<Scenario>(requestedScenario)
+  const [protocolId, setProtocolId] = useState('aave-v3-base')
+  const [action, setAction] = useState<'supply' | 'borrow'>('borrow')
+  const [collateralSymbol, setCollateralSymbol] = useState('WETH')
+  const [loanSymbol, setLoanSymbol] = useState('USDC')
+  const [collateralValueUsd, setCollateralValueUsd] = useState('5000')
+  const [debtValueUsd, setDebtValueUsd] = useState('1200')
+  const [assetSymbol, setAssetSymbol] = useState<'BTC' | 'ETH'>('BTC')
+  const [perpAction, setPerpAction] = useState<'open_long' | 'open_short'>('open_long')
+  const [sizeUsd, setSizeUsd] = useState('600')
+  const [marginValueUsd, setMarginValueUsd] = useState('300')
+  const [profileId, setProfileId] = useState<(typeof DEX_ROUTES)[number][0]>(DEX_ROUTES[0][0])
+  const [direction, setDirection] = useState<'token0-to-token1' | 'token1-to-token0'>('token0-to-token1')
+  const [amountIn, setAmountIn] = useState('0.01')
+  const [notice, setNotice] = useState('')
+  const t = copy[language]
+  const [token0, token1] = DEX_ASSETS[profileId]
+  const miniApp = typeof window !== 'undefined' ? window.Telegram?.WebApp : undefined
+  const isTelegram = Boolean(miniApp?.sendData)
+
+  useEffect(() => {
+    const code = window.Telegram?.WebApp?.initDataUnsafe?.user?.language_code ?? navigator.language
+    setLanguage(code.toLowerCase().startsWith('zh') ? 'zh' : 'en')
+    window.Telegram?.WebApp?.ready?.()
+    window.Telegram?.WebApp?.expand?.()
+  }, [])
+
+  const collateralOptions = useMemo(
+    () => (protocolId === 'compound-v3-base' ? ['WETH', 'cbETH'] : ['ETH', 'WBTC', 'cbBTC', 'tBTC', 'cbETH', 'USDC', 'USDT']),
+    [protocolId],
+  )
+  const loanOptions = protocolId === 'compound-v3-base' ? ['USDC'] : ['USDC', 'USDT', 'ETH', 'WBTC', 'cbBTC', 'tBTC', 'cbETH']
+
+  function submit() {
+    if (!miniApp?.sendData) {
+      setNotice(t.notInTelegram)
+      return
+    }
+    let payload: Record<string, unknown>
+    if (scenario === 'base_lending') {
+      const collateral = positive(collateralValueUsd)
+      const debt = debtValueUsd === '0' ? 0 : positive(debtValueUsd)
+      if (collateral === null || debt === null) {
+        setNotice(t.amountHint)
+        return
+      }
+      payload = { scenario, input: { protocolId, action, collateralSymbol, loanSymbol, collateralValueUsd: collateral, debtValueUsd: debt } }
+    } else if (scenario === 'hyperliquid_perps') {
+      const size = positive(sizeUsd)
+      const margin = positive(marginValueUsd)
+      if (size === null || margin === null) {
+        setNotice(t.amountHint)
+        return
+      }
+      payload = {
+        scenario,
+        input: { protocolId: 'hyperliquid-perps-mainnet', action: perpAction, assetSymbol, marginAssetSymbol: 'USDC', sizeUsd: size, marginValueUsd: margin },
+      }
+    } else {
+      if (positive(amountIn) === null) {
+        setNotice(t.amountHint)
+        return
+      }
+      payload = { scenario, input: { profileId, direction, amountIn } }
+    }
+    miniApp.sendData(JSON.stringify({ type: 'insight_telegram_scenario_v1', ...payload }))
+    setNotice(t.sent)
+  }
+
+  return (
+    <main id="main-content" className="telegram-scenario-standalone">
+      <div className="lending-mini-app telegram-defi-mini-app" data-telegram-mini-app="true">
+        <PageHeader eyebrow={t.eyebrow} title={t.title}>
+          {t.intro}
+        </PageHeader>
+        <div className="telegram-scenario-notices">
+          <Notice tone="info" title={t.mode}>
+            {t.noWallet}
+          </Notice>
+        </div>
+        <section className="telegram-scenario-picker" aria-label={t.scenario}>
+          {(['base_lending', 'hyperliquid_perps', 'dex_swap'] as const).map((item) => {
+            const title = item === 'base_lending' ? t.lending : item === 'hyperliquid_perps' ? t.perp : t.swap
+            const subtitle = item === 'base_lending' ? t.lendingSub : item === 'hyperliquid_perps' ? t.perpSub : t.swapSub
+            return (
+              <button
+                type="button"
+                className={`telegram-scenario-card${scenario === item ? ' is-selected' : ''}`}
+                aria-pressed={scenario === item}
+                key={item}
+                onClick={() => {
+                  setScenario(item)
+                  setNotice('')
+                }}
+              >
+                <span>{title}</span>
+                <small>{subtitle}</small>
+              </button>
+            )
+          })}
+        </section>
+        <section className="panel lending-form telegram-scenario-form">
+          {scenario === 'base_lending' && (
+            <>
+              <h2>{t.lending}</h2>
+              <p className="telegram-field-help">{t.lendHint}</p>
+              <div className="lending-form-grid">
+                <label>
+                  {t.protocol}
+                  <select
+                    value={protocolId}
+                    onChange={(event) => {
+                      const id = event.target.value
+                      setProtocolId(id)
+                      setCollateralSymbol(id === 'compound-v3-base' ? 'WETH' : 'ETH')
+                      setLoanSymbol('USDC')
+                    }}
+                  >
+                    <option value="aave-v3-base">Aave V3 · Base</option>
+                    <option value="compound-v3-base">Compound V3 · Base</option>
+                  </select>
+                </label>
+                <label>
+                  {t.action}
+                  <select value={action} onChange={(event) => setAction(event.target.value as 'supply' | 'borrow')}>
+                    <option value="borrow">{t.borrow}</option>
+                    <option value="supply">{t.supply}</option>
+                  </select>
+                </label>
+                <label>
+                  {t.collateral}
+                  <select value={collateralSymbol} onChange={(event) => setCollateralSymbol(event.target.value)}>
+                    {collateralOptions.map((symbol) => (
+                      <option key={symbol}>{symbol}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  {t.loan}
+                  <select value={loanSymbol} onChange={(event) => setLoanSymbol(event.target.value)}>
+                    {loanOptions.map((symbol) => (
+                      <option key={symbol}>{symbol}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  {t.collateralValue}
+                  <input inputMode="decimal" value={collateralValueUsd} onChange={(event) => setCollateralValueUsd(event.target.value)} />
+                </label>
+                <label>
+                  {t.debtValue}
+                  <input inputMode="decimal" value={debtValueUsd} onChange={(event) => setDebtValueUsd(event.target.value)} />
+                </label>
+              </div>
+            </>
+          )}
+          {scenario === 'hyperliquid_perps' && (
+            <>
+              <h2>{t.perp}</h2>
+              <p className="telegram-field-help">{t.perpHint}</p>
+              <div className="lending-form-grid">
+                <label>
+                  {t.market}
+                  <select value={assetSymbol} onChange={(event) => setAssetSymbol(event.target.value as 'BTC' | 'ETH')}>
+                    <option value="BTC">BTC-PERP</option>
+                    <option value="ETH">ETH-PERP</option>
+                  </select>
+                </label>
+                <label>
+                  {t.side}
+                  <select value={perpAction} onChange={(event) => setPerpAction(event.target.value as 'open_long' | 'open_short')}>
+                    <option value="open_long">{t.long}</option>
+                    <option value="open_short">{t.short}</option>
+                  </select>
+                </label>
+                <label>
+                  {t.size}
+                  <input inputMode="decimal" value={sizeUsd} onChange={(event) => setSizeUsd(event.target.value)} />
+                </label>
+                <label>
+                  {t.margin}
+                  <input inputMode="decimal" value={marginValueUsd} onChange={(event) => setMarginValueUsd(event.target.value)} />
+                </label>
+              </div>
+            </>
+          )}
+          {scenario === 'dex_swap' && (
+            <>
+              <h2>{t.swap}</h2>
+              <p className="telegram-field-help">{t.swapHint}</p>
+              <div className="lending-form-grid">
+                <label>
+                  {t.route}
+                  <select value={profileId} onChange={(event) => setProfileId(event.target.value as (typeof DEX_ROUTES)[number][0])}>
+                    {DEX_ROUTES.map(([id, label]) => (
+                      <option value={id} key={id}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  {t.direction}
+                  <select value={direction} onChange={(event) => setDirection(event.target.value as 'token0-to-token1' | 'token1-to-token0')}>
+                    <option value="token0-to-token1">
+                      {token0} → {token1}
+                    </option>
+                    <option value="token1-to-token0">
+                      {token1} → {token0}
+                    </option>
+                  </select>
+                </label>
+                <label>
+                  {t.amount}
+                  <input inputMode="decimal" value={amountIn} onChange={(event) => setAmountIn(event.target.value)} />
+                </label>
+              </div>
+            </>
+          )}
+          <button type="button" className="button primary telegram-scenario-submit" onClick={submit}>
+            {t.prepare}
+          </button>
+          {notice && (
+            <p className="telegram-scenario-status" role="status">
+              {notice}
+            </p>
+          )}
+        </section>
+        <p className="telegram-scenario-disclaimer">{t.disclaimer}</p>
+      </div>
+    </main>
+  )
 }

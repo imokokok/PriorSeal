@@ -9,7 +9,7 @@ This bot is a read-only assessment and evidence interface. It does not connect t
 3. One successful assessment is sponsored before account linking. A failed assessment or failed Telegram delivery does not consume that trial.
 4. To continue, use `/link`, sign in on the official Insight website, and explicitly confirm the one-time account link. It expires after 15 minutes and can be used once.
 5. Use `/account` to check the Insight credit balance and price. Linked assessments debit credits only after Insight returns a trusted signed result. The bot does not require users to create an API key. `/unlink` removes the association.
-6. The other three scenes are available from the menu: Base lending, Hyperliquid perps, and DEX swap. They require a linked Insight account and use guided text input plus a separate seven-day confirmation.
+6. The other three scenes open a guided Mini App from the menu: Aave V3 or Compound V3 lending on Base, BTC/ETH perps on Hyperliquid, and eight reviewed DEX routes on Base, BNB Chain, or Monad. The form returns the selected inputs to the bot, which repeats them with the current credit price and balance before a separate confirmation. They require a linked Insight account; current market and protocol data is read only after confirmation.
 7. English is the default. Tap **🌐 中文** in the menu or send `/language` to switch to Simplified Chinese; the choice is saved for the Telegram account. The menu button then changes to **🌐 English**.
 
 The two-minute quote review window for general Polymarket markets is separate from the market-close buffer. The Worker records successful confirmation-to-Telegram-delivery durations without Telegram IDs or request contents, retaining at most 10,000 samples for 30 days. The measured reserve and market-close cutoff are retained for the legacy BTC five-minute flow only. Price drift is measured against the live market tick size, not a fixed percentage.
@@ -33,6 +33,8 @@ Use the pinned Node.js version (`nvm use`) and the root-installed Wrangler.
    ```
 
    `TELEGRAM_INTEGRATION_PRIVATE_KEY` is an Ed25519 PKCS#8 PEM private key. Insight pins the matching public key in server code and verifies signed method, path, body, and timestamp headers. Keep the private key only in this Cloudflare Worker secret; do not configure a shared secret in Vercel. The Worker also needs `INSIGHT_BASE_URL` and `INSIGHT_KEY_REGISTRY_URL` from its config.
+
+   The scenario Mini App defaults to `https://priorseal.xyz/telegram/scenarios`. To use another HTTPS deployment, optionally set `LENDING_MINI_APP_URL` and its exact HTTPS origin in `LENDING_MINI_APP_ORIGIN`; the Worker rejects a URL whose origin does not match. Register the Mini App domain for the bot with BotFather before release.
 
 3. Generate types and inspect the deployment preview before an initial/manual deployment:
 
@@ -59,11 +61,11 @@ The first deployment creates the SQLite-backed Durable Object migration declared
 | Scene | Current state | Planned user input | Hard boundary |
 | --- | --- | --- | --- |
 | Polymarket | Controlled pilot | BTC market and Up/Down buttons | No order placement or trade authorization |
-| Base lending | Coming soon | Public position read or user-declared what-if | No raw calls or calldata |
-| Hyperliquid perps | Coming soon | Guided position size and margin | No order envelope or exchange submission |
-| DEX swap | Coming soon | Guided pair, amount, quote age, and risk limits | No recipient, approval call, or swap submission |
+| Base lending | Guided Mini App | Aave V3 or Compound V3 on Base; user-declared post-action collateral and debt | No wallet position read, raw calls, or calldata |
+| Hyperliquid perps | Guided Mini App | BTC/ETH, long/short, size and margin | No order envelope or exchange submission |
+| DEX swap | Guided Mini App | Eight reviewed Base, BNB Chain, and Monad routes; selected direction and input amount | No recipient, approval call, or swap submission |
 
-The closed Base lending Mini App and old perp/swap artifact importer show a stage notice. The prior lending and swap execution-oriented endpoints return `410 Gone`. Product contracts and release gates are in [the four-scene design](../docs/integrations/telegram-four-scenes.md).
+The public scenario Mini App is an input form only. It returns choices to the bot; price and available balance are repeated in Telegram before the user confirms. The prior execution-oriented endpoints remain disabled. Product contracts and release gates are in [the four-scene design](../docs/integrations/telegram-four-scenes.md).
 
 ## Data handling
 

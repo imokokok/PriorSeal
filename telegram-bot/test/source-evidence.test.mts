@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import test from "node:test";
 import { hashTypedData, keccak256, toBytes } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -13,6 +14,8 @@ import {
 import { collectMarketEvidence, readStoredMarketEvidence } from "../src/source-evidence.ts";
 
 const signer = privateKeyToAccount(`0x${"47".repeat(32)}` as `0x${string}`);
+const telegramServiceKey = generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "der" }).toString("base64");
+const telegramLink = { telegramUserId: 123456, updateId: 987654 };
 const now = Math.floor(Date.now() / 1000);
 const keyRegistry = {
   keys: [
@@ -181,8 +184,8 @@ function mockFetcher(response: unknown) {
         headers: { "content-type": "application/json" },
       });
     }
-    if (url.endsWith("/api/v1/polymarket/evidence")) {
-      return new Response(JSON.stringify(response), {
+    if (url.endsWith("/api/telegram/evidence")) {
+      return new Response(JSON.stringify({ ...response as object, billing: { chargeConfirmed: true, chargedCredits: 20, balanceAfter: 80 } }), {
         headers: { "content-type": "application/json" },
       });
     }
@@ -196,12 +199,13 @@ test("fetches reviewed evidence, verifies Insight signature, and returns a Prior
   const { calls, fetcher } = mockFetcher(response);
   const record = await collectMarketEvidence(
     {
-      INSIGHT_API_KEY: "test-api-key",
+      TELEGRAM_INTEGRATION_PRIVATE_KEY: telegramServiceKey,
       INSIGHT_BASE_URL: "https://www.oracleinsight.xyz",
       INSIGHT_KEY_REGISTRY_URL:
         "https://www.oracleinsight.xyz/.well-known/oracle-keys.json",
     },
     evidence.market.id,
+    telegramLink,
     fetcher,
   );
   const commitment = insightPolymarketSourceEvidenceCommitment(response);
@@ -223,19 +227,19 @@ test("fetches reviewed evidence, verifies Insight signature, and returns a Prior
   assert.ok(
     calls.some(
       (call) =>
-        call.url.endsWith("/api/v1/polymarket/evidence") &&
+        call.url.endsWith("/api/telegram/evidence") &&
         call.init.method === "POST",
     ),
   );
   const evidenceCall = calls.find((call) =>
-    call.url.endsWith("/api/v1/polymarket/evidence"),
+    call.url.endsWith("/api/telegram/evidence"),
   )!;
-  assert.equal(
-    new Headers(evidenceCall.init.headers).get("X-API-Key"),
-    "test-api-key",
-  );
+  assert.match(new Headers(evidenceCall.init.headers).get("x-telegram-signature") ?? "", /^[A-Za-z0-9+/]{86}==$/);
+  assert.equal(new Headers(evidenceCall.init.headers).get("x-telegram-key-id"), "telegram-ed25519-v1");
   assert.deepEqual(JSON.parse(String(evidenceCall.init.body)), {
     marketId: "market-1",
+    telegramUserId: "123456",
+    updateId: 987654,
   });
 });
 
@@ -294,12 +298,13 @@ test("Telegram summaries retain bounded public-source identity without exposing 
   const { fetcher } = mockFetcher(response);
   const record = await collectMarketEvidence(
     {
-      INSIGHT_API_KEY: "test-api-key",
+      TELEGRAM_INTEGRATION_PRIVATE_KEY: telegramServiceKey,
       INSIGHT_BASE_URL: "https://www.oracleinsight.xyz",
       INSIGHT_KEY_REGISTRY_URL:
         "https://www.oracleinsight.xyz/.well-known/oracle-keys.json",
     },
     evidence.market.id,
+    telegramLink,
     fetcher,
   );
   assert.match(record.summary, /SEC CIK 0000320193 \| 1 recent filing records/);
@@ -321,12 +326,13 @@ test("fails closed on modified evidence and rejects non-Insight upstream origins
   await assert.rejects(
     collectMarketEvidence(
       {
-        INSIGHT_API_KEY: "test-api-key",
+        TELEGRAM_INTEGRATION_PRIVATE_KEY: telegramServiceKey,
         INSIGHT_BASE_URL: "https://www.oracleinsight.xyz",
         INSIGHT_KEY_REGISTRY_URL:
           "https://www.oracleinsight.xyz/.well-known/oracle-keys.json",
       },
       evidence.market.id,
+      telegramLink,
       fetcher,
     ),
     /EVIDENCE_ATTESTATION_EVIDENCE_HASH_MISMATCH/,
@@ -336,12 +342,13 @@ test("fails closed on modified evidence and rejects non-Insight upstream origins
   await assert.rejects(
     collectMarketEvidence(
       {
-        INSIGHT_API_KEY: "test-api-key",
+        TELEGRAM_INTEGRATION_PRIVATE_KEY: telegramServiceKey,
         INSIGHT_BASE_URL: "https://www.oracleinsight.xyz",
         INSIGHT_KEY_REGISTRY_URL:
           "https://www.oracleinsight.xyz/.well-known/oracle-keys.json",
       },
       evidence.market.id,
+      telegramLink,
       unsignedFetcher,
     ),
     /EVIDENCE_ATTESTATION_MALFORMED/,
@@ -349,12 +356,13 @@ test("fails closed on modified evidence and rejects non-Insight upstream origins
   await assert.rejects(
     collectMarketEvidence(
       {
-        INSIGHT_API_KEY: "test-api-key",
+        TELEGRAM_INTEGRATION_PRIVATE_KEY: telegramServiceKey,
         INSIGHT_BASE_URL: "https://attacker.example",
         INSIGHT_KEY_REGISTRY_URL:
           "https://attacker.example/.well-known/oracle-keys.json",
       },
       evidence.market.id,
+      telegramLink,
       fetcher,
     ),
     /BOT_UPSTREAM_URL_INVALID/,
@@ -404,12 +412,13 @@ test("summarizes AviationWeather evidence in the verified Telegram record", asyn
   const { fetcher } = mockFetcher(response);
   const record = await collectMarketEvidence(
     {
-      INSIGHT_API_KEY: "test-api-key",
+      TELEGRAM_INTEGRATION_PRIVATE_KEY: telegramServiceKey,
       INSIGHT_BASE_URL: "https://www.oracleinsight.xyz",
       INSIGHT_KEY_REGISTRY_URL:
         "https://www.oracleinsight.xyz/.well-known/oracle-keys.json",
     },
     sourceEvidence.market.id,
+    telegramLink,
     fetcher,
   );
   assert.match(record.summary, /KDAL \| 1 raw METAR reports/);

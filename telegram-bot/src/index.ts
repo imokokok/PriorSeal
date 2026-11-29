@@ -23,6 +23,7 @@ import {
   type PolymarketEventMarketChoice,
 } from './market-data.js'
 import { createInsightFetcher } from './insight-fetch.js'
+import { parseScenarioMiniAppData } from './scenario-mini-app-api.js'
 import {
   MAX_SCENARIO_REQUESTS_PER_DAY,
   MAX_SCENARIO_REQUESTS_PER_HOUR,
@@ -44,7 +45,7 @@ type Env = Cloudflare.Env & {
   LENDING_MINI_APP_URL?: string
 }
 
-type TelegramMessage = { chat: { id: number }; from?: { id: number; language_code?: string }; text?: string }
+type TelegramMessage = { chat: { id: number }; from?: { id: number; language_code?: string }; text?: string; web_app_data?: { data: string; button_text?: string } }
 type TelegramCallbackQuery = { id: string; from: { id: number; language_code?: string }; message?: TelegramMessage; data?: string }
 type TelegramUpdate = { update_id: number; message?: TelegramMessage; callback_query?: TelegramCallbackQuery }
 type GuardVerdict = 'ALLOW' | 'CAUTION' | 'BLOCK'
@@ -111,11 +112,13 @@ function allowedChat(chatId: number, raw: string | undefined): boolean {
 
 function parseTelegramMessage(value: unknown): TelegramMessage | null {
   if (!isRecord(value) || !isRecord(value.chat) || !Number.isSafeInteger(value.chat.id) ||
-      (value.text !== undefined && typeof value.text !== 'string')) return null
+      (value.text !== undefined && typeof value.text !== 'string') ||
+      (value.web_app_data !== undefined && (!isRecord(value.web_app_data) || typeof value.web_app_data.data !== 'string' || value.web_app_data.data.length > 4_096 || (value.web_app_data.button_text !== undefined && (typeof value.web_app_data.button_text !== 'string' || value.web_app_data.button_text.length > 64))))) return null
   return {
     chat: { id: value.chat.id as number },
     ...(isRecord(value.from) && Number.isSafeInteger(value.from.id) ? { from: { id: value.from.id as number, ...(typeof value.from.language_code === 'string' ? { language_code: value.from.language_code.slice(0, 16) } : {}) } } : {}),
     ...(typeof value.text === 'string' ? { text: value.text } : {}),
+    ...(isRecord(value.web_app_data) && typeof value.web_app_data.data === 'string' ? { web_app_data: { data: value.web_app_data.data, ...(typeof value.web_app_data.button_text === 'string' ? { button_text: value.web_app_data.button_text } : {}) } } : {}),
   }
 }
 
@@ -199,22 +202,40 @@ async function answerTelegramCallback(env: Env, callbackQueryId: string, text?: 
   } catch { /* the chat reply below remains the source of truth */ }
 }
 
-function assessmentMenu(): Record<string, unknown> {
+function scenarioMiniAppUrl(env: Env, scenario: TelegramScenario): string | null {
+  const rawUrl = env.LENDING_MINI_APP_URL?.trim() || 'https://priorseal.xyz/telegram/scenarios'
+  const expectedOrigin = env.LENDING_MINI_APP_ORIGIN?.trim() || 'https://priorseal.xyz'
+  try {
+    const url = new URL(rawUrl)
+    const origin = new URL(expectedOrigin)
+    if (url.protocol !== 'https:' || origin.protocol !== 'https:' || origin.origin !== expectedOrigin || url.origin !== origin.origin || url.username || url.password || url.hash) return null
+    url.search = ''
+    url.searchParams.set('scenario', scenario)
+    return url.toString()
+  } catch { return null }
+}
+
+function scenarioButton(env: Env, scenario: TelegramScenario, text: string): Record<string, unknown> {
+  const url = scenarioMiniAppUrl(env, scenario)
+  return url ? { text, web_app: { url } } : { text, callback_data: `scene:${scenario}` }
+}
+
+function assessmentMenu(env: Env): Record<string, unknown> {
   return { inline_keyboard: [
-    [{ text: 'Assess Polymarket', callback_data: 'market:generic:menu' }, { text: 'Assess Base lending', callback_data: 'scene:lending' }],
+    [{ text: 'Assess Polymarket', callback_data: 'market:generic:menu' }, scenarioButton(env, 'base_lending', 'Assess lending')],
     [{ text: 'Explore Polymarket events', url: INSIGHT_POLYMARKET_EVENTS_URL }, { text: 'View positions', url: INSIGHT_POLYMARKET_POSITIONS_URL }],
-    [{ text: 'Assess Hyperliquid perps', callback_data: 'scene:perp' }, { text: 'Assess DEX swap', callback_data: 'scene:swap' }],
+    [scenarioButton(env, 'hyperliquid_perps', 'Assess perps'), scenarioButton(env, 'dex_swap', 'Assess swap')],
     [{ text: 'Link Insight account', callback_data: 'account:link' }, { text: 'Credits & account', callback_data: 'account:status' }],
     [{ text: '🌐 中文', callback_data: 'language:zh' }],
   ] }
 }
 
-function localizedMenu(locale: 'en' | 'zh'): Record<string, unknown> {
-  if (locale === 'en') return assessmentMenu()
+function localizedMenu(locale: 'en' | 'zh', env: Env): Record<string, unknown> {
+  if (locale === 'en') return assessmentMenu(env)
   return { inline_keyboard: [
-    [{ text: '评估 Polymarket', callback_data: 'market:generic:menu' }, { text: '评估 Base 借贷', callback_data: 'scene:lending' }],
+    [{ text: '评估 Polymarket', callback_data: 'market:generic:menu' }, scenarioButton(env, 'base_lending', '评估借贷')],
     [{ text: '浏览 Polymarket 事件', url: INSIGHT_POLYMARKET_EVENTS_URL }, { text: '查看持仓', url: INSIGHT_POLYMARKET_POSITIONS_URL }],
-    [{ text: '评估 Hyperliquid 永续', callback_data: 'scene:perp' }, { text: '评估 DEX Swap', callback_data: 'scene:swap' }],
+    [scenarioButton(env, 'hyperliquid_perps', '评估永续'), scenarioButton(env, 'dex_swap', '评估 Swap')],
     [{ text: '绑定 Insight 账户', callback_data: 'account:link' }, { text: '积分与账户', callback_data: 'account:status' }],
     [{ text: '🌐 English', callback_data: 'language:en' }],
   ] }
@@ -251,6 +272,35 @@ function parseScenarioCommand(command: BotCommand, raw: string): { scenario: Tel
     return { scenario: 'dex_swap', request: { scenario: 'dex_swap', input: { profileId, direction: direction!.toLowerCase() === 'forward' ? 'token0-to-token1' : 'token1-to-token0', amountIn } } }
   }
   return null
+}
+
+function scenarioInputSummary(scenario: string, request: Record<string, unknown>, locale: 'en' | 'zh'): string {
+  const input = isRecord(request.input) ? request.input : {}
+  if (scenario === 'base_lending') {
+    return locale === 'zh'
+      ? `协议：${input.protocolId === 'compound-v3-base' ? 'Compound V3（Base）' : 'Aave V3（Base）'}；操作：${input.action === 'supply' ? '存入' : '借款'}；抵押：${String(input.collateralSymbol)}；借款资产：${String(input.loanSymbol)}；操作后抵押价值：$${String(input.collateralValueUsd)}；总债务：$${String(input.debtValueUsd)}`
+      : `Protocol: ${input.protocolId === 'compound-v3-base' ? 'Compound V3 (Base)' : 'Aave V3 (Base)'}; action: ${String(input.action)}; collateral: ${String(input.collateralSymbol)}; borrow asset: ${String(input.loanSymbol)}; post-action collateral: $${String(input.collateralValueUsd)}; total debt: $${String(input.debtValueUsd)}`
+  }
+  if (scenario === 'hyperliquid_perps') {
+    const leverage = typeof input.sizeUsd === 'number' && typeof input.marginValueUsd === 'number' && input.marginValueUsd > 0 ? (input.sizeUsd / input.marginValueUsd).toFixed(2) : '—'
+    return locale === 'zh'
+      ? `市场：${String(input.assetSymbol)} 永续；方向：${input.action === 'open_short' ? '做空' : '做多'}；名义仓位：$${String(input.sizeUsd)}；保证金：$${String(input.marginValueUsd)}；估算杠杆：${leverage}×`
+      : `Market: ${String(input.assetSymbol)} perpetual; direction: ${input.action === 'open_short' ? 'short' : 'long'}; notional: $${String(input.sizeUsd)}; margin: $${String(input.marginValueUsd)}; estimated leverage: ${leverage}×`
+  }
+  const routeNames: Record<string, string> = {
+    'base-aerodrome-slipstream-weth-usdc-cl100': 'Base · Aerodrome · WETH / USDC',
+    'base-aerodrome-slipstream-usdc-usdt-cl1': 'Base · Aerodrome · USDC / USDT',
+    'base-weth-usdc': 'Base · Uniswap · WETH / USDC',
+    'base-uniswap-v3-weth-usdc-500': 'Base · Uniswap · WETH / USDC · 0.05%',
+    'base-pancakeswap-v3-usdc-usdt': 'Base · PancakeSwap · USDC / USDT',
+    'bnb-pancakeswap-v3-usdt-usdc': 'BNB Chain · PancakeSwap · USDT / USDC',
+    'bnb-pancakeswap-v3-usdt-wbnb': 'BNB Chain · PancakeSwap · USDT / WBNB',
+    'monad-wmon-usdc': 'Monad · WMON / USDC',
+  }
+  const routeName = typeof input.profileId === 'string' ? routeNames[input.profileId] ?? 'Reviewed DEX route' : 'Reviewed DEX route'
+  return locale === 'zh'
+    ? `兑换路线：${routeName}；方向：${input.direction === 'token1-to-token0' ? '第二种资产换第一种' : '第一种资产换第二种'}；输入数量：${String(input.amountIn)}`
+    : `Route: ${routeName}; direction: ${input.direction === 'token1-to-token0' ? 'second asset to first' : 'first asset to second'}; input amount: ${String(input.amountIn)}`
 }
 
 function marketSideKeyboard(): Record<string, unknown> {
@@ -1010,7 +1060,10 @@ export default {
     const message = update.message ?? callback?.message
     if (!message) return new Response('ok')
     const messageText = message.text ?? ''
-    let command = commandOf(messageText) ?? directPolymarketLinkCommand(messageText)
+    const miniAppPayload = message.web_app_data ? parseScenarioMiniAppData(message.web_app_data.data) : null
+    let command = miniAppPayload
+      ? { command: miniAppPayload.scenario === 'base_lending' ? 'lending' as const : miniAppPayload.scenario === 'hyperliquid_perps' ? 'perp' as const : 'swap' as const, args: 'mini-app' }
+      : commandOf(messageText) ?? directPolymarketLinkCommand(messageText)
     let confirmedAssessment: {
       slug: string; side: string; cost: number; referencePrice: number; tickSize: number; expiresAt: number
     } | null = null
@@ -1019,6 +1072,14 @@ export default {
     let confirmedEvidence: { marketId: string; cost: number } | null = null
     let confirmationReceivedAtMs: number | null = null
     const locale = await localeOf(env, update)
+    if (message.web_app_data && !miniAppPayload) {
+      if (message.chat.id > 0 && allowedChat(message.chat.id, env.ALLOWED_CHAT_IDS)) {
+        await sendTelegramMessage(env, message.chat.id,
+          locale === 'zh' ? '表单数据无效或已过期。请重新打开场景表单再试；没有发起评估。' : 'The form data is invalid or expired. Reopen the scenario form and try again. No assessment was started.',
+          localizedMenu(locale, env))
+      }
+      return new Response('ok')
+    }
     if (callback) {
       const callbackData = callback.data ?? ''
       if (message.chat.id <= 0 || callback.from.id !== message.chat.id) {
@@ -1035,7 +1096,7 @@ export default {
         await answerTelegramCallback(env, callback.id)
         await sendTelegramMessage(env, message.chat.id,
           selectedLocale === 'zh' ? '语言已切换为简体中文。' : 'Language set to English.',
-          localizedMenu(selectedLocale))
+          localizedMenu(selectedLocale, env))
         return new Response('ok')
       }
       if (callbackData === 'market:generic:menu') {
@@ -1093,29 +1154,38 @@ export default {
       }
       if (callbackData === 'menu:cancel') {
         await answerTelegramCallback(env, callback.id, 'Cancelled.')
-        await sendTelegramMessage(env, message.chat.id, locale === 'zh' ? '已取消，没有发起评估。准备好后使用 /menu。' : 'Cancelled. No assessment was requested. Use /menu whenever you are ready.', localizedMenu(locale))
+        await sendTelegramMessage(env, message.chat.id, locale === 'zh' ? '已取消，没有发起评估。准备好后使用 /menu。' : 'Cancelled. No assessment was requested. Use /menu whenever you are ready.', localizedMenu(locale, env))
         return new Response('ok')
       }
       if (callbackData === 'account:link' || callbackData === 'account:status') {
         await answerTelegramCallback(env, callback.id)
         command = { command: callbackData.endsWith(':link') ? 'link' : 'account', args: '' }
       } else if (callbackData.startsWith('scene:')) {
-        const target = callbackData === 'scene:lending' ? 'lending' : callbackData === 'scene:perp' ? 'perp' : callbackData === 'scene:swap' ? 'swap' : null
+        const target: TelegramScenario | null = callbackData === 'scene:base_lending' || callbackData === 'scene:lending' ? 'base_lending' : callbackData === 'scene:hyperliquid_perps' || callbackData === 'scene:perp' ? 'hyperliquid_perps' : callbackData === 'scene:dex_swap' || callbackData === 'scene:swap' ? 'dex_swap' : null
         if (!target) { await answerTelegramCallback(env, callback.id, 'Unknown scenario.'); return new Response('ok') }
         await answerTelegramCallback(env, callback.id)
-        const prompt = target === 'lending'
-          ? (locale === 'zh' ? 'Base 借贷只读评估。发送一行：/lending <supply|borrow> <抵押资产 WETH|USDC> <借款资产 WETH|USDC> <操作后抵押价值USD> <操作后债务USD>\n例：/lending borrow WETH USDC 5000 1200\n这是你声明的假设值，不读取或改变钱包。' : 'Base lending read-only check. Send: /lending <supply|borrow> <collateral WETH|USDC> <loan WETH|USDC> <post-action collateral USD> <post-action debt USD>\nExample: /lending borrow WETH USDC 5000 1200\nThese are your declared what-if values; no wallet is read or changed.')
-          : target === 'perp'
-            ? (locale === 'zh' ? 'Hyperliquid 永续只读评估。发送：/perp <long|short> <BTC|ETH> <名义仓位USD> <保证金USD>\n例：/perp long BTC 600 300\n不会创建或提交订单。' : 'Hyperliquid perp read-only check. Send: /perp <long|short> <BTC|ETH> <notional USD> <margin USD>\nExample: /perp long BTC 600 300\nNo order is created or submitted.')
-            : (locale === 'zh' ? 'DEX 只读报价与风险检查（Base Aerodrome 已审查池）。发送：/swap <weth-usdc|usdc-usdt> <forward|reverse> <输入数量>\n例：/swap weth-usdc forward 0.01\n不需要收款地址；不生成授权或交易数据。' : 'DEX read-only quote and risk check (reviewed Base Aerodrome pools). Send: /swap <weth-usdc|usdc-usdt> <forward|reverse> <input amount>\nExample: /swap weth-usdc forward 0.01\nNo recipient is needed; no approval or transaction data is created.')
-        await sendTelegramMessage(env, message.chat.id, prompt)
+        const url = scenarioMiniAppUrl(env, target)
+        if (!url) {
+          await sendTelegramMessage(env, message.chat.id, locale === 'zh' ? '场景表单暂不可用，请稍后重试。' : 'The scenario form is temporarily unavailable. Please try again later.')
+          return new Response('ok')
+        }
+        const sceneName = target === 'base_lending' ? (locale === 'zh' ? '借贷' : 'lending') : target === 'hyperliquid_perps' ? (locale === 'zh' ? '永续合约' : 'perpetuals') : 'DEX Swap'
+        await sendTelegramMessage(env, message.chat.id,
+          locale === 'zh' ? `填写${sceneName}场景参数。机器人会先展示积分价格和余额，只有你确认后才读取实时数据。` : `Enter your ${sceneName} scenario. The bot shows the credit price and balance first; live data is read only after you confirm.`,
+          { inline_keyboard: [[{ text: locale === 'zh' ? `打开${sceneName}表单` : `Open ${sceneName} form`, web_app: { url } }], [{ text: locale === 'zh' ? '取消' : 'Cancel', callback_data: 'menu:cancel' }]] })
         return new Response('ok')
       } else if (callbackData.startsWith('scenario-confirm:')) {
         const token = callbackData.slice('scenario-confirm:'.length)
         if (!/^[a-f0-9]{24}$/.test(token)) { await answerTelegramCallback(env, callback.id, locale === 'zh' ? '确认无效。' : 'Invalid confirmation.'); return new Response('ok') }
         const state = env.STATE.getByName(String(message.chat.id))
         confirmedScenario = await state.consumeScenarioQuote(token, message.chat.id, Math.floor(Date.now() / 1000))
-        if (!confirmedScenario) { await answerTelegramCallback(env, callback.id, locale === 'zh' ? '此报价已过期或已使用，请重新准备。' : 'This quote expired or was used. Please prepare it again.'); return new Response('ok') }
+        if (!confirmedScenario) {
+          await answerTelegramCallback(env, callback.id)
+          await sendTelegramMessage(env, message.chat.id,
+            locale === 'zh' ? '此确认已过期或已使用。请重新打开场景表单并核对新价格。' : 'This confirmation expired or was used. Reopen the scenario form to review a fresh price.',
+            localizedMenu(locale, env))
+          return new Response('ok')
+        }
         await answerTelegramCallback(env, callback.id, locale === 'zh' ? '已确认，正在读取当前数据并评估。' : 'Confirmed. Reading current data and assessing.')
         command = { command: 'scenario-run', args: '' }
       } else if (callbackData.startsWith('evidence-confirm:')) {
@@ -1189,9 +1259,10 @@ export default {
     const [requestedEvidenceRecordId, ...extraEvidenceRecordArgs] = evidenceRecordArgs
     const validEvidenceRecord = command.command === 'evidence-record' && Boolean(requestedEvidenceRecordId && !extraEvidenceRecordArgs.length &&
       /^\d{1,16}$/.test(requestedEvidenceRecordId) && Number.isSafeInteger(Number(requestedEvidenceRecordId)))
-    const scenarioCommand = command.command === 'lending' || command.command === 'perp' || command.command === 'swap'
+    const scenarioCommand = miniAppPayload ?? (command.command === 'lending' || command.command === 'perp' || command.command === 'swap'
       ? parseScenarioCommand(command.command, command.args)
       : null
+    )
     const object = env.STATE.getByName(String(message.chat.id))
     const reservation = await object.reserveUpdate(
       update.update_id,
@@ -1234,7 +1305,7 @@ export default {
         if (refundConfirmed) linkedAssessmentForRefund = null
         reply = refundConfirmed
           ? (code === 'SCENARIO_PRICE_CHANGED'
-            ? (locale === 'zh' ? '评估价格已变化，本次没有扣费。请重新发送场景指令查看新价格并确认。' : 'The assessment price changed. Nothing was charged. Send the scenario command again to review and confirm the new price.')
+            ? (locale === 'zh' ? '评估价格已变化，本次没有扣费。请重新打开场景表单并确认新价格。' : 'The assessment price changed. Nothing was charged. Reopen the scenario form to review and confirm the new price.')
             : code === 'CREDIT_EXHAUSTED'
               ? (locale === 'zh' ? '当前可用积分不足，本次没有扣费。使用 /account 查看余额后再试。' : 'Available credits are insufficient. Nothing was charged; check /account and try again after topping up.')
               : code === 'TELEGRAM_ACCOUNT_NOT_LINKED'
@@ -1242,6 +1313,7 @@ export default {
                 : (locale === 'zh' ? '无法生成或验证可信评估。系统已确认本次没有扣费或已完成冲正；请稍后重试。' : 'A trusted assessment could not be produced or verified. The system confirmed that no charge remains for this attempt; please retry later.'))
           : (locale === 'zh' ? '无法生成或验证可信评估，系统暂时无法确认冲正。请先用 /account 查看余额，再联系支持；不要重复提交。' : 'A trusted assessment could not be produced or verified, and the system could not confirm the reversal. Check /account and contact support before retrying.')
       }
+      replyMarkup = localizedMenu(locale, env)
     } else if (command.command === 'lending' || command.command === 'perp' || command.command === 'swap') {
       if (!command.args) {
         reply = locale === 'zh' ? '请按上方场景提示发送参数。报价和余额会先展示；点击确认后才读取实时数据并评估。' : 'Send the values shown in the scenario instructions. The cost and balance are shown first; live data is read only after you confirm.'
@@ -1260,13 +1332,15 @@ export default {
             const now = Math.floor(Date.now() / 1000)
             object.createScenarioQuote(token, message.chat.id, scenarioCommand.scenario, JSON.stringify(scenarioCommand.request), cost, now + 7 * 86_400, now)
             const scenarioName = scenarioCommand.scenario === 'base_lending' ? (locale === 'zh' ? 'Base 借贷' : 'Base lending') : scenarioCommand.scenario === 'hyperliquid_perps' ? (locale === 'zh' ? 'Hyperliquid 永续' : 'Hyperliquid perps') : 'DEX swap'
+            const inputSummary = scenarioInputSummary(scenarioCommand.scenario, scenarioCommand.request, locale)
             reply = locale === 'zh'
-              ? `确认进行 ${scenarioName} 只读评估？最多扣除 ${cost} 积分（成功出具可信结果后扣除）。当前可用余额：${account.balance! - account.frozen!}。点击确认后才读取最新数据；此确认保留 7 天。机器人不会读取钱包、签名、创建授权或提交交易。`
-              : `Confirm the ${scenarioName} read-only assessment? Up to ${cost} credits, charged only after a trusted result is produced. Available balance: ${account.balance! - account.frozen!}. Current data is fetched after confirmation. This confirmation remains available for 7 days. The bot will not read a wallet, sign, authorize, or submit transactions.`
+              ? `请核对你的参数：\n${inputSummary}\n\n确认进行 ${scenarioName} 只读评估？费用 ${cost} 积分；当前可用余额 ${account.balance! - account.frozen!}。仅在成功生成可信结果后扣费。点击确认后才读取最新数据；确认按钮 7 天后过期。机器人不会读取钱包、签名、创建授权或提交交易。`
+              : `Review your inputs:\n${inputSummary}\n\nConfirm the ${scenarioName} read-only assessment? Cost: ${cost} credits; available: ${account.balance! - account.frozen!}. Credits are charged only after a trusted result is produced. Current data is fetched after confirmation; this button expires in 7 days. The bot will not read a wallet, sign, authorize, or submit transactions.`
             replyMarkup = { inline_keyboard: [[{ text: locale === 'zh' ? '确认并评估' : 'Confirm assessment', callback_data: `scenario-confirm:${token}` }], [{ text: locale === 'zh' ? '取消' : 'Cancel', callback_data: 'menu:cancel' }]] }
           }
         } catch { reply = locale === 'zh' ? '账户、价格或余额暂时无法核验；没有评估，请稍后重试。' : 'Account, price, or balance could not be verified. No assessment was requested; retry later.' }
       }
+      if (!replyMarkup) replyMarkup = localizedMenu(locale, env)
     } else if (command.command === 'check' && validMarketLookup && requestedSlug) {
       try {
         let choice: Awaited<ReturnType<typeof fetchPolymarketMarketChoice>> | null = null
@@ -1335,7 +1409,7 @@ export default {
           reply = locale === 'zh'
             ? `当前可用余额 ${available} 积分，低于本次费用 ${cost} 积分，因此无法继续评估。可在 Insight 充值后再试。`
             : `Your available balance is ${available} credits, below the ${cost}-credit assessment price. No assessment can run until you add credits in Insight.`
-          replyMarkup = localizedMenu(locale)
+          replyMarkup = localizedMenu(locale, env)
         } else {
           const available = account?.linked ? Math.max(0, (account.balance ?? 0) - (account.frozen ?? 0)) : 0
           const reserve = await marketLatencyObject(env).getPolymarketLatencyReserve(Math.floor(Date.now() / 1_000))
@@ -1352,7 +1426,7 @@ export default {
               )
           if (!quote) {
             reply = localizedQuoteUnavailable(locale)
-            replyMarkup = localizedMenu(locale)
+            replyMarkup = localizedMenu(locale, env)
           } else {
             reply = quote.text
             replyMarkup = quote.keyboard
@@ -1362,7 +1436,7 @@ export default {
         reply = locale === 'zh'
           ? '无法核验该市场或所选结果；没有发起评估或扣除积分。请检查市场和 outcome 名称后重试。'
           : 'The market or selected outcome could not be verified. No assessment ran and no credits were charged; check the market and outcome label, then retry.'
-        replyMarkup = localizedMenu(locale)
+        replyMarkup = localizedMenu(locale, env)
       }
     } else if (command.command === 'language') {
       reply = locale === 'zh' ? '选择界面语言：' : 'Choose your display language:'
@@ -1379,7 +1453,7 @@ export default {
         reply = locale === 'zh'
           ? '使用 /menu 选择场景。Polymarket 可直接发送 event/market 链接；多市场 event 会先选择子市场，再选择 Yes/No。也可用 /check <链接|slug|ID>。/account 查看余额，/usage 查看记录，/link 或 /unlink 管理账户绑定，/privacy 查看隐私说明，/cancel 取消。只读评估不会代表你交易。'
           : 'Use /menu to choose a scene. Send a Polymarket event or market link directly; for multi-market events, choose a market and then Yes/No. You can also use /check <link|slug|ID>. /account shows your balance; /usage shows recent assessments; /link and /unlink manage account linking; /privacy explains data use; /cancel exits. Read-only assessments never trade for you.'
-        replyMarkup = localizedMenu(locale)
+        replyMarkup = localizedMenu(locale, env)
       } else {
         const cost = linkedAccount?.assessmentCostCredits
         const paymentCopy = linkedAccount?.linked
@@ -1388,9 +1462,9 @@ export default {
             ? (locale === 'zh' ? `可体验一次试点赞助评估；每个账户一次，试点每月上限 ${SPONSORED_TRIAL_MONTHLY_CREDIT_CAP} 积分。` : `You can try one sponsored pilot assessment per Telegram account, within a global monthly ceiling of ${SPONSORED_TRIAL_MONTHLY_CREDIT_CAP} credits.`)
             : (locale === 'zh' ? '暂时无法确认账户状态和评估价格，评估功能暂不可用；请稍后重试。' : 'Account status and assessment pricing are temporarily unavailable. Assessments stay disabled; please retry later.')
         reply = locale === 'zh'
-          ? `欢迎使用 Insight × PriorSeal。选择下方四个只读评估场景。\nPolymarket：直接发送开放 event 或 market 链接。Event 可先选子市场，再选 Yes/No；不限标的或时间。\n借贷与永续：填写假设仓位；DEX：查看 Base 已审查 Aerodrome 池报价。\n先看费用与报价，再确认评估。Polymarket 报价最长有效 2 分钟；其他场景确认有效期为 7 天。无需 JSON 或时间戳。\n机器人不会连接钱包、读取真实仓位、签名、授权或提交交易。`
-          : `Welcome to Insight × PriorSeal. Choose one of the four read-only scenes below.\nPolymarket: send an open event or market link directly. For an event, choose a market and then Yes/No. Any asset or duration is supported.\nLending and perps use your what-if inputs. DEX shows reviewed Aerodrome pools on Base.\nReview the quote and cost before confirming. Polymarket quotes last up to 2 minutes; other scene confirmations last 7 days. No JSON or timestamps needed.\nThe bot never connects a wallet, reads live positions, signs, authorizes, or submits transactions.`
-        replyMarkup = localizedMenu(locale)
+          ? `欢迎使用 Insight × PriorSeal。选择下方四个只读评估场景。\nPolymarket：直接发送开放 event 或 market 链接；多选项 event 会先选具体市场，再选结果。\n借贷：填写 Aave 或 Compound（Base）假设仓位；永续：填写 Hyperliquid BTC/ETH 仓位；DEX：从 Base、BNB Chain、Monad 的已审核兑换池中选择路线。\n先核对参数、费用和可用余额，再确认评估。Polymarket 报价最长有效 2 分钟；其他场景确认按钮 7 天后过期。无需 JSON 或时间戳。\n机器人不会连接钱包、读取真实仓位、签名、授权或提交交易。`
+          : `Welcome to Insight × PriorSeal. Choose one of the four read-only scenes below.\nPolymarket: send an open event or market link. For multi-market events, choose a specific market and then an outcome.\nLending: enter a what-if Aave or Compound position on Base. Perps: enter a Hyperliquid BTC/ETH position. DEX: choose a reviewed route on Base, BNB Chain, or Monad.\nReview your inputs, cost, and available balance before confirming. Polymarket quotes last up to 2 minutes; other confirmation buttons expire after 7 days. No JSON or timestamps needed.\nThe bot never connects a wallet, reads live positions, signs, authorizes, or submits transactions.`
+        replyMarkup = localizedMenu(locale, env)
       }
     } else if (command.command === 'privacy') {
       reply = locale === 'zh'
@@ -1405,7 +1479,7 @@ export default {
       } catch {
         reply = locale === 'zh' ? '暂时无法读取用量记录，请稍后重试。' : 'Usage history is temporarily unavailable. Please retry later.'
       }
-      replyMarkup = localizedMenu(locale)
+      replyMarkup = localizedMenu(locale, env)
     } else if (command.command === 'link') {
       try {
         object.clearScenarioQuotes(message.chat.id)
@@ -1435,7 +1509,7 @@ export default {
       } catch {
         reply = locale === 'zh' ? '暂时无法读取 Insight 账户。没有发起评估或更改账户，请稍后重试。' : 'Could not read the linked Insight account right now. No assessment or account change was made; please retry.'
       }
-      replyMarkup = localizedMenu(locale)
+      replyMarkup = localizedMenu(locale, env)
     } else if (command.command === 'unlink') {
       try {
         const unlinked = await unlinkTelegramAccount(env, message.chat.id)
@@ -1692,7 +1766,7 @@ export default {
       }
     }
 
-    if (command.command === 'check' && !replyMarkup) replyMarkup = localizedMenu(locale)
+    if (command.command === 'check' && !replyMarkup) replyMarkup = localizedMenu(locale, env)
     let delivered: boolean
     if (evidenceDocument) {
       const reportDelivered = await sendTelegramEvidenceRecord(env, message.chat.id, reply ?? '', evidenceDocument.recordId, evidenceDocument.value)
