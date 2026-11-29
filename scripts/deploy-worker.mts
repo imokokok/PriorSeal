@@ -113,7 +113,7 @@ if (previousActive) {
   if (!priorVersion) throw new Error('Could not inspect the latest active Cloudflare Worker version before deploy');
   const priorTag = priorVersion.annotations?.['workers/tag'];
   if (priorTag && /^[0-9a-f]{40}$/.test(priorTag) && priorTag !== payload.version) {
-    throw new Error('The public release SHA does not match the latest active Cloudflare Worker version tag');
+    throw new Error(`The public release SHA (${payload.version}) does not match the latest active Cloudflare Worker version tag (${priorTag}; version ${previousActive.version_id}); refusing to deploy until production identity drift is resolved`);
   }
   previousWorkerVersionId = previousActive.version_id;
   previousReleaseSha = payload.version;
