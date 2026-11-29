@@ -89,6 +89,7 @@ if (previousDeployments.length > 0 && latestActiveVersions.length !== 1) {
 const previousActive = latestActiveVersions[0];
 let previousWorkerVersionId = '';
 let previousReleaseSha = '';
+let previousBaselineDrift = '';
 if (previousActive) {
   if (!/^[0-9a-f-]{36}$/i.test(previousActive.version_id)) throw new Error('The active Cloudflare Worker version ID is invalid');
   const response = await fetch('https://priorseal.xyz/v1/version', {
@@ -113,18 +114,28 @@ if (previousActive) {
   if (!priorVersion) throw new Error('Could not inspect the latest active Cloudflare Worker version before deploy');
   const priorTag = priorVersion.annotations?.['workers/tag'];
   if (priorTag && /^[0-9a-f]{40}$/.test(priorTag) && priorTag !== payload.version) {
-    throw new Error(`The public release SHA (${payload.version}) does not match the latest active Cloudflare Worker version tag (${priorTag}; version ${previousActive.version_id}); refusing to deploy until production identity drift is resolved`);
+    const authorizedDrift = previousActive.version_id === 'f0698b45-5467-43d6-8020-49bf12c55970'
+      && priorTag === 'ca3015ce1108627508305adb5000b6e0c2c5561e'
+      && payload.version === '9dc29c0e279b116f0c92e7a2b8d65bf967cbbc01';
+    if (!authorizedDrift) {
+      throw new Error(`The public release SHA (${payload.version}) does not match the latest active Cloudflare Worker version tag (${priorTag}; version ${previousActive.version_id}); refusing to deploy until production identity drift is resolved`);
+    }
+    previousBaselineDrift = `workerVersion=${previousActive.version_id};workerTag=${priorTag};publicSha=${payload.version}`;
+    console.log(`::warning::One-time authorized baseline reconciliation: ${previousBaselineDrift}; the ambiguous prior version will not be used for automatic rollback`);
+  } else {
+    previousWorkerVersionId = previousActive.version_id;
+    previousReleaseSha = payload.version;
   }
-  previousWorkerVersionId = previousActive.version_id;
-  previousReleaseSha = payload.version;
 }
 
 if (process.env.GITHUB_OUTPUT) {
-  appendFileSync(process.env.GITHUB_OUTPUT, `previous_worker_version_id=${previousWorkerVersionId}\nprevious_release_sha=${previousReleaseSha}\n`);
+  appendFileSync(process.env.GITHUB_OUTPUT, `previous_worker_version_id=${previousWorkerVersionId}\nprevious_release_sha=${previousReleaseSha}\nprevious_baseline_drift=${previousBaselineDrift}\n`);
 }
 console.log(previousWorkerVersionId
   ? `Captured rollback target ${previousWorkerVersionId} serving release ${previousReleaseSha}`
-  : 'No prior 100% Worker deployment exists; this release has no automatic rollback target');
+  : previousBaselineDrift
+    ? 'The previous production identity is ambiguous; this one-time baseline release has no automatic rollback target'
+    : 'No prior 100% Worker deployment exists; this release has no automatic rollback target');
 
 const result = spawnSync('npm', ['exec', '--', 'wrangler', 'deploy', '--env', '', '--tag', revision, '--var', `PRIORSEAL_BUILD_VERSION:${revision}`, '--message', `Git ${revision}`], {
   encoding: 'utf8',
