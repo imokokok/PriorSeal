@@ -143,10 +143,10 @@
     "viem": "2.58.1"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.8",
-    "@electric-sql/pglite": "^0.5.17",
+    "@biomejs/biome": "^2.6.9",
+    "@electric-sql/pglite": "^0.6.0",
     "@playwright/test": "^1.65.1",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",
     "@x402/evm": "^2.32.0",
     "@x402/fetch": "^2.32.0",
@@ -154,7 +154,7 @@
     "esbuild": "0.28.2",
     "solc": "0.8.39",
     "typescript": "^5.8.3",
-    "wrangler": "^4.166.0"
+    "wrangler": "^4.168.0"
   },
   "overrides": {
     "tmp": "0.2.7",
