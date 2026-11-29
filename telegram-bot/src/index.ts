@@ -2,6 +2,7 @@ import { verifyInsightPolymarketGuardDecision } from '../../sdk/src/insight-poly
 import { verifyInsightPolymarketMarketAssessmentAttestation } from '../../sdk/src/insight-polymarket-market-assessment.js'
 import { hashTypedData, keccak256, toBytes, verifyTypedData } from 'viem'
 import {
+  collectMarketEvidence,
   readStoredMarketEvidence,
 } from './source-evidence.js'
 import { upstreamAssessmentFailure, upstreamHttpError, upstreamTransportError } from './upstream-errors.ts'
@@ -511,6 +512,7 @@ type TelegramAccountStatus = {
   frozen?: number
   assessmentCostCredits?: number
   scenarioAssessmentCostCredits?: number
+  sourceEvidenceCostCredits?: number
 }
 
 function insightBase(env: Env): URL {
@@ -535,6 +537,7 @@ async function telegramAccountStatus(env: Env, telegramUserId: number): Promise<
     if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('TELEGRAM_ACCOUNT_SERVICE_UNAVAILABLE')
   }
   if (response.scenarioAssessmentCostCredits !== undefined && (!Number.isSafeInteger(response.scenarioAssessmentCostCredits) || (response.scenarioAssessmentCostCredits as number) <= 0)) throw new Error('TELEGRAM_ACCOUNT_SERVICE_UNAVAILABLE')
+  if (response.sourceEvidenceCostCredits !== undefined && (!Number.isSafeInteger(response.sourceEvidenceCostCredits) || (response.sourceEvidenceCostCredits as number) <= 0)) throw new Error('TELEGRAM_ACCOUNT_SERVICE_UNAVAILABLE')
   if (response.linked && (response.frozen as number) > (response.balance as number)) throw new Error('TELEGRAM_ACCOUNT_SERVICE_UNAVAILABLE')
   return {
     linked: response.linked,
@@ -542,6 +545,7 @@ async function telegramAccountStatus(env: Env, telegramUserId: number): Promise<
     ...(typeof response.balance === 'number' ? { balance: response.balance } : {}),
     ...(typeof response.frozen === 'number' ? { frozen: response.frozen } : {}),
     assessmentCostCredits: response.assessmentCostCredits as number,
+    ...(typeof response.sourceEvidenceCostCredits === 'number' ? { sourceEvidenceCostCredits: response.sourceEvidenceCostCredits } : {}),
     ...(typeof response.scenarioAssessmentCostCredits === 'number' ? { scenarioAssessmentCostCredits: response.scenarioAssessmentCostCredits } : {}),
   }
 }
@@ -722,12 +726,12 @@ async function assessLinkedPolymarketMarket(
   return { decision: response.data, chargedCredits }
 }
 
-async function refundUndeliveredAssessment(env: Env, telegramUserId: number, updateId: number): Promise<void> {
+async function refundUndeliveredAssessment(env: Env, telegramUserId: number, updateId: number, product: 'assessment' | 'source_evidence' = 'assessment'): Promise<void> {
   const endpoint = new URL('/api/telegram/assessment/refund', insightBase(env))
   const response = await signedInsightJson(env, endpoint.toString(), {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify({ telegramUserId: String(telegramUserId), updateId }),
+    body: JSON.stringify({ telegramUserId: String(telegramUserId), updateId, product }),
   }, 16 * 1024)
   if (!isRecord(response) || response.success !== true) throw new Error('TELEGRAM_ASSESSMENT_REFUND_UNCONFIRMED')
 }
@@ -1012,6 +1016,7 @@ export default {
     } | null = null
     let confirmedReference: MarketReference | null = null
     let confirmedScenario: { scenario: string; request: Record<string, unknown>; cost: number } | null = null
+    let confirmedEvidence: { marketId: string; cost: number } | null = null
     let confirmationReceivedAtMs: number | null = null
     const locale = await localeOf(env, update)
     if (callback) {
@@ -1113,6 +1118,14 @@ export default {
         if (!confirmedScenario) { await answerTelegramCallback(env, callback.id, locale === 'zh' ? '此报价已过期或已使用，请重新准备。' : 'This quote expired or was used. Please prepare it again.'); return new Response('ok') }
         await answerTelegramCallback(env, callback.id, locale === 'zh' ? '已确认，正在读取当前数据并评估。' : 'Confirmed. Reading current data and assessing.')
         command = { command: 'scenario-run', args: '' }
+      } else if (callbackData.startsWith('evidence-confirm:')) {
+        const token = callbackData.slice('evidence-confirm:'.length)
+        if (!/^[a-f0-9]{24}$/.test(token)) { await answerTelegramCallback(env, callback.id, locale === 'zh' ? '确认无效。' : 'Invalid confirmation.'); return new Response('ok') }
+        const state = env.STATE.getByName(String(message.chat.id))
+        confirmedEvidence = await state.consumeEvidenceQuote(token, message.chat.id, Math.floor(Date.now() / 1000))
+        if (!confirmedEvidence) { await answerTelegramCallback(env, callback.id, locale === 'zh' ? '此确认已过期或已使用，请重新准备。' : 'This confirmation expired or was used. Please prepare it again.'); return new Response('ok') }
+        await answerTelegramCallback(env, callback.id, locale === 'zh' ? '已确认，正在获取并验证 BLS 来源证据。' : 'Confirmed. Collecting and verifying BLS source evidence.')
+        command = { command: 'evidence', args: confirmedEvidence.marketId }
       } else if (callbackData.startsWith('confirm:')) {
         const token = callbackData.slice('confirm:'.length)
         if (!/^[a-f0-9]{24}$/.test(token)) {
@@ -1193,7 +1206,7 @@ export default {
     let reservedFreeTrial = false
     let reservedSponsoredBudget = false
     let successfulPolymarketAssessment = false
-    let linkedAssessmentForRefund: { telegramUserId: number; updateId: number } | null = null
+    let linkedAssessmentForRefund: { telegramUserId: number; updateId: number; product?: 'source_evidence' } | null = null
     if (reservation === 'rate_limited') {
       reply = `Request limit reached: up to ${MAX_SCENARIO_REQUESTS_PER_HOUR} scenario/source assessment requests per rolling hour and ${MAX_SCENARIO_REQUESTS_PER_DAY} per rolling day per chat.`
     } else if (command.command === 'scenario-run' && confirmedScenario) {
@@ -1446,7 +1459,7 @@ export default {
           ? '无法识别市场、event 或结果名称。请使用 Polymarket event/market 链接、slug 或 ID；event 需要先选具体开放市场。'
           : 'Market, event, or outcome not recognized. Use a Polymarket event/market link, slug, or ID; events require selecting a specific open market first.'
       } else if (command.command === 'evidence' && (!validEvidence || !requestedMarketId)) {
-        reply = 'Polymarket source evidence is paused in this pilot. It will reopen after per-user credits and evidence delivery are connected.'
+        reply = locale === 'zh' ? '用法：/evidence <Polymarket market ID>。仅支持已审核绑定的 BLS 宏观市场。' : 'Usage: /evidence <Polymarket market ID>. Only reviewed BLS macro-market bindings are supported.'
       } else if (command.command === 'evidence-record' && !validEvidenceRecord) {
         reply = 'Usage: /evidence-record <record-id>'
       } else if (command.command === 'evidence-record' && requestedEvidenceRecordId) {
@@ -1466,7 +1479,52 @@ export default {
           reply = 'Could not read that stored evidence record safely.'
         }
       } else if (command.command === 'evidence' && requestedMarketId) {
-        reply = 'Polymarket source evidence is paused in this pilot. It will reopen after per-user credits and evidence delivery are connected.'
+        try {
+          const account = await telegramAccountStatus(env, message.chat.id)
+          const cost = account.sourceEvidenceCostCredits
+          if (!account.linked) {
+            reply = locale === 'zh'
+              ? 'BLS 来源证据需要绑定 Insight 账户并使用自己的积分。使用 /link 绑定后再试。'
+              : 'BLS source evidence requires a linked Insight account and your own credits. Use /link, then try again.'
+          } else if (!Number.isSafeInteger(cost) || !cost || !Number.isSafeInteger(account.balance) || !Number.isSafeInteger(account.frozen)) {
+            reply = locale === 'zh' ? '暂时无法确认来源证据价格或余额；没有发起请求，请稍后重试。' : 'The source-evidence price or balance could not be verified. No request was made; retry later.'
+          } else if (account.balance! - account.frozen! < cost) {
+            reply = locale === 'zh'
+              ? `可用积分不足。本次来源证据需要 ${cost} 积分，当前可用 ${Math.max(0, account.balance! - account.frozen!)}。`
+              : `Not enough available credits. This source-evidence request needs ${cost}; available: ${Math.max(0, account.balance! - account.frozen!)}.`
+          } else if (!confirmedEvidence) {
+            const token = Array.from(crypto.getRandomValues(new Uint8Array(12)), byte => byte.toString(16).padStart(2, '0')).join('')
+            const now = Math.floor(Date.now() / 1_000)
+            object.createEvidenceQuote(token, message.chat.id, requestedMarketId, cost, now + 7 * 86_400, now)
+            const available = account.balance! - account.frozen!
+            reply = locale === 'zh'
+              ? `请求已审核绑定的 BLS 宏观来源证据？成功生成并验证后扣除 ${cost} Insight 积分；当前可用 ${available}。最新市场规则和 BLS 数据只会在确认后读取。此确认保留 7 天。不会判断市场结果、比较阈值或给出预测。`
+              : `Request reviewed BLS macro-source evidence? ${cost} Insight credits are charged only after a signed record is produced and verified; available: ${available}. Current market rules and BLS data are read only after confirmation. This confirmation lasts 7 days. No outcome, threshold comparison, or forecast is produced.`
+            replyMarkup = { inline_keyboard: [[{ text: locale === 'zh' ? '确认并获取证据' : 'Confirm and collect evidence', callback_data: `evidence-confirm:${token}` }], [{ text: locale === 'zh' ? '取消' : 'Cancel', callback_data: 'menu:cancel' }]] }
+          } else if (confirmedEvidence.marketId !== requestedMarketId || confirmedEvidence.cost !== cost) {
+            reply = locale === 'zh' ? '证据价格或市场已变化，没有发起请求。请重新发送 /evidence 查看当前费用。' : 'The evidence price or market changed. No request was made; send /evidence again to review the current cost.'
+          } else {
+            linkedAssessmentForRefund = { telegramUserId: message.chat.id, updateId: update.update_id, product: 'source_evidence' }
+            const verified = await collectMarketEvidence(env, requestedMarketId, { telegramUserId: message.chat.id, updateId: update.update_id })
+            const payload = JSON.parse(verified.payloadJson) as unknown
+            await object.storeSourceEvidence(update.update_id, verified.marketId, verified.collectedAt, verified.evidenceHash, verified.payloadJson, Math.floor(Date.now() / 1000))
+            reply = `${verified.summary}\n${locale === 'zh' ? `本次扣除 ${verified.chargedCredits} Insight 积分；剩余 ${verified.balanceAfter}。` : `Charged ${verified.chargedCredits} Insight credits; remaining ${verified.balanceAfter}.`}`
+            evidenceDocument = { recordId: update.update_id, value: payload }
+            successfulPolymarketAssessment = true
+          }
+        } catch (error) {
+          const code = safeOperationalErrorCode(error)
+          console.error(JSON.stringify({ event: 'telegram_polymarket_source_evidence_failed', code }))
+          let refundConfirmed = false
+          if (linkedAssessmentForRefund) {
+            try { await refundUndeliveredAssessment(env, message.chat.id, update.update_id, 'source_evidence'); refundConfirmed = true }
+            catch (refundError) { console.error(JSON.stringify({ event: 'telegram_source_evidence_refund_failed', code: safeOperationalErrorCode(refundError) })) }
+          }
+          if (refundConfirmed) linkedAssessmentForRefund = null
+          reply = refundConfirmed
+            ? (locale === 'zh' ? '无法生成或验证 BLS 来源证据；系统已确认没有扣费或已冲正。请检查市场是否仍开放且存在已审核 BLS 绑定，然后重试。' : 'BLS source evidence could not be produced or verified. The system confirmed that no charge remains. Check that the market is open and has a reviewed BLS binding, then retry.')
+            : (locale === 'zh' ? '无法确认来源证据请求的扣费冲正。请先用 /account 查看余额并联系支持；不要重复提交。' : 'The source-evidence charge reversal is unconfirmed. Check /account and contact support before retrying; do not resubmit yet.')
+        }
       } else {
         let linkedAccount: TelegramAccountStatus | null = null
         if (env.TELEGRAM_INTEGRATION_PRIVATE_KEY) {
@@ -1641,7 +1699,7 @@ export default {
       if (!reportDelivered) {
         successfulPolymarketAssessment = false
         if (linkedAssessmentForRefund) {
-          try { await refundUndeliveredAssessment(env, linkedAssessmentForRefund.telegramUserId, linkedAssessmentForRefund.updateId); linkedAssessmentForRefund = null }
+          try { await refundUndeliveredAssessment(env, linkedAssessmentForRefund.telegramUserId, linkedAssessmentForRefund.updateId, linkedAssessmentForRefund.product ?? 'assessment'); linkedAssessmentForRefund = null }
           catch (error) {
             const reason = safeOperationalErrorCode(error)
             console.error(JSON.stringify({ event: 'telegram_scenario_report_refund_failed', code: reason }))
@@ -1654,7 +1712,7 @@ export default {
     } else delivered = await sendTelegramMessage(env, message.chat.id, reply, replyMarkup)
     if (delivered && linkedAssessmentForRefund && !successfulPolymarketAssessment) {
       try {
-        await refundUndeliveredAssessment(env, linkedAssessmentForRefund.telegramUserId, linkedAssessmentForRefund.updateId)
+        await refundUndeliveredAssessment(env, linkedAssessmentForRefund.telegramUserId, linkedAssessmentForRefund.updateId, linkedAssessmentForRefund.product ?? 'assessment')
       } catch (error) {
         const reason = safeOperationalErrorCode(error)
         console.error(JSON.stringify({ event: 'telegram_assessment_interrupted_refund_retry_failed', code: reason }))
@@ -1665,7 +1723,7 @@ export default {
       if (reservedSponsoredBudget) env.STATE.getByName('sponsored-trial-global-v1').releaseSponsoredTrialBudget(update.update_id, Math.floor(Date.now() / 1000))
       if (linkedAssessmentForRefund) {
         try {
-          await refundUndeliveredAssessment(env, linkedAssessmentForRefund.telegramUserId, linkedAssessmentForRefund.updateId)
+          await refundUndeliveredAssessment(env, linkedAssessmentForRefund.telegramUserId, linkedAssessmentForRefund.updateId, linkedAssessmentForRefund.product ?? 'assessment')
         } catch (error) {
           const reason = safeOperationalErrorCode(error)
           console.error(JSON.stringify({ event: 'telegram_assessment_delivery_refund_failed', code: reason }))

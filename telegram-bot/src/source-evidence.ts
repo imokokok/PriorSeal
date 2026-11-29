@@ -10,9 +10,9 @@ const MAX_RESPONSE_BYTES = 512 * 1024;
 const MAX_STORED_EVIDENCE_BYTES = 64 * 1024;
 
 type SourceEvidenceEnv = {
-  INSIGHT_API_KEY?: string;
   INSIGHT_BASE_URL?: string;
   INSIGHT_KEY_REGISTRY_URL?: string;
+  TELEGRAM_INTEGRATION_PRIVATE_KEY?: string;
   INSIGHT_WEB?: InsightServiceBinding;
 };
 type Fetcher = typeof fetch;
@@ -22,6 +22,8 @@ export type VerifiedSourceEvidence = {
   collectedAt: string;
   evidenceHash: string;
   payloadJson: string;
+  chargedCredits: number;
+  balanceAfter: number;
 };
 
 export type StoredSourceEvidence = Pick<VerifiedSourceEvidence, "marketId" | "collectedAt" | "evidenceHash" | "payloadJson">;
@@ -202,12 +204,12 @@ function buildEvidenceSummary(
 export async function collectMarketEvidence(
   env: SourceEvidenceEnv,
   marketId: string,
+  linked: { telegramUserId: number; updateId: number },
   fetcher: Fetcher = createInsightFetcher(env.INSIGHT_WEB),
 ): Promise<VerifiedSourceEvidence> {
-  const apiKey = env.INSIGHT_API_KEY;
   const base = env.INSIGHT_BASE_URL;
   const registryAddress = env.INSIGHT_KEY_REGISTRY_URL;
-  if (!apiKey || !base || !registryAddress)
+  if (!env.TELEGRAM_INTEGRATION_PRIVATE_KEY || !base || !registryAddress)
     throw new Error("BOT_CONFIGURATION_INCOMPLETE");
   let baseUrl: URL;
   let registryUrl: URL;
@@ -226,7 +228,16 @@ export async function collectMarketEvidence(
   )
     throw new Error("BOT_UPSTREAM_URL_INVALID");
 
-  const endpoint = new URL("/api/v1/polymarket/evidence", baseUrl);
+  const endpoint = new URL("/api/telegram/evidence", baseUrl);
+  const body = JSON.stringify({ marketId, telegramUserId: String(linked.telegramUserId), updateId: linked.updateId });
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const bodyHash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body))), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const signingKeyBytes = Uint8Array.from(atob(env.TELEGRAM_INTEGRATION_PRIVATE_KEY.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, "")), (char) => char.charCodeAt(0));
+  const signingKey = await crypto.subtle.importKey("pkcs8", signingKeyBytes, { name: "Ed25519" }, false, ["sign"]);
+  const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", signingKey, new TextEncoder().encode(`${timestamp}\nPOST\n${endpoint.pathname}\n${bodyHash}`)));
+  let signatureBytes = "";
+  for (const byte of signature) signatureBytes += String.fromCharCode(byte);
+  const signatureBase64 = btoa(signatureBytes);
   const [response, registryDocument] = await Promise.all([
     fetchJson(
       fetcher,
@@ -234,11 +245,13 @@ export async function collectMarketEvidence(
       {
         method: "POST",
         headers: {
-          "X-API-Key": apiKey,
+          "x-telegram-key-id": "telegram-ed25519-v1",
+          "x-telegram-timestamp": timestamp,
+          "x-telegram-signature": signatureBase64,
           accept: "application/json",
           "content-type": "application/json",
         },
-        body: JSON.stringify({ marketId }),
+        body,
       },
       24_000,
     ),
@@ -269,7 +282,10 @@ export async function collectMarketEvidence(
   ) {
     throw new Error("EVIDENCE_COMMITMENT_MISMATCH");
   }
-  const payloadJson = JSON.stringify(response);
+  const envelope = isRecord(response) && isRecord(response.data) ? response.data : null;
+  if (!envelope || !isRecord(envelope.attestation))
+    throw new Error("EVIDENCE_ATTESTATION_MISSING");
+  const payloadJson = JSON.stringify({ success: true, data: { evidence, attestation: envelope.attestation } });
   if (
     new TextEncoder().encode(payloadJson).byteLength > MAX_STORED_EVIDENCE_BYTES
   ) {
@@ -277,12 +293,19 @@ export async function collectMarketEvidence(
   }
   if (typeof evidence.collectedAt !== "string")
     throw new Error("EVIDENCE_TIMESTAMP_INVALID");
+  const billing = isRecord(response) && isRecord(response.billing) ? response.billing : null;
+  if (!billing || billing.chargeConfirmed !== true || !Number.isSafeInteger(billing.chargedCredits) ||
+      (billing.chargedCredits as number) <= 0 || !Number.isSafeInteger(billing.balanceAfter) || (billing.balanceAfter as number) < 0) {
+    throw new Error("EVIDENCE_BILLING_UNCONFIRMED");
+  }
   return {
     summary: buildEvidenceSummary(evidence, commitment.digest),
     marketId,
     collectedAt: evidence.collectedAt,
     evidenceHash: commitment.digest,
     payloadJson,
+    chargedCredits: billing.chargedCredits as number,
+    balanceAfter: billing.balanceAfter as number,
   };
 }
 
