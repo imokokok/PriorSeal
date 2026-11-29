@@ -1,0 +1,58 @@
+name: Dependabot lock refresh
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dependabot-lock-refresh-${{ github.head_ref }}
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    name: Refresh lockfile and generated core artifacts
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      startsWith(github.head_ref, 'dependabot/') &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out the Dependabot branch
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.head_ref }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Refresh the lockfile
+        run: npm install --package-lock-only --no-audit --no-fund
+
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Regenerate core artifacts
+        run: npm run core:build
+
+      - name: Commit generated changes back to the pull request
+        env:
+          DEPENDABOT_BRANCH: ${{ github.head_ref }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$(git status --porcelain)" ]]; then
+            echo "Already in sync; nothing to commit."
+            exit 0
+          fi
+          git config user.name 'imokokok'
+          git config user.email '145034722+imokokok@users.noreply.github.com'
+          git add -A
+          git commit -m 'chore(deps): refresh lockfile and generated artifacts'
+          git push origin "HEAD:${DEPENDABOT_BRANCH}"
