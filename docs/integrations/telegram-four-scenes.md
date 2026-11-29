@@ -6,10 +6,10 @@ The product does not create PriorSeal authorizations and does not connect to wal
 
 | Scenario | User entry | Insight role | PriorSeal role | Current state |
 | --- | --- | --- | --- | --- |
-| Polymarket | `/start` → **Polymarket**; send an event/market link or use `/check <link|slug|ID> [outcome]` | Assess an open binary child market and selected outcome | Verify signed decisions and evidence | Active pilot; event links list open child markets, then Yes/No; review the live quote and balance before confirming |
-| Base lending | `/lending <supply|borrow> <WETH|USDC> <WETH|USDC> <collateral USD> <debt USD>` | Assess one Aave V3 Base caller-declared what-if position | Verify signed assessment evidence | Assessment-only; linked Insight account required |
-| Hyperliquid perps | `/perp <long|short> <BTC|ETH> <notional USD> <margin USD>` | Assess a caller-declared BTC/ETH position with live venue/oracle context | Verify signed assessment evidence | Assessment-only; linked Insight account required |
-| DEX swap | `/swap <weth-usdc|usdc-usdt> <forward|reverse> <amount>` | Show a quote and reviewed-pool/TWAP evidence from Base Aerodrome | Verify signed assessment evidence | Assessment-only; always CAUTION pending user review; no recipient or calldata |
+| Polymarket | `/start` → **Assess Polymarket**; send an event/market link or use `/check <link|slug|ID> [outcome]` | Assess an open binary market and selected outcome | Verify signed decisions and evidence | Event links list open child markets; market outcomes and quote/balance are shown before confirmation |
+| Base lending | Menu → guided Mini App | Assess Aave V3 or Compound V3 on Base using caller-declared post-action collateral and debt | Verify signed assessment evidence | Assessment-only; linked Insight account required; no wallet reads |
+| Hyperliquid perps | Menu → guided Mini App | Assess caller-declared BTC/ETH size and margin with live venue/oracle context | Verify signed assessment evidence | Assessment-only; linked Insight account required |
+| DEX swap | Menu → guided Mini App | Assess input amount and direction for one of eight reviewed routes across Base, BNB Chain, and Monad | Verify signed assessment evidence | Assessment-only; no recipient or calldata |
 
 ## Hard boundary
 
@@ -32,24 +32,26 @@ PriorSeal's separate authorization and execution-verification products remain ou
 
 ## Base lending
 
-The previous exact-call Mini App is disabled. This scenario only accepts a caller-declared what-if position through `/lending <supply|borrow> <collateral WETH|USDC> <loan WETH|USDC> <post-action collateral USD> <post-action debt USD>`. V1 supports Aave V3 on Base. The bot does not read an address or a user's actual wallet position and labels values as caller-declared. It returns the signed guard result without calldata, a transaction envelope, or any wallet interaction.
+The Telegram menu opens the standalone `/telegram/scenarios?scenario=base_lending` Mini App. It collects protocol, action, supported assets, and caller-declared post-action collateral/debt values. V1 supports Aave V3 and Compound V3 on Base. The bot repeats the values with current price and available balance before asking for confirmation. It does not read an address or a user's actual wallet position and returns the signed guard result without calldata, a transaction envelope, or wallet interaction. The legacy `/lending` text command remains available for existing users.
 
 ## Hyperliquid perps
 
-The previous `/perp <JSON>` endpoint is disabled. V1 accepts `/perp <long|short> <BTC|ETH> <notional USD> <margin USD>`, then requires a separate confirmation that can be used for seven days. Current venue and oracle data are collected after confirmation. All position values are caller-declared. The signed report has no IOC expiry, order envelope, signature request, or exchange authorization.
+The Telegram menu opens the standalone `/telegram/scenarios?scenario=hyperliquid_perps` Mini App. Users select BTC/ETH, long/short, notional, and margin. The bot repeats these inputs with price and available balance before a separate confirmation that expires after seven days. Current venue and oracle data are collected after confirmation. All position values are caller-declared. The signed report has no IOC expiry, order envelope, signature request, or exchange authorization. The legacy `/perp` text command remains available.
 
 ## DEX swap
 
-The previous `/swap <JSON>` endpoint and settlement path are disabled. V1 accepts `/swap <weth-usdc|usdc-usdt> <forward|reverse> <amount>` and uses only read-only on-chain quote/TWAP evidence from the two reviewed Base Aerodrome Slipstream pools below. It never collects a recipient or constructs approval/swap calldata. The result is always `CAUTION`: it presents the quote and reference deviation for user review and does not claim to assess a transaction-specific slippage limit or execution outcome. Other networks, pools, and tokens are unavailable.
+The Telegram menu opens the standalone `/telegram/scenarios?scenario=dex_swap` Mini App. Users choose a reviewed route, direction, and input amount. The bot repeats those inputs with price and available balance before confirmation; current quote and risk evidence is read after confirmation. It never collects a recipient or constructs approval/swap calldata. The result remains an assessment and does not claim to assess a transaction-specific slippage limit or execution outcome. The legacy `/swap` text command remains available for its two Base Aerodrome routes.
 
-Reviewed profiles for future launch include:
+The Mini App enables these reviewed profiles:
 
 - `base-aerodrome-slipstream-weth-usdc-cl100`
 - `base-aerodrome-slipstream-usdc-usdt-cl1`
-- `base-pancakeswap-v3-usdc-usdt-100`
-- `bnb-pancakeswap-v3-usdt-usdc-100`
-- `bnb-pancakeswap-v3-usdt-wbnb-100`
-- `monad-pancakeswap-v3-wmon-usdc-500`
+- `base-weth-usdc`
+- `base-uniswap-v3-weth-usdc-500`
+- `base-pancakeswap-v3-usdc-usdt`
+- `bnb-pancakeswap-v3-usdt-usdc`
+- `bnb-pancakeswap-v3-usdt-wbnb`
+- `monad-wmon-usdc`
 
 Settlement verification of a user-performed trade is outside this Telegram product and must not be offered by the bot.
 
