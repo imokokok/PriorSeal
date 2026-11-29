@@ -63,7 +63,7 @@ jobs:
         if: steps.release-current.outputs.current == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node --import tsx scripts/verify-merged-pr-checks.mts
+        run: node scripts/verify-merged-pr-checks.mjs
 
       - name: Deploy and verify the exact Worker version
         id: worker-deploy
