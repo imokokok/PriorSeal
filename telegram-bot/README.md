@@ -34,7 +34,7 @@ Use the pinned Node.js version (`nvm use`) and the root-installed Wrangler.
 
    `TELEGRAM_INTEGRATION_PRIVATE_KEY` is an Ed25519 PKCS#8 PEM private key. Insight pins the matching public key in server code and verifies signed method, path, body, and timestamp headers. Keep the private key only in this Cloudflare Worker secret; do not configure a shared secret in Vercel. The Worker also needs `INSIGHT_BASE_URL` and `INSIGHT_KEY_REGISTRY_URL` from its config.
 
-3. Generate types and inspect the deployment preview before deploying the Worker:
+3. Generate types and inspect the deployment preview before an initial/manual deployment:
 
    ```sh
    npm run sdk:build
@@ -42,6 +42,8 @@ Use the pinned Node.js version (`nvm use`) and the root-installed Wrangler.
    npx wrangler deploy --config telegram-bot/wrangler.jsonc --dry-run
    npx wrangler deploy --config telegram-bot/wrangler.jsonc
    ```
+
+   Production releases from `main` deploy both the core PriorSeal Worker and this Telegram Worker after CI succeeds. The release workflow verifies that the Telegram Worker version tagged with the release SHA receives 100% of traffic.
 
    The Telegram Worker routes Insight API and key-registry requests through the
    `INSIGHT_WEB` Service Binding to the `insight-web` Worker. Both Workers must
