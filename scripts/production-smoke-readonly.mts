@@ -40,6 +40,16 @@ function credential(value: unknown): ArchiveCredential {
 }
 const exactCallProfile = 'priorseal.execution-profile.exact-call.v1';
 
+/** Selects the built console entry: the first script with type="module" and a src attribute. */
+export function selectConsoleEntry(html: string): string | undefined {
+  return [...html.matchAll(/<script\b([^>]*)>/gi)]
+    .map(([, attributes]) => {
+      const type = attributes.match(/\btype=["']([^"']+)["']/i)?.[1];
+      return type === 'module' ? attributes.match(/\bsrc=["']([^"']+)["']/i)?.[1] : undefined;
+    })
+    .find((value) => value !== undefined);
+}
+
 /** Only GET requests are issued. Credentials and returned evidence are never logged. */
 export async function runReadOnlySmoke({ env = process.env, fetcher = fetch, log = console.log }: SmokeOptions = {}) {
   const baseUrl = new URL(env.PRIORSEAL_BASE_URL ?? 'https://priorseal.xyz');
@@ -111,12 +121,7 @@ export async function runReadOnlySmoke({ env = process.env, fetcher = fetch, log
 
   const htmlPath = env.PRIORSEAL_EXPECTED_HTML_FILE ?? fileURLToPath(new URL('../web/dist/index.html', import.meta.url));
   const localHtml = await readFile(htmlPath, 'utf8');
-  const entry = [...localHtml.matchAll(/<script\b([^>]*)>/gi)]
-    .map(([, attributes]) => {
-      const type = attributes.match(/\btype=["']([^"']+)["']/i)?.[1];
-      return type === 'module' ? attributes.match(/\bsrc=["']([^"']+)["']/i)?.[1] : undefined;
-    })
-    .find((value) => value !== undefined);
+  const entry = selectConsoleEntry(localHtml);
   if (!entry || !/^\/assets\/[A-Za-z0-9._-]+\.js$/.test(entry)) throw new Error('Build the current console before checking its deployed asset identity');
   const pagePaths = ['/', '/integrations/mcp', '/app', '/app/intents/exact-call', '/app/verify', '/app/archive', '/app/quickstart'];
   for (const path of pagePaths) {

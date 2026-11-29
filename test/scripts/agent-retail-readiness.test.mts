@@ -148,3 +148,23 @@ test('public Agent-and-retail readiness retries transient transport and upstream
   assert.equal(attempts.get('/health/live'), 2);
   assert.equal(attempts.get('/v1/version'), 2);
 });
+
+test('public Agent-and-retail readiness names the returned version when it is not a Git SHA', async () => {
+  await assert.rejects(
+    runAgentRetailReadiness({
+      env: { ...process.env, PRIORSEAL_BASE_URL: origin },
+      log: () => {},
+      fetcher: async (input, init) => {
+        const url = new URL(new Request(input, init).url);
+        if (url.pathname === '/health/live') return json({ status: 'ok' });
+        if (url.pathname === '/health/ready') return json({ status: 'ready', storage: 'd1' });
+        if (url.pathname === '/v1/version') return json({ service: 'priorseal', version: 'release-2026-11-29' });
+        if (url.pathname === '/v1/capabilities') return json(capabilities());
+        if (url.pathname === '/.well-known/priorseal-agent.json') return json(discovery());
+        if (url.pathname === '/openapi/v1.json') return json(openApi());
+        throw new Error(`Unexpected request ${url}`);
+      },
+    }),
+    /Release version "release-2026-11-29" is not an immutable Git SHA/,
+  );
+});
