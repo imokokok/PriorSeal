@@ -32,6 +32,12 @@
 - Run `nvm use` (or `fnm use`) after entering the repository. `npm run prepare` does not install a Node version for you, so a shell that defaults to another major will fail the CI parity step.
 - A shell hook that switches automatically is optional; if you add one, keep it scoped to this directory. Do not change the machine-wide default Node.js version for other projects.
 
+## Background process cleanup
+
+- Before reporting a task complete, stop background agents, commands, development servers, watchers, and monitors started for that task when they are no longer needed. Verify that they have stopped.
+- Do not stop processes that were already running before the task, belong to the user or another task, or are explicitly intended to remain available. If a task requires a process to stay running, state that clearly when handing off the work.
+- If a task-started process cannot be stopped safely or verified, report which process remains and why.
+
 ## TypeScript source policy
 
 - Write all new production, integration, deployment, migration, and operational source code in TypeScript. Use `.mts` for Node ESM code and `.ts`/`.tsx` in the SDK and web workspaces.
