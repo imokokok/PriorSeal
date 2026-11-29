@@ -193,6 +193,7 @@ jobs:
           WORKER_VERSION_NUMBER: ${{ steps.worker-deploy.outputs.worker_version_number }}
           PREVIOUS_WORKER_VERSION_ID: ${{ steps.worker-deploy.outputs.previous_worker_version_id }}
           PREVIOUS_RELEASE_SHA: ${{ steps.worker-deploy.outputs.previous_release_sha }}
+          PREVIOUS_BASELINE_DRIFT: ${{ steps.worker-deploy.outputs.previous_baseline_drift }}
           TELEGRAM_WORKER_VERSION_ID: ${{ steps.telegram-worker-deploy.outputs.version_id }}
           TELEGRAM_WORKER_VERSION_NUMBER: ${{ steps.telegram-worker-deploy.outputs.version_number }}
           DEPLOY_OUTCOME: ${{ steps.worker-deploy.outcome }}
@@ -223,6 +224,7 @@ jobs:
             workerTrafficPercent: process.env.WORKER_VERSION_ID ? 100 : null,
             previousWorkerVersionId: valueOrNull(process.env.PREVIOUS_WORKER_VERSION_ID),
             previousReleaseSha: valueOrNull(process.env.PREVIOUS_RELEASE_SHA),
+            previousBaselineDrift: valueOrNull(process.env.PREVIOUS_BASELINE_DRIFT),
             rollbackOutcome: valueOrNull(process.env.ROLLBACK_OUTCOME),
             rollbackWorkerVersionId: valueOrNull(process.env.ROLLBACK_WORKER_VERSION_ID),
             mcpFailureClassification: valueOrNull(process.env.MCP_CLASSIFICATION),
@@ -248,6 +250,7 @@ jobs:
           WORKER_VERSION_ID: ${{ steps.worker-deploy.outputs.worker_version_id }}
           PREVIOUS_WORKER_VERSION_ID: ${{ steps.worker-deploy.outputs.previous_worker_version_id }}
           PREVIOUS_RELEASE_SHA: ${{ steps.worker-deploy.outputs.previous_release_sha }}
+          PREVIOUS_BASELINE_DRIFT: ${{ steps.worker-deploy.outputs.previous_baseline_drift }}
           DEPLOY_OUTCOME: ${{ steps.worker-deploy.outcome }}
           TELEGRAM_WORKER_VERSION_ID: ${{ steps.telegram-worker-deploy.outputs.version_id }}
           TELEGRAM_DEPLOY_OUTCOME: ${{ steps.telegram-worker-deploy.outcome }}
@@ -271,6 +274,9 @@ jobs:
               echo "- Telegram Worker version: \`${TELEGRAM_WORKER_VERSION_ID:-unknown}\` at 100%"
               echo "- Post-deploy checks: Telegram Worker SHA and traffic verified; MCP protocol compatibility and read-only GET smoke passed; no synthetic authorization rows written"
               echo "- Rollback target: \`${PREVIOUS_WORKER_VERSION_ID:-none}\` (${PREVIOUS_RELEASE_SHA:-no prior release SHA})"
+              if [[ -n "$PREVIOUS_BASELINE_DRIFT" ]]; then
+                echo "- Baseline reconciliation: one-time authorized identity drift \`${PREVIOUS_BASELINE_DRIFT}\`; ambiguous prior version withheld as rollback target"
+              fi
               echo "- Structured release manifest: attached as a same-run artifact"
             else
               echo "- Release result: core-deploy=${DEPLOY_OUTCOME:-not-run}, telegram-deploy=${TELEGRAM_DEPLOY_OUTCOME:-not-run}, mcp=${MCP_OUTCOME:-not-run}, read-only-smoke=${SMOKE_OUTCOME:-not-run}"
