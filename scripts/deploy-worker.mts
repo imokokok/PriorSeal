@@ -12,6 +12,47 @@ type WorkerDeployment = {
   versions?: Array<{ version_id: string; percentage: number }>;
 };
 
+type PublicVersion = { service?: unknown; version?: unknown };
+
+function parseWorkerDeployments(value: unknown): WorkerDeployment[] {
+  if (!Array.isArray(value)) throw new Error('Wrangler returned an invalid deployment list');
+  return value.map((item, index) => {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) throw new Error(`Wrangler deployment ${index + 1} is not an object`);
+    const versions = (item as Record<string, unknown>).versions;
+    if (!Array.isArray(versions)) throw new Error(`Wrangler deployment ${index + 1} has no versions list`);
+    return {
+      id: typeof (item as Record<string, unknown>).id === 'string' ? (item as Record<string, unknown>).id as string : '',
+      versions: versions.map((version, versionIndex) => {
+        if (version === null || typeof version !== 'object' || Array.isArray(version)) throw new Error(`Wrangler deployment ${index + 1} version ${versionIndex + 1} is not an object`);
+        const entry = version as Record<string, unknown>;
+        if (typeof entry.version_id !== 'string' || !/^[0-9a-f-]{36}$/i.test(entry.version_id)
+          || typeof entry.percentage !== 'number' || !Number.isFinite(entry.percentage) || entry.percentage < 0 || entry.percentage > 100) {
+          throw new Error(`Wrangler deployment ${index + 1} version ${versionIndex + 1} has invalid identity or traffic`);
+        }
+        return { version_id: entry.version_id, percentage: entry.percentage };
+      }),
+    };
+  });
+}
+
+function parseWorkerVersions(value: unknown): WorkerVersion[] {
+  if (!Array.isArray(value)) throw new Error('Wrangler returned an invalid Worker versions list');
+  return value.map((item, index) => {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) throw new Error(`Wrangler version ${index + 1} is not an object`);
+    const version = item as Record<string, unknown>;
+    if (typeof version.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(version.id)
+      || typeof version.number !== 'number' || !Number.isSafeInteger(version.number)) {
+      throw new Error(`Wrangler version ${index + 1} has invalid identity or number`);
+    }
+    const annotations = version.annotations;
+    if (annotations !== undefined && (annotations === null || typeof annotations !== 'object' || Array.isArray(annotations)
+      || Object.values(annotations).some((entry) => typeof entry !== 'string'))) {
+      throw new Error(`Wrangler version ${index + 1} has invalid annotations`);
+    }
+    return { id: version.id, number: version.number, ...(annotations ? { annotations: annotations as Record<string, string> } : {}) };
+  });
+}
+
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 if (git('status', '--porcelain')) throw new Error('Refusing to deploy a dirty worktree; commit the exact release contents first');
 try {
@@ -23,6 +64,67 @@ const revision = git('rev-parse', 'HEAD');
 if (!/^[0-9a-f]{40}$/.test(revision)) throw new Error('Could not determine the release Git SHA');
 const mainRevision = git('rev-parse', 'origin/main');
 if (revision !== mainRevision) throw new Error(`Refusing to deploy ${revision}: production must deploy the exact origin/main commit ${mainRevision}`);
+
+const readWranglerJson = <T,>(args: string[]): T => {
+  const inspection = spawnSync('npm', ['exec', '--', 'wrangler', ...args, '--json'], {
+    encoding: 'utf8',
+    env: process.env,
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  if (inspection.error) throw inspection.error;
+  if ((inspection.status ?? 1) !== 0) throw new Error(`Wrangler ${args.join(' ')} failed while inspecting the current release`);
+  try {
+    return JSON.parse(inspection.stdout.trim()) as T;
+  } catch {
+    throw new Error(`Wrangler ${args.join(' ')} returned invalid JSON while inspecting the current release`);
+  }
+};
+
+const previousDeployments = parseWorkerDeployments(readWranglerJson<unknown>(['deployments', 'list', '--env', '']));
+const latestDeployment = previousDeployments[0];
+const latestActiveVersions = latestDeployment?.versions?.filter((entry) => entry.percentage === 100) ?? [];
+if (previousDeployments.length > 0 && latestActiveVersions.length !== 1) {
+  throw new Error('Refusing to deploy because the latest production deployment does not have exactly one active 100% version');
+}
+const previousActive = latestActiveVersions[0];
+let previousWorkerVersionId = '';
+let previousReleaseSha = '';
+if (previousActive) {
+  if (!/^[0-9a-f-]{36}$/i.test(previousActive.version_id)) throw new Error('The active Cloudflare Worker version ID is invalid');
+  const response = await fetch('https://priorseal.xyz/v1/version', {
+    headers: { accept: 'application/json' },
+    redirect: 'error',
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new Error(`Could not verify the current production version before deploy (HTTP ${response.status})`);
+  let payload: PublicVersion;
+  try {
+    const value: unknown = await response.json();
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('not an object');
+    payload = value as PublicVersion;
+  } catch {
+    throw new Error('The current production version endpoint returned invalid JSON before deploy');
+  }
+  if (payload.service !== 'priorseal' || typeof payload.version !== 'string' || !/^[0-9a-f]{40}$/.test(payload.version)) {
+    throw new Error('The current production version endpoint did not identify an immutable PriorSeal release');
+  }
+  const priorVersions = parseWorkerVersions(readWranglerJson<unknown>(['versions', 'list', '--env', '']));
+  const priorVersion = priorVersions.find((candidate) => candidate.id === previousActive.version_id);
+  if (!priorVersion) throw new Error('Could not inspect the latest active Cloudflare Worker version before deploy');
+  const priorTag = priorVersion.annotations?.['workers/tag'];
+  if (priorTag && /^[0-9a-f]{40}$/.test(priorTag) && priorTag !== payload.version) {
+    throw new Error('The public release SHA does not match the latest active Cloudflare Worker version tag');
+  }
+  previousWorkerVersionId = previousActive.version_id;
+  previousReleaseSha = payload.version;
+}
+
+if (process.env.GITHUB_OUTPUT) {
+  appendFileSync(process.env.GITHUB_OUTPUT, `previous_worker_version_id=${previousWorkerVersionId}\nprevious_release_sha=${previousReleaseSha}\n`);
+}
+console.log(previousWorkerVersionId
+  ? `Captured rollback target ${previousWorkerVersionId} serving release ${previousReleaseSha}`
+  : 'No prior 100% Worker deployment exists; this release has no automatic rollback target');
 
 const result = spawnSync('npm', ['exec', '--', 'wrangler', 'deploy', '--env', '', '--tag', revision, '--var', `PRIORSEAL_BUILD_VERSION:${revision}`, '--message', `Git ${revision}`], {
   encoding: 'utf8',
@@ -39,30 +141,15 @@ if (status !== 0) {
   const deployedVersionId = result.stdout.match(/Current Version ID:\s*([0-9a-f-]{36})/i)?.[1];
   if (!deployedVersionId) throw new Error('Wrangler deploy did not report the uploaded version ID; refusing to verify an ambiguous release');
 
-  const readWranglerJson = <T,>(args: string[]): T => {
-    const inspection = spawnSync('npm', ['exec', '--', 'wrangler', ...args, '--json'], {
-      encoding: 'utf8',
-      env: process.env,
-      stdio: ['ignore', 'pipe', 'inherit'],
-    });
-    if (inspection.error) throw inspection.error;
-    if ((inspection.status ?? 1) !== 0) throw new Error(`Wrangler ${args.join(' ')} failed while verifying the release`);
-    try {
-      return JSON.parse(inspection.stdout.trim()) as T;
-    } catch {
-      throw new Error(`Wrangler ${args.join(' ')} returned invalid JSON while verifying the release`);
-    }
-  };
-
   const verifyPublishedRelease = async () => {
     let lastError: unknown;
     for (let attempt = 1; attempt <= 5; attempt += 1) {
       try {
-        const versions = readWranglerJson<WorkerVersion[]>(['versions', 'list', '--env', '']);
+        const versions = parseWorkerVersions(readWranglerJson<unknown>(['versions', 'list', '--env', '']));
         const version = versions.find((candidate) => candidate.id === deployedVersionId && candidate.annotations?.['workers/tag'] === revision);
         if (!version) throw new Error(`No Cloudflare Worker version is tagged with ${revision}`);
 
-        const deployments = readWranglerJson<WorkerDeployment[]>(['deployments', 'list', '--env', '']);
+        const deployments = parseWorkerDeployments(readWranglerJson<unknown>(['deployments', 'list', '--env', '']));
         const activeDeployment = deployments.find((deployment) => deployment.versions?.some((entry) => entry.version_id === version.id && entry.percentage === 100));
         if (!activeDeployment) throw new Error(`Cloudflare Worker version ${version.number} is not deployed at 100%`);
 
