@@ -55,6 +55,7 @@ jobs:
         run: |
           npm ci
           npm ci --prefix examples/aps-priorseal-decision-binding-v1 --ignore-scripts
+          npm run sdk:build
           npm run core:build:operations
 
       - name: Deploy and verify the exact Worker version
