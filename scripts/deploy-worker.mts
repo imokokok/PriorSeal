@@ -9,6 +9,7 @@ type WorkerVersion = {
 
 type WorkerDeployment = {
   id: string;
+  created_on: string;
   versions?: Array<{ version_id: string; percentage: number }>;
 };
 
@@ -18,10 +19,16 @@ function parseWorkerDeployments(value: unknown): WorkerDeployment[] {
   if (!Array.isArray(value)) throw new Error('Wrangler returned an invalid deployment list');
   return value.map((item, index) => {
     if (item === null || typeof item !== 'object' || Array.isArray(item)) throw new Error(`Wrangler deployment ${index + 1} is not an object`);
-    const versions = (item as Record<string, unknown>).versions;
+    const entry = item as Record<string, unknown>;
+    const createdOn = entry.created_on;
+    if (typeof createdOn !== 'string' || !Number.isFinite(Date.parse(createdOn))) {
+      throw new Error(`Wrangler deployment ${index + 1} has an invalid creation timestamp`);
+    }
+    const versions = entry.versions;
     if (!Array.isArray(versions)) throw new Error(`Wrangler deployment ${index + 1} has no versions list`);
     return {
-      id: typeof (item as Record<string, unknown>).id === 'string' ? (item as Record<string, unknown>).id as string : '',
+      id: typeof entry.id === 'string' ? entry.id : '',
+      created_on: createdOn,
       versions: versions.map((version, versionIndex) => {
         if (version === null || typeof version !== 'object' || Array.isArray(version)) throw new Error(`Wrangler deployment ${index + 1} version ${versionIndex + 1} is not an object`);
         const entry = version as Record<string, unknown>;
@@ -81,7 +88,15 @@ const readWranglerJson = <T,>(args: string[]): T => {
 };
 
 const previousDeployments = parseWorkerDeployments(readWranglerJson<unknown>(['deployments', 'list', '--env', '']));
-const latestDeployment = previousDeployments[0];
+const latestDeploymentTimestamp = Math.max(...previousDeployments.map((deployment) => Date.parse(deployment.created_on)));
+const latestDeployments = previousDeployments.filter((deployment) => Date.parse(deployment.created_on) === latestDeploymentTimestamp);
+if (latestDeployments.length > 1) {
+  throw new Error('Refusing to deploy because multiple Cloudflare deployments share the latest creation timestamp');
+}
+const latestDeployment = latestDeployments[0];
+if (latestDeployment) {
+  console.log(`Selected latest Cloudflare deployment ${latestDeployment.id} created ${latestDeployment.created_on} for production identity checks`);
+}
 const latestActiveVersions = latestDeployment?.versions?.filter((entry) => entry.percentage === 100) ?? [];
 if (previousDeployments.length > 0 && latestActiveVersions.length !== 1) {
   throw new Error('Refusing to deploy because the latest production deployment does not have exactly one active 100% version');
