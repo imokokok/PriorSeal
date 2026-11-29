@@ -1,5 +1,12 @@
 type MarketToken = { token_id: string; outcome: string }
 
+export type PolymarketMarketChoice = {
+  id: string
+  slug: string
+  question: string
+  outcomes: string[]
+}
+
 export type MarketReference = { price: number; tickSize: number }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -25,10 +32,22 @@ function tokensOf(market: Record<string, unknown>): MarketToken[] | null {
   }
   const ids = arrayValue(market.clobTokenIds)
   const outcomes = arrayValue(market.outcomes)
-  if (!ids || !outcomes || ids.length !== outcomes.length) return null
-  const parsed = ids.flatMap((id, index): MarketToken[] => typeof id === 'string' && id.length > 0 && id.length <= 200 &&
-    typeof outcomes[index] === 'string' ? [{ token_id: id, outcome: outcomes[index] as string }] : [])
-  return parsed.length >= 2 ? parsed : null
+  if (ids && outcomes && ids.length === outcomes.length) {
+    const parsed = ids.flatMap((id, index): MarketToken[] => typeof id === 'string' && id.length > 0 && id.length <= 200 &&
+      typeof outcomes[index] === 'string' ? [{ token_id: id, outcome: outcomes[index] as string }] : [])
+    if (parsed.length >= 2) return parsed
+  }
+  if (record(market.outcomes)) {
+    const parsed = Object.entries(market.outcomes).flatMap(([outcome, value]): MarketToken[] => {
+      if (!record(value)) return []
+      const tokenId = typeof value.tokenId === 'string' ? value.tokenId : typeof value.positionId === 'string' ? value.positionId : ''
+      return tokenId.length > 0 && tokenId.length <= 200 && outcome.trim()
+        ? [{ token_id: tokenId, outcome }]
+        : []
+    })
+    if (parsed.length >= 2) return parsed
+  }
+  return null
 }
 
 async function getJson(url: URL, service: 'GAMMA' | 'CLOB'): Promise<unknown> {
@@ -67,19 +86,37 @@ async function getJson(url: URL, service: 'GAMMA' | 'CLOB'): Promise<unknown> {
   try { return JSON.parse(text) as unknown } catch { throw new Error(`POLYMARKET_${service}_INVALID_RESPONSE`) }
 }
 
-export async function fetchMarketReference(slug: string, side: 'up' | 'down'): Promise<MarketReference> {
-  if (!/^[a-z0-9][a-z0-9_-]{1,199}$/i.test(slug)) throw new Error('POLYMARKET_MARKET_INVALID')
+async function fetchGammaMarket(reference: string): Promise<Record<string, unknown>> {
+  if (!/^(?:[a-z0-9][a-z0-9_-]{1,199}|[0-9]{1,100})$/i.test(reference)) throw new Error('POLYMARKET_MARKET_INVALID')
   const marketUrl = new URL('https://gamma-api.polymarket.com/markets')
-  marketUrl.searchParams.set('slug', slug)
+  marketUrl.searchParams.set(/^[0-9]+$/.test(reference) ? 'id' : 'slug', reference)
   const rawMarkets = await getJson(marketUrl, 'GAMMA')
   if (!Array.isArray(rawMarkets) || rawMarkets.length !== 1 || !record(rawMarkets[0])) {
     throw new Error('POLYMARKET_MARKET_UNAVAILABLE')
   }
   const market = rawMarkets[0]
-  if (market.slug !== slug || market.active !== true || market.closed !== false) throw new Error('POLYMARKET_MARKET_CLOSED')
-  const wanted = side === 'up' ? 'up' : 'down'
-  const token = tokensOf(market)?.find((item) => item.outcome.trim().toLowerCase() === wanted)
-  if (!token) throw new Error('POLYMARKET_MARKET_INVALID')
+  if (market.active !== true || market.closed !== false) throw new Error('POLYMARKET_MARKET_CLOSED')
+  return market
+}
+
+export async function fetchPolymarketMarketChoice(reference: string): Promise<PolymarketMarketChoice> {
+  const market = await fetchGammaMarket(reference)
+  const tokens = tokensOf(market)
+  if (!tokens || tokens.length !== 2 || tokens.some((token) => !token.outcome.trim())) throw new Error('POLYMARKET_MARKET_INVALID')
+  const id = typeof market.id === 'string' || typeof market.id === 'number' ? String(market.id) : ''
+  const slug = typeof market.slug === 'string' ? market.slug : ''
+  const question = typeof market.question === 'string' ? market.question : ''
+  if (!/^[0-9]{1,100}$/.test(id) || !/^[a-z0-9][a-z0-9_-]{1,199}$/i.test(slug) || !question.trim() || question.length > 2_000) {
+    throw new Error('POLYMARKET_MARKET_INVALID')
+  }
+  return { id, slug, question, outcomes: tokens.map((token) => token.outcome.trim()) }
+}
+
+export async function fetchMarketReference(reference: string, outcome: string): Promise<MarketReference> {
+  if (typeof outcome !== 'string' || !outcome.trim() || outcome.length > 100) throw new Error('POLYMARKET_MARKET_INVALID')
+  const market = await fetchGammaMarket(reference)
+  const token = tokensOf(market)?.find((item) => item.outcome.trim().toLowerCase() === outcome.trim().toLowerCase())
+  if (!token) throw new Error('POLYMARKET_OUTCOME_INVALID')
 
   const midpointUrl = new URL('https://clob.polymarket.com/midpoint')
   midpointUrl.searchParams.set('token_id', token.token_id)

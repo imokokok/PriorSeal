@@ -1,4 +1,5 @@
 import { verifyInsightPolymarketGuardDecision } from '../../sdk/src/insight-polymarket-guard.js'
+import { verifyInsightPolymarketMarketAssessmentAttestation } from '../../sdk/src/insight-polymarket-market-assessment.js'
 import { hashTypedData, keccak256, toBytes, verifyTypedData } from 'viem'
 import {
   readStoredMarketEvidence,
@@ -12,7 +13,7 @@ import {
   quoteExpiryMs,
   USER_REVIEW_WINDOW_MS,
 } from './assessment-window.js'
-import { fetchMarketReference, type MarketReference } from './market-data.js'
+import { fetchMarketReference, fetchPolymarketMarketChoice, type MarketReference } from './market-data.js'
 import { createInsightFetcher } from './insight-fetch.js'
 import {
   MAX_SCENARIO_REQUESTS_PER_DAY,
@@ -39,7 +40,7 @@ type TelegramMessage = { chat: { id: number }; from?: { id: number; language_cod
 type TelegramCallbackQuery = { id: string; from: { id: number; language_code?: string }; message?: TelegramMessage; data?: string }
 type TelegramUpdate = { update_id: number; message?: TelegramMessage; callback_query?: TelegramCallbackQuery }
 type GuardVerdict = 'ALLOW' | 'CAUTION' | 'BLOCK'
-type BotCommand = 'start' | 'help' | 'menu' | 'usage' | 'privacy' | 'cancel' | 'check' | 'evidence' | 'evidence-record' | 'link' | 'unlink' | 'account' | 'lending' | 'perp' | 'swap' | 'scenario-run'
+type BotCommand = 'start' | 'help' | 'menu' | 'usage' | 'privacy' | 'language' | 'cancel' | 'check' | 'evidence' | 'evidence-record' | 'link' | 'unlink' | 'account' | 'lending' | 'perp' | 'swap' | 'scenario-run'
 type TelegramScenario = 'base_lending' | 'hyperliquid_perps' | 'dex_swap'
 
 const MAX_BODY_BYTES = 32 * 1024
@@ -139,7 +140,7 @@ function commandOf(text: string): { command: BotCommand; args: string } | null {
   const match = COMMAND_PATTERN.exec(text.trim())
   if (!match) return null
   const command = match[1]?.toLowerCase()
-  if (command !== 'start' && command !== 'help' && command !== 'menu' && command !== 'usage' && command !== 'privacy' && command !== 'cancel' && command !== 'check' && command !== 'evidence' && command !== 'evidence-record' && command !== 'link' && command !== 'unlink' && command !== 'account' &&
+  if (command !== 'start' && command !== 'help' && command !== 'menu' && command !== 'usage' && command !== 'privacy' && command !== 'language' && command !== 'cancel' && command !== 'check' && command !== 'evidence' && command !== 'evidence-record' && command !== 'link' && command !== 'unlink' && command !== 'account' &&
       command !== 'lending' && command !== 'perp' && command !== 'swap') return null
   return { command, args: match[2]?.trim() ?? '' }
 }
@@ -189,23 +190,28 @@ async function answerTelegramCallback(env: Env, callbackQueryId: string, text?: 
 
 function assessmentMenu(): Record<string, unknown> {
   return { inline_keyboard: [
-    [{ text: 'Assess a BTC 5-minute market', callback_data: 'market:btc:menu' }],
+    [{ text: 'Assess Polymarket', callback_data: 'market:generic:menu' }, { text: 'Assess Base lending', callback_data: 'scene:lending' }],
+    [{ text: 'Assess Hyperliquid perps', callback_data: 'scene:perp' }, { text: 'Assess DEX swap', callback_data: 'scene:swap' }],
     [{ text: 'Link Insight account', callback_data: 'account:link' }, { text: 'Credits & account', callback_data: 'account:status' }],
-    [{ text: 'Assess Base lending', callback_data: 'scene:lending' }],
-    [{ text: 'Assess Hyperliquid perps', callback_data: 'scene:perp' }],
-    [{ text: 'Assess DEX swap', callback_data: 'scene:swap' }],
+    [{ text: '🌐 中文', callback_data: 'language:zh' }],
   ] }
 }
 
 function localizedMenu(locale: 'en' | 'zh'): Record<string, unknown> {
   if (locale === 'en') return assessmentMenu()
   return { inline_keyboard: [
-    [{ text: '评估 BTC 5 分钟市场', callback_data: 'market:btc:menu' }],
+    [{ text: '评估 Polymarket', callback_data: 'market:generic:menu' }, { text: '评估 Base 借贷', callback_data: 'scene:lending' }],
+    [{ text: '评估 Hyperliquid 永续', callback_data: 'scene:perp' }, { text: '评估 DEX Swap', callback_data: 'scene:swap' }],
     [{ text: '绑定 Insight 账户', callback_data: 'account:link' }, { text: '积分与账户', callback_data: 'account:status' }],
-    [{ text: '评估 Base 借贷', callback_data: 'scene:lending' }],
-    [{ text: '评估 Hyperliquid 永续', callback_data: 'scene:perp' }],
-    [{ text: '评估 DEX Swap', callback_data: 'scene:swap' }],
+    [{ text: '🌐 English', callback_data: 'language:en' }],
   ] }
+}
+
+function languageKeyboard(): Record<string, unknown> {
+  return { inline_keyboard: [[
+    { text: 'English', callback_data: 'language:en' },
+    { text: '简体中文', callback_data: 'language:zh' },
+  ]] }
 }
 
 function parseScenarioCommand(command: BotCommand, raw: string): { scenario: TelegramScenario; request: Record<string, unknown> } | null {
@@ -249,9 +255,45 @@ function localizedMarketSideKeyboard(locale: 'en' | 'zh'): Record<string, unknow
   ], [{ text: '取消', callback_data: 'menu:cancel' }]] }
 }
 
-function localeOf(update: TelegramUpdate): 'en' | 'zh' {
-  const lang = update.message?.from?.language_code ?? update.callback_query?.from.language_code ?? ''
-  return lang.toLowerCase().startsWith('zh') ? 'zh' : 'en'
+function marketSelectionKeyboard(token: string, outcomes: string[], locale: 'en' | 'zh'): Record<string, unknown> {
+  return { inline_keyboard: [
+    outcomes.map((outcome, index) => ({ text: outcome.slice(0, 48), callback_data: `market:select:${token}:${index}` })),
+    [{ text: locale === 'zh' ? '取消' : 'Cancel', callback_data: 'menu:cancel' }],
+  ] }
+}
+
+function polymarketReference(raw: string): string | null {
+  const value = raw.trim()
+  if (/^[0-9]{1,100}$/.test(value) || /^[a-z0-9][a-z0-9_-]{1,199}$/i.test(value)) return value
+  try {
+    const url = new URL(value)
+    if (url.protocol !== 'https:' || !['polymarket.com', 'www.polymarket.com'].includes(url.hostname.toLowerCase()) ||
+        url.username || url.password || url.port) return null
+    const parts = url.pathname.split('/').filter(Boolean)
+    const slug = parts[0] === 'market' ? parts[1] : parts[0] === 'event' && parts.length >= 3 ? parts[2] : null
+    return slug && /^[a-z0-9][a-z0-9_-]{1,199}$/i.test(slug) ? slug : null
+  } catch { return null }
+}
+
+function parseCheckArgs(raw: string): { market: string | null; outcome: string | null } {
+  const match = /^(\S+)(?:\s+([\s\S]+))?$/.exec(raw.trim())
+  if (!match) return { market: null, outcome: null }
+  let outcome = match[2]?.trim() ?? null
+  if (outcome?.startsWith('"')) {
+    try {
+      const parsed: unknown = JSON.parse(outcome)
+      if (typeof parsed === 'string') outcome = parsed
+    } catch { /* plain outcome text remains available for exact validation below */ }
+  }
+  return { market: match[1] ?? null, outcome }
+}
+
+async function localeOf(env: Env, update: TelegramUpdate): Promise<'en' | 'zh'> {
+  const telegramUserId = update.message?.from?.id ?? update.callback_query?.from.id
+  if (typeof telegramUserId !== 'number' || !Number.isSafeInteger(telegramUserId) || telegramUserId <= 0) return 'en'
+  try {
+    return await env.STATE.getByName(String(telegramUserId)).getLocale(telegramUserId)
+  } catch { return 'en' }
 }
 
 function confirmationKeyboard(token: string, locale: 'en' | 'zh'): Record<string, unknown> {
@@ -277,8 +319,8 @@ function marketLatencyObject(env: Env): TelegramBotState {
 
 function localizedQuoteUnavailable(locale: 'en' | 'zh'): string {
   return locale === 'zh'
-    ? '当前市场报价或评估服务余量无法验证，没有发起评估。请在下一市场窗口重试。'
-    : 'The current market quote or assessment service reserve could not be verified. No assessment was started; please retry in the next market window.'
+    ? '当前市场报价或评估服务状态无法验证，没有发起评估或扣费。请稍后重试。'
+    : 'The market quote or assessment service could not be verified. No assessment ran and no credits were charged; please retry later.'
 }
 
 async function issueAssessmentQuote(
@@ -286,22 +328,26 @@ async function issueAssessmentQuote(
   state: TelegramBotState,
   telegramUserId: number,
   slug: string,
-  side: 'up' | 'down',
+  side: string,
   cost: number,
   linked: boolean,
   available: number,
   locale: 'en' | 'zh',
 ): Promise<{ text: string; keyboard: Record<string, unknown> } | null> {
   const reserve = await marketLatencyObject(env).getPolymarketLatencyReserve(Math.floor(Date.now() / 1_000))
-  if (!reserve) return null
-  console.log(JSON.stringify({ event: 'polymarket_latency_reserve_applied', reserveMs: reserve.reserveMs, source: reserve.source }))
+  const priceContractEndMs = priceContractEndTimeMs(slug)
+  if (priceContractEndMs !== undefined && !reserve) return null
+  if (reserve) console.log(JSON.stringify({ event: 'polymarket_latency_reserve_applied', reserveMs: reserve.reserveMs, source: reserve.source }))
   const reference = await fetchMarketReference(slug, side)
   // Start the user's quote window only after the market reference has loaded.
   // The market lookup is service latency, not time the user should have to spend.
   const nowMs = Date.now()
   const nowSeconds = Math.floor(nowMs / 1_000)
-  if (!hasUsableMarketWindow(priceContractEndTimeMs(slug) ?? Number.NaN, nowMs, reserve.reserveMs)) return null
-  const expiresAtMs = quoteExpiryMs(priceContractEndTimeMs(slug) ?? Number.NaN, nowMs, reserve.reserveMs)
+  const expiresAtMs = priceContractEndMs === undefined
+    ? nowMs + USER_REVIEW_WINDOW_MS
+    : hasUsableMarketWindow(priceContractEndMs, nowMs, reserve!.reserveMs)
+      ? quoteExpiryMs(priceContractEndMs, nowMs, reserve!.reserveMs)
+      : undefined
   const expiresAt = expiresAtMs === undefined ? nowSeconds : Math.floor(expiresAtMs / 1_000)
   if (expiresAt <= nowSeconds) return null
   const token = Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) => byte.toString(16).padStart(2, '0')).join('')
@@ -313,11 +359,11 @@ async function issueAssessmentQuote(
     : `Quote valid for ${ttl} seconds (up to 2 minutes); market reference midpoint ${price}, tick size ${reference.tickSize}.`
   const quoteText = linked
     ? locale === 'zh'
-      ? `评估报价\n市场：${slug}\n方向：${side.toUpperCase()}\n费用：${cost} Insight 积分\n当前可用余额：${available}\n${expiryCopy}\n\n确认后才会运行只读风险评估并扣费。确认会复核市场窗口、参考价格、账户余额和费用。`
-      : `Assessment quote\nMarket: ${slug}\nSide: ${side.toUpperCase()}\nPrice: ${cost} Insight credits\nAvailable balance: ${available}\n${expiryCopy}\n\nConfirm to run the read-only risk assessment and charge credits. The bot rechecks the market window, reference price, balance, and fee first.`
+      ? `评估报价\n市场 ID / slug：${safeField(slug, 200)}\n结果：${safeField(side, 100)}\n费用：${cost} Insight 积分\n当前可用余额：${available}\n${expiryCopy}\n\n确认后才会运行只读市场评估并扣费。确认时会复核市场报价、账户余额和费用。`
+      : `Assessment quote\nMarket ID / slug: ${safeField(slug, 200)}\nOutcome: ${safeField(side, 100)}\nPrice: ${cost} Insight credits\nAvailable balance: ${available}\n${expiryCopy}\n\nConfirm to run the read-only market assessment and charge credits. The bot rechecks the quote, balance, and fee first.`
     : locale === 'zh'
-      ? `免费试用报价\n市场：${slug}\n方向：${side.toUpperCase()}\n用户费用：0 积分（由试点额度赞助）\n${expiryCopy}\n\n每个 Telegram 账户限一次，试点每月总额上限 ${SPONSORED_TRIAL_MONTHLY_CREDIT_CAP} 积分。确认后才会启动。`
-      : `Sponsored trial quote\nMarket: ${slug}\nSide: ${side.toUpperCase()}\nYour cost: 0 credits (covered by the pilot)\n${expiryCopy}\n\nOne per Telegram account; the pilot has a global monthly ceiling of ${SPONSORED_TRIAL_MONTHLY_CREDIT_CAP} credits. Confirm to start.`
+      ? `免费试用报价\n市场 ID / slug：${safeField(slug, 200)}\n结果：${safeField(side, 100)}\n用户费用：0 积分（由试点额度赞助）\n${expiryCopy}\n\n每个 Telegram 账户限一次，试点每月总额上限 ${SPONSORED_TRIAL_MONTHLY_CREDIT_CAP} 积分。确认后才会启动。`
+      : `Sponsored trial quote\nMarket ID / slug: ${safeField(slug, 200)}\nOutcome: ${safeField(side, 100)}\nYour cost: 0 credits (covered by the pilot)\n${expiryCopy}\n\nOne per Telegram account; the pilot has a global monthly ceiling of ${SPONSORED_TRIAL_MONTHLY_CREDIT_CAP} credits. Confirm to start.`
   return { text: quoteText, keyboard: confirmationKeyboard(token, locale) }
 }
 
@@ -613,6 +659,29 @@ async function assessLinkedPolymarket(
   return { decision: response.data, chargedCredits }
 }
 
+async function assessLinkedPolymarketMarket(
+  env: Env,
+  telegramUserId: number,
+  updateId: number,
+  marketId: string,
+  outcome: string,
+): Promise<{ decision: unknown; chargedCredits: number }> {
+  const endpoint = new URL('/api/telegram/assessment', insightBase(env))
+  const response = await signedInsightJson(env, endpoint.toString(), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({ telegramUserId: String(telegramUserId), updateId, input: { marketId, outcome } }),
+  })
+  if (!isRecord(response) || response.success !== true || !('data' in response)) {
+    const code = isRecord(response) && typeof response.code === 'string' ? response.code : 'TELEGRAM_ASSESSMENT_UNAVAILABLE'
+    throw new Error(code)
+  }
+  const chargedCredits = isRecord(response.billing) && typeof response.billing.chargedCredits === 'number'
+    ? response.billing.chargedCredits
+    : 0
+  return { decision: response.data, chargedCredits }
+}
+
 async function refundUndeliveredAssessment(env: Env, telegramUserId: number, updateId: number): Promise<void> {
   const endpoint = new URL('/api/telegram/assessment/refund', insightBase(env))
   const response = await signedInsightJson(env, endpoint.toString(), {
@@ -737,6 +806,67 @@ async function checkMarket(
   return `${buildSummary(slug, action, guard, locale)}${billingText}`
 }
 
+async function checkPolymarketOutcome(
+  env: Env,
+  marketId: string,
+  outcome: string,
+  linked?: { telegramUserId: number; updateId: number },
+  locale: 'en' | 'zh' = 'en',
+  reference?: MarketReference,
+): Promise<string> {
+  const apiKey = env.INSIGHT_API_KEY
+  const base = insightBase(env)
+  const registryAddress = env.INSIGHT_KEY_REGISTRY_URL
+  if (!apiKey || !registryAddress) throw new Error('BOT_CONFIGURATION_INCOMPLETE')
+  const registryUrl = new URL(registryAddress)
+  if (registryUrl.protocol !== 'https:' || registryUrl.origin !== base.origin || registryUrl.pathname !== '/.well-known/oracle-keys.json') {
+    throw new Error('BOT_UPSTREAM_URL_INVALID')
+  }
+  const assessmentUrl = new URL('/api/v1/safety/prediction-guard', base)
+  const [response, registryDocument] = await Promise.all([
+    linked
+      ? assessLinkedPolymarketMarket(env, linked.telegramUserId, linked.updateId, marketId, outcome)
+      : fetchJson(env, assessmentUrl.toString(), {
+          method: 'POST',
+          headers: { 'X-API-Key': apiKey, 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({ marketId, outcome }),
+        }),
+    fetchJson(env, registryUrl.toString(), { headers: { accept: 'application/json' } }),
+  ])
+  if (!isRecord(registryDocument)) throw new Error('KEY_REGISTRY_INVALID')
+  const decision = isRecord(response) && 'decision' in response ? response.decision : response
+  const verified = await verifyInsightPolymarketMarketAssessmentAttestation(decision, { keyRegistry: registryDocument as KeyRegistry })
+  if (!verified.valid || !verified.trusted || verified.expired) throw new Error(`ATTESTATION_${verified.reason}`)
+  const root = isRecord(decision) && decision.success === true && isRecord(decision.data) ? decision.data : decision
+  const assessment = isRecord(root) && isRecord(root.assessment) ? root.assessment : null
+  const market = assessment && isRecord(assessment.market) ? assessment.market : null
+  const selectedOutcome = assessment && isRecord(assessment.outcome) ? assessment.outcome : null
+  if (!assessment || !market || !selectedOutcome || market.id !== marketId || selectedOutcome.name !== outcome) {
+    throw new Error('ATTESTED_RESULT_MISMATCH')
+  }
+  const probability = typeof selectedOutcome.probability === 'number' && Number.isFinite(selectedOutcome.probability)
+    ? selectedOutcome.probability
+    : Number.NaN
+  if (reference && exceedsOnePriceTick(reference.price, probability, reference.tickSize)) throw new Error('POLYMARKET_PRICE_MOVED')
+  const checks = Array.isArray(assessment.checks) ? assessment.checks.filter(isRecord) : []
+  const counts = checks.reduce<{ pass: number; caution: number; block: number }>((total, item) => {
+    if (item.status === 'pass') total.pass++
+    else if (item.status === 'caution') total.caution++
+    else if (item.status === 'block') total.block++
+    return total
+  }, { pass: 0, caution: 0, block: 0 })
+  const verdict = ['ALLOW', 'CAUTION', 'BLOCK'].includes(String(assessment.verdict)) ? String(assessment.verdict) : 'UNKNOWN'
+  const price = Number.isFinite(probability) ? `${(probability * 100).toFixed(1)}%` : 'unavailable'
+  const question = safeField(market.question, 240)
+  const details = locale === 'zh'
+    ? [`Polymarket 市场评估`, `问题：${question}`, `市场 ID：${marketId}`, `选择：${outcome}`, `风险判定：${verdict} · 场所概率：${price}`, `检查：${counts.pass} 通过 · ${counts.caution} 提示 · ${counts.block} 阻止`, `市场状态：${market.active === true && market.closed === false ? '开放' : '未开放或状态未知'}`, `有效期至：${String(verified.validUntil ?? '未知')}`, '可信签名已验证。此结果不是预测、交易建议或交易授权。']
+    : [`Polymarket market assessment`, `Question: ${question}`, `Market ID: ${marketId}`, `Outcome: ${outcome}`, `Risk verdict: ${verdict} · venue probability: ${price}`, `Checks: ${counts.pass} pass · ${counts.caution} caution · ${counts.block} block`, `Market status: ${market.active === true && market.closed === false ? 'open' : 'not open or unknown'}`, `Valid until: ${String(verified.validUntil ?? 'unknown')}`, 'Trusted signature verified. This is not a forecast, trade recommendation, or transaction authorization.']
+  const billingText = isRecord(response) && typeof response.chargedCredits === 'number'
+    ? locale === 'zh' ? `本次扣除 Insight 积分：${response.chargedCredits}` : `Insight credits charged: ${response.chargedCredits}`
+    : ''
+  return [...details, ...(billingText ? [billingText] : [])].join('\n')
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url)
@@ -775,32 +905,18 @@ export default {
           en: [
             { command: 'start', description: 'Open the assessment menu' },
             { command: 'menu', description: 'Choose an assessment scenario' },
-            { command: 'check', description: 'Get a fresh BTC assessment quote' },
+            { command: 'check', description: 'Assess a Polymarket binary market' },
             { command: 'link', description: 'Link your Insight account' },
             { command: 'account', description: 'View credits and account' },
             { command: 'usage', description: 'View recent assessments' },
             { command: 'privacy', description: 'Read the privacy notice' },
+            { command: 'language', description: 'Change display language' },
             { command: 'help', description: 'How to use this bot' },
             { command: 'cancel', description: 'Cancel the current step' },
             { command: 'unlink', description: 'Unlink your Insight account' },
-            { command: 'lending', description: 'Base lending · coming soon' },
-            { command: 'perp', description: 'Hyperliquid perps · coming soon' },
-            { command: 'swap', description: 'DEX swap · coming soon' },
-          ],
-          zh: [
-            { command: 'start', description: '打开评估菜单' },
-            { command: 'menu', description: '选择评估场景' },
-            { command: 'check', description: '获取 BTC 评估报价' },
-            { command: 'link', description: '绑定 Insight 账户' },
-            { command: 'account', description: '查看积分和账户' },
-            { command: 'usage', description: '查看近期评估记录' },
-            { command: 'privacy', description: '查看隐私说明' },
-            { command: 'help', description: '查看使用帮助' },
-            { command: 'cancel', description: '取消当前步骤' },
-            { command: 'unlink', description: '解除 Insight 绑定' },
-            { command: 'lending', description: 'Base 借贷只读评估' },
-            { command: 'perp', description: 'Hyperliquid 永续只读评估' },
-            { command: 'swap', description: 'DEX 只读报价与评估' },
+            { command: 'lending', description: 'Assess a Base lending scenario' },
+            { command: 'perp', description: 'Assess a Hyperliquid perp scenario' },
+            { command: 'swap', description: 'Review a Base DEX swap quote' },
           ],
         }
         const commandsResponse = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/setMyCommands`, {
@@ -815,10 +931,10 @@ export default {
         if (!isRecord(commandsResult) || commandsResult.ok !== true || commandsResult.result !== true) {
           return new Response('bot command registration failed', { status: 502 })
         }
-        const localizedCommandsResponse = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/setMyCommands`, {
+        const localizedCommandsResponse = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/deleteMyCommands`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ commands: commandLists.zh, language_code: 'zh' }),
+          body: JSON.stringify({ language_code: 'zh' }),
           signal: AbortSignal.timeout(10_000),
         })
         const localizedCommandsText = await readBoundedStream(localizedCommandsResponse.body, 8 * 1024)
@@ -851,12 +967,12 @@ export default {
     if (!message) return new Response('ok')
     let command = commandOf(message.text ?? '')
     let confirmedAssessment: {
-      slug: string; side: 'up' | 'down'; cost: number; referencePrice: number; tickSize: number; expiresAt: number
+      slug: string; side: string; cost: number; referencePrice: number; tickSize: number; expiresAt: number
     } | null = null
     let confirmedReference: MarketReference | null = null
     let confirmedScenario: { scenario: string; request: Record<string, unknown>; cost: number } | null = null
     let confirmationReceivedAtMs: number | null = null
-    const locale = localeOf(update)
+    const locale = await localeOf(env, update)
     if (callback) {
       const callbackData = callback.data ?? ''
       if (message.chat.id <= 0 || callback.from.id !== message.chat.id) {
@@ -867,7 +983,34 @@ export default {
         await answerTelegramCallback(env, callback.id, 'This private beta is not enabled for this chat yet.')
         return new Response('ok')
       }
-      if (callbackData === 'market:btc:menu') {
+      if (callbackData === 'language:en' || callbackData === 'language:zh') {
+        const selectedLocale = callbackData === 'language:zh' ? 'zh' : 'en'
+        await env.STATE.getByName(String(message.chat.id)).setLocale(message.chat.id, selectedLocale)
+        await answerTelegramCallback(env, callback.id)
+        await sendTelegramMessage(env, message.chat.id,
+          selectedLocale === 'zh' ? '语言已切换为简体中文。' : 'Language set to English.',
+          localizedMenu(selectedLocale))
+        return new Response('ok')
+      }
+      if (callbackData === 'market:generic:menu') {
+        await answerTelegramCallback(env, callback.id)
+        await sendTelegramMessage(env, message.chat.id, locale === 'zh'
+          ? '发送一个 Polymarket 市场链接、市场 slug 或市场 ID。我会读取该市场的二元选项，供你选择；会先展示报价和余额，只有你确认后才运行评估。支持明确的二元市场，不限 BTC 或时间窗口。'
+          : 'Send a Polymarket market link, market slug, or market ID. I will load its binary outcomes for you to choose. The quote and balance appear first; assessment runs only after confirmation. Supported binary markets are not limited to BTC or a time window.')
+        return new Response('ok')
+      }
+      if (callbackData.startsWith('market:select:')) {
+        const match = /^market:select:([a-f0-9]{24}):([01])$/.exec(callbackData)
+        const selection = match
+          ? await env.STATE.getByName(String(message.chat.id)).consumeMarketSelection(match[1]!, message.chat.id, Number(match[2]), Math.floor(Date.now() / 1_000))
+          : null
+        if (!selection) {
+          await answerTelegramCallback(env, callback.id, locale === 'zh' ? '市场选项已过期，请重新选择。' : 'The market options expired. Please choose again.')
+          return new Response('ok')
+        }
+        await answerTelegramCallback(env, callback.id, locale === 'zh' ? '正在读取当前报价和账户信息。' : 'Checking the current quote and account.')
+        command = { command: 'check', args: `${selection.marketId} ${JSON.stringify(selection.outcome)}` }
+      } else if (callbackData === 'market:btc:menu') {
         await answerTelegramCallback(env, callback.id)
         await sendTelegramMessage(env, message.chat.id, locale === 'zh'
           ? '选择要评估的方向。点击后会生成新报价；在确认前不会发起评估或扣除积分。'
@@ -932,7 +1075,7 @@ export default {
       }
       return new Response('ok')
     }
-    if ((command.command === 'start' || command.command === 'help' || command.command === 'menu' || command.command === 'usage' || command.command === 'privacy' || command.command === 'cancel') && message.chat.id <= 0) {
+    if ((command.command === 'start' || command.command === 'help' || command.command === 'menu' || command.command === 'usage' || command.command === 'privacy' || command.command === 'cancel' || command.command === 'language') && message.chat.id <= 0) {
       await sendTelegramMessage(env, message.chat.id, 'Open a private chat with this bot to view your account and request assessments.')
       return new Response('ok')
     }
@@ -945,14 +1088,16 @@ export default {
       return new Response('ok')
     }
 
-    const checkArgs = command.command === 'check' ? command.args.split(/\s+/).filter(Boolean) : []
-    const [requestedMarket, requestedSide, ...extraArgs] = checkArgs
+    const checkArgs = command.command === 'check' ? parseCheckArgs(command.args) : { market: null, outcome: null }
+    const requestedMarket = checkArgs.market
+    const requestedSide = checkArgs.outcome
+    const normalizedMarket = requestedMarket ? polymarketReference(requestedMarket) : null
     const requestedSlug = requestedMarket && /^(btc|bitcoin)$/i.test(requestedMarket)
       ? assessableBtcPriceContractSlug()
-      : requestedMarket
-    const validCheck = command.command === 'check' && Boolean(requestedSlug && requestedSide && !extraArgs.length && requestedSlug.length <= 200 &&
-      !/[\u0000-\u0020\u007f]/.test(requestedSlug) && /^[a-z0-9][a-z0-9_-]*$/i.test(requestedSlug) &&
-      isSupportedPriceContractSlug(requestedSlug) && ['up', 'down'].includes(requestedSide.toLowerCase()))
+      : normalizedMarket
+    const validMarketLookup = command.command === 'check' && Boolean(requestedSlug && !requestedSide)
+    const validCheck = command.command === 'check' && Boolean(requestedSlug && requestedSide && requestedSide.trim().length <= 100 &&
+      !/[\u0000-\u001f\u007f]/.test(requestedSide) && requestedSide.trim())
     const evidenceArgs = command.command === 'evidence' ? command.args.split(/\s+/).filter(Boolean) : []
     const [requestedMarketId, ...extraEvidenceArgs] = evidenceArgs
     const validEvidence = command.command === 'evidence' && Boolean(requestedMarketId && !extraEvidenceArgs.length &&
@@ -968,7 +1113,7 @@ export default {
     const reservation = await object.reserveUpdate(
       update.update_id,
       Math.floor(Date.now() / 1000),
-      validCheck || validEvidence || command.command === 'scenario-run' || Boolean(scenarioCommand) ? 'check' : 'other',
+      validCheck || validMarketLookup || validEvidence || command.command === 'scenario-run' || Boolean(scenarioCommand) ? 'check' : 'other',
     )
     if (reservation === 'duplicate') return new Response('ok')
     if (reservation === 'in_progress') return new Response('update is still being processed', { status: 503 })
@@ -1039,8 +1184,32 @@ export default {
           }
         } catch { reply = locale === 'zh' ? '账户、价格或余额暂时无法核验；没有评估，请稍后重试。' : 'Account, price, or balance could not be verified. No assessment was requested; retry later.' }
       }
+    } else if (command.command === 'check' && validMarketLookup && requestedSlug) {
+      try {
+        const choice = await fetchPolymarketMarketChoice(requestedSlug)
+        const token = Array.from(crypto.getRandomValues(new Uint8Array(12)), byte => byte.toString(16).padStart(2, '0')).join('')
+        const now = Math.floor(Date.now() / 1_000)
+        object.createMarketSelection(token, message.chat.id, choice.id, choice.slug, choice.question, choice.outcomes, now + 300, now)
+        const title = safeField(choice.question, 240)
+        reply = locale === 'zh'
+          ? `Polymarket 市场\n${title}\n市场 ID：${choice.id}\n\n选择要评估的结果。下一步会显示当前报价、评估费用和可用余额；只有确认后才读取评估数据。`
+          : `Polymarket market\n${title}\nMarket ID: ${choice.id}\n\nChoose an outcome to assess. The next step shows the current quote, assessment cost, and available balance. Assessment data is read only after confirmation.`
+        replyMarkup = marketSelectionKeyboard(token, choice.outcomes, locale)
+      } catch (error) {
+        const reason = safeOperationalErrorCode(error)
+        console.error(JSON.stringify({ event: 'polymarket_market_lookup_failed', code: reason }))
+        reply = locale === 'zh'
+          ? '无法读取该 Polymarket 市场。请使用具体市场页面链接、market slug 或市场 ID；目前只评估有两个可交易结果的开放市场。'
+          : 'Could not load that Polymarket market. Send a specific market page link, market slug, or market ID. The current flow supports open markets with exactly two tradable outcomes.'
+      }
     } else if (command.command === 'check' && validCheck && requestedSlug && requestedSide && !confirmedAssessment) {
       try {
+        const priceMarket = isSupportedPriceContractSlug(requestedSlug) && ['up', 'down'].includes(requestedSide.toLowerCase())
+        const marketChoice = priceMarket ? null : await fetchPolymarketMarketChoice(requestedSlug)
+        const selectedOutcome = priceMarket
+          ? requestedSide.toLowerCase()
+          : marketChoice?.outcomes.find((name) => name.toLowerCase() === requestedSide.toLowerCase())
+        if (!selectedOutcome) throw new Error('POLYMARKET_OUTCOME_INVALID')
         const account = env.TELEGRAM_INTEGRATION_PRIVATE_KEY ? await telegramAccountStatus(env, message.chat.id) : null
         const cost = account?.assessmentCostCredits
         if (typeof cost !== 'number' || !Number.isSafeInteger(cost) || cost <= 0) {
@@ -1060,15 +1229,17 @@ export default {
         } else {
           const available = account?.linked ? Math.max(0, (account.balance ?? 0) - (account.frozen ?? 0)) : 0
           const reserve = await marketLatencyObject(env).getPolymarketLatencyReserve(Math.floor(Date.now() / 1_000))
-          const quoteSlug = /^(btc|bitcoin)$/i.test(requestedMarket ?? '')
-            ? assessableBtcPriceContractSlug(Date.now(), reserve?.reserveMs ?? COLD_START_MARKET_RESERVE_MS)
-            : requestedSlug
-          const quote = reserve
-            ? await issueAssessmentQuote(
-                env, object, message.chat.id, quoteSlug, requestedSide.toLowerCase() as 'up' | 'down', cost,
+          const quoteReference = priceMarket
+            ? /^(btc|bitcoin)$/i.test(requestedMarket ?? '')
+              ? assessableBtcPriceContractSlug(Date.now(), reserve?.reserveMs ?? COLD_START_MARKET_RESERVE_MS)
+              : requestedSlug
+            : marketChoice!.id
+          const quote = priceMarket && !reserve
+            ? null
+            : await issueAssessmentQuote(
+                env, object, message.chat.id, quoteReference, selectedOutcome, cost,
                 account?.linked === true, available, locale,
               )
-            : null
           if (!quote) {
             reply = localizedQuoteUnavailable(locale)
             replyMarkup = localizedMenu(locale)
@@ -1078,9 +1249,14 @@ export default {
           }
         }
       } catch {
-        reply = localizedQuoteUnavailable(locale)
+        reply = locale === 'zh'
+          ? '无法核验该市场或所选结果；没有发起评估或扣除积分。请检查市场和 outcome 名称后重试。'
+          : 'The market or selected outcome could not be verified. No assessment ran and no credits were charged; check the market and outcome label, then retry.'
         replyMarkup = localizedMenu(locale)
       }
+    } else if (command.command === 'language') {
+      reply = locale === 'zh' ? '选择界面语言：' : 'Choose your display language:'
+      replyMarkup = languageKeyboard()
     } else if (command.command === 'start' || command.command === 'help' || command.command === 'menu' || command.command === 'cancel') {
       let linkedAccount: TelegramAccountStatus | null = null
       if (env.TELEGRAM_INTEGRATION_PRIVATE_KEY && message.chat.id > 0) {
@@ -1102,8 +1278,8 @@ export default {
             ? (locale === 'zh' ? `可体验一次试点赞助评估；每个账户一次，试点每月上限 ${SPONSORED_TRIAL_MONTHLY_CREDIT_CAP} 积分。` : `You can try one sponsored pilot assessment per Telegram account, within a global monthly ceiling of ${SPONSORED_TRIAL_MONTHLY_CREDIT_CAP} credits.`)
             : (locale === 'zh' ? '暂时无法确认账户状态和评估价格，评估功能暂不可用；请稍后重试。' : 'Account status and assessment pricing are temporarily unavailable. Assessments stay disabled; please retry later.')
         reply = locale === 'zh'
-          ? `欢迎使用 Insight × PriorSeal。选择场景并按提示填写假设参数；准备好后确认，最新市场数据在确认后读取。确认保留 7 天，不需要时间戳或 JSON。\n${paymentCopy}\n借贷与永续评估使用你填写的假设仓位；DEX 仅支持 Base 上已审查的 Aerodrome 池。\n机器人不连接钱包、不读取真实仓位、不索取签名、不创建授权、不下单、不提交或转发交易。`
-          : `Welcome to Insight × PriorSeal. Choose a scene and enter the requested what-if values. Confirm when ready; current market data is fetched after confirmation. Confirmations last 7 days and need no timestamps or JSON.\n${paymentCopy}\nLending and perp checks use your declared what-if positions. DEX is limited to reviewed Aerodrome pools on Base.\nThis bot does not connect a wallet, read live positions, request signatures, create authorization, place orders, or submit or relay transactions.`
+          ? `欢迎使用 Insight × PriorSeal。选择下方四个只读评估场景。\nPolymarket：发送开放二元市场链接、slug 或 ID，再选择结果；不限币种或时长。\n借贷与永续：填写假设仓位；DEX：查看 Base 已审查 Aerodrome 池报价。\n先看费用与报价，再确认评估。Polymarket 报价最长有效 2 分钟；其他场景确认有效期为 7 天。无需 JSON 或时间戳。\n机器人不会连接钱包、读取真实仓位、签名、授权或提交交易。`
+          : `Welcome to Insight × PriorSeal. Choose one of the four read-only scenes below.\nPolymarket: send an open binary-market link, slug, or ID, then choose an outcome. Any asset or duration is supported.\nLending and perps use your what-if inputs. DEX shows reviewed Aerodrome pools on Base.\nReview the quote and cost before confirming. Polymarket quotes last up to 2 minutes; other scene confirmations last 7 days. No JSON or timestamps needed.\nThe bot never connects a wallet, reads live positions, signs, authorizes, or submits transactions.`
         replyMarkup = localizedMenu(locale)
       }
     } else if (command.command === 'privacy') {
@@ -1163,9 +1339,15 @@ export default {
     } else {
       if (command.command === 'check' && (!validCheck || !requestedSlug || !requestedSide)) {
         const hasSupportedShape = Boolean(requestedSlug && isSupportedPriceContractSlug(requestedSlug))
-        if (!requestedSlug) reply = 'Usage: /check btc <up|down>'
-        else if (hasSupportedShape) reply = 'Usage: /check btc <up|down>; the side must be up or down and no extra text may follow.'
-        else reply = 'This /check currently supports the active BTC 5-minute up/down market. Use /check btc up or /check btc down.'
+        if (!requestedSlug) reply = locale === 'zh'
+          ? '用法：/check <Polymarket 市场链接|slug|ID> [结果名称]。省略结果名称时会先显示该二元市场的可选结果。'
+          : 'Usage: /check <Polymarket market link|slug|ID> [outcome]. Omit the outcome to choose from the market’s binary outcomes first.'
+        else if (hasSupportedShape) reply = locale === 'zh'
+          ? '请在 /check 后提供市场链接、slug 或 ID；如知道结果名称，可一并提供。'
+          : 'Provide a market link, slug, or ID after /check; add the exact outcome name if you already know it.'
+        else reply = locale === 'zh'
+          ? '无法识别市场或结果名称。请使用具体的 Polymarket 市场页面链接、slug 或 ID；仅支持开放且有两个可交易结果的市场。'
+          : 'Market or outcome not recognized. Use a specific Polymarket market link, slug, or ID. Only open markets with two tradable outcomes are supported.'
       } else if (command.command === 'evidence' && (!validEvidence || !requestedMarketId)) {
         reply = 'Polymarket source evidence is paused in this pilot. It will reopen after per-user credits and evidence delivery are connected.'
       } else if (command.command === 'evidence-record' && !validEvidenceRecord) {
@@ -1202,12 +1384,13 @@ export default {
             const nowMs = Date.now()
             const nowSeconds = Math.floor(nowMs / 1_000)
             const reserve = await marketLatencyObject(env).getPolymarketLatencyReserve(nowSeconds)
-            if (!reserve) {
+            const priceMarket = isSupportedPriceContractSlug(requestedSlug) && ['up', 'down'].includes(requestedSide.toLowerCase())
+            if (priceMarket && !reserve) {
               reply = localizedQuoteUnavailable(locale)
             } else {
-              const currentSlug = assessableBtcPriceContractSlug(nowMs, reserve.reserveMs)
-              const marketStillUsable = currentSlug === requestedSlug &&
-                hasUsableMarketWindow(priceContractEndTimeMs(requestedSlug) ?? Number.NaN, nowMs, reserve.reserveMs)
+              const currentSlug = priceMarket ? assessableBtcPriceContractSlug(nowMs, reserve!.reserveMs) : requestedSlug
+              const marketStillUsable = !priceMarket || (currentSlug === requestedSlug &&
+                hasUsableMarketWindow(priceContractEndTimeMs(requestedSlug) ?? Number.NaN, nowMs, reserve!.reserveMs))
               const freshCost = linkedAccount?.assessmentCostCredits
               const available = linkedAccount?.linked ? Math.max(0, (linkedAccount.balance ?? 0) - (linkedAccount.frozen ?? 0)) : 0
               if (typeof freshCost !== 'number' || !Number.isSafeInteger(freshCost) || freshCost <= 0) {
@@ -1245,11 +1428,12 @@ export default {
           // nothing was charged the refund endpoint safely reports NOT_CHARGED.
           linkedAssessmentForRefund = { telegramUserId: message.chat.id, updateId: update.update_id }
           try {
-            reply = await checkMarket(env, requestedSlug, requestedSide.toLowerCase() === 'up' ? 'buy_up' : 'buy_down', {
-              telegramUserId: message.chat.id,
-              updateId: update.update_id,
-            }, locale, confirmedReference ?? undefined)
-            if ((priceContractEndTimeMs(requestedSlug) ?? 0) <= Date.now()) throw new Error('MARKET_CLOSED_DURING_ASSESSMENT')
+            const priceMarket = isSupportedPriceContractSlug(requestedSlug) && ['up', 'down'].includes(requestedSide.toLowerCase())
+            const linked = { telegramUserId: message.chat.id, updateId: update.update_id }
+            reply = priceMarket
+              ? await checkMarket(env, requestedSlug, requestedSide.toLowerCase() === 'up' ? 'buy_up' : 'buy_down', linked, locale, confirmedReference ?? undefined)
+              : await checkPolymarketOutcome(env, requestedSlug, requestedSide, linked, locale, confirmedReference ?? undefined)
+            if (priceMarket && (priceContractEndTimeMs(requestedSlug) ?? 0) <= Date.now()) throw new Error('MARKET_CLOSED_DURING_ASSESSMENT')
             successfulPolymarketAssessment = true
           } catch (error) {
             const reason = error instanceof Error ? error.message : 'UNKNOWN'
@@ -1272,7 +1456,10 @@ export default {
                     if (typeof cost !== 'number' || !Number.isSafeInteger(cost) || cost <= 0) return localizedQuoteUnavailable(locale)
                     try {
                       const reserve = await marketLatencyObject(env).getPolymarketLatencyReserve(Math.floor(Date.now() / 1_000))
-                      const currentSlug = assessableBtcPriceContractSlug(Date.now(), reserve?.reserveMs ?? COLD_START_MARKET_RESERVE_MS)
+                      const priceMarket = isSupportedPriceContractSlug(requestedSlug)
+                      const currentSlug = priceMarket
+                        ? assessableBtcPriceContractSlug(Date.now(), reserve?.reserveMs ?? COLD_START_MARKET_RESERVE_MS)
+                        : requestedSlug
                       const available = linkedAccount?.linked ? Math.max(0, (linkedAccount.balance ?? 0) - (linkedAccount.frozen ?? 0)) : 0
                       const quote = await issueAssessmentQuote(env, object, message.chat.id, currentSlug,
                         confirmedAssessment.side, cost, linkedAccount?.linked === true, available, locale)
@@ -1314,8 +1501,11 @@ export default {
 
         if (!reply && reservedFreeTrial && requestedSlug && requestedSide) {
           try {
-            reply = await checkMarket(env, requestedSlug, requestedSide.toLowerCase() === 'up' ? 'buy_up' : 'buy_down', undefined, locale, confirmedReference ?? undefined)
-            if ((priceContractEndTimeMs(requestedSlug) ?? 0) <= Date.now()) throw new Error('MARKET_CLOSED_DURING_ASSESSMENT')
+            const priceMarket = isSupportedPriceContractSlug(requestedSlug) && ['up', 'down'].includes(requestedSide.toLowerCase())
+            reply = priceMarket
+              ? await checkMarket(env, requestedSlug, requestedSide.toLowerCase() === 'up' ? 'buy_up' : 'buy_down', undefined, locale, confirmedReference ?? undefined)
+              : await checkPolymarketOutcome(env, requestedSlug, requestedSide, undefined, locale, confirmedReference ?? undefined)
+            if (priceMarket && (priceContractEndTimeMs(requestedSlug) ?? 0) <= Date.now()) throw new Error('MARKET_CLOSED_DURING_ASSESSMENT')
             successfulPolymarketAssessment = true
             reply += locale === 'zh'
               ? '\n赞助试用：未扣除你的积分。试用后请使用 /link 绑定 Insight 账户以继续。'
@@ -1328,7 +1518,10 @@ export default {
             if (reason === 'POLYMARKET_PRICE_MOVED' && confirmedAssessment && linkedAccount) {
               try {
                 const reserve = await marketLatencyObject(env).getPolymarketLatencyReserve(Math.floor(Date.now() / 1_000))
-                const currentSlug = assessableBtcPriceContractSlug(Date.now(), reserve?.reserveMs ?? COLD_START_MARKET_RESERVE_MS)
+                const priceMarket = isSupportedPriceContractSlug(requestedSlug)
+                const currentSlug = priceMarket
+                  ? assessableBtcPriceContractSlug(Date.now(), reserve?.reserveMs ?? COLD_START_MARKET_RESERVE_MS)
+                  : requestedSlug
                 const freshCost = linkedAccount.assessmentCostCredits
                 if (typeof freshCost !== 'number' || !Number.isSafeInteger(freshCost) || freshCost <= 0) throw new Error('PRICE_UNAVAILABLE')
                 const quote = await issueAssessmentQuote(env, object, message.chat.id, currentSlug,
