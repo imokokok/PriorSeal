@@ -9,6 +9,14 @@ type SmokeOptions = { env?: NodeJS.ProcessEnv; fetcher?: typeof fetch; log?: (me
 type ArchiveCredential = { token: string; projectId: string; environment: string; role: string };
 type JsonObject = Record<string, unknown>;
 
+class InfrastructureFailure extends Error {}
+
+function exitForFailure(error: unknown): number {
+  if (error instanceof InfrastructureFailure || error instanceof TypeError) return 2;
+  if (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)) return 2;
+  return 1;
+}
+
 function assert(condition: unknown, message: string): asserts condition { if (!condition) throw new Error(message); }
 function record(value: unknown, label: string): JsonObject {
   assert(value !== null && typeof value === 'object' && !Array.isArray(value), `${label} must be a JSON object`);
@@ -52,14 +60,26 @@ export async function runReadOnlySmoke({ env = process.env, fetcher = fetch, log
     assert(url.origin === baseUrl.origin, 'Refusing to send a smoke request or credential to another origin');
     for (let attempt = 0; attempt < 3; attempt += 1) {
       getCount += 1;
-      const response = await fetcher(url, { method: 'GET', headers: { Accept: text ? 'text/html, application/javascript' : 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, redirect: 'error', signal: AbortSignal.timeout(20_000) });
+      let response: Response;
+      try {
+        response = await fetcher(url, { method: 'GET', headers: { Accept: text ? 'text/html, application/javascript' : 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, redirect: 'error', signal: AbortSignal.timeout(20_000) });
+      } catch (error) {
+        if (attempt < 2) {
+          await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1000));
+          continue;
+        }
+        throw new InfrastructureFailure(`GET ${url.pathname} could not reach the production service: ${error instanceof Error ? error.name : 'unknown transport error'}`);
+      }
       if ([429, 502, 503, 504].includes(response.status) && attempt < 2) {
         const header = response.headers.get('retry-after');
         const delay = header && /^\d+$/.test(header) ? Number(header) * 1000 : (attempt + 1) * 1000;
-        assert(delay <= 60_000, `GET ${url.pathname} requested a retry delay longer than one minute`);
+        if (delay > 60_000) throw new InfrastructureFailure(`GET ${url.pathname} requested a retry delay longer than one minute`);
         await response.body?.cancel();
         await new Promise((resolve) => setTimeout(resolve, Math.max(1000, delay)));
         continue;
+      }
+      if ([429, 502, 503, 504].includes(response.status)) {
+        throw new InfrastructureFailure(`GET ${url.pathname} remained unavailable after three attempts (HTTP ${response.status})`);
       }
       assert(statuses.includes(response.status), `GET ${url.pathname} returned HTTP ${response.status}; expected ${statuses.join('/')}`);
       const body: unknown = text ? await response.text() : await response.json();
@@ -159,4 +179,11 @@ export async function runReadOnlySmoke({ env = process.env, fetcher = fetch, log
   return result;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await runReadOnlySmoke();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    await runReadOnlySmoke();
+  } catch (error) {
+    console.error(error);
+    process.exitCode = exitForFailure(error);
+  }
+}
