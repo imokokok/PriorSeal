@@ -6,7 +6,7 @@ on:
     types: [opened, synchronize, reopened]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: dependabot-lock-refresh-${{ github.head_ref }}
@@ -18,7 +18,8 @@ jobs:
     if: >-
       github.event.pull_request.user.login == 'dependabot[bot]' &&
       startsWith(github.head_ref, 'dependabot/') &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.actor == 'dependabot[bot]' || github.event.action == 'reopened')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -26,6 +27,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ github.head_ref }}
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
@@ -62,17 +64,61 @@ jobs:
           npm run worker:types:check
           npm run portable:check
 
-      - name: Commit generated changes back to the pull request
-        env:
-          DEPENDABOT_BRANCH: ${{ github.head_ref }}
+      - name: Detect refreshed changes
+        id: refresh
         run: |
           set -euo pipefail
           if [[ -z "$(git status --porcelain)" ]]; then
             echo "Already in sync; nothing to commit."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Check GitHub App credentials are configured
+        if: steps.refresh.outputs.changed == 'true'
+        env:
+          APP_CLIENT_ID: ${{ vars.DEPENDABOT_APP_CLIENT_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
+        run: |
+          if [[ -z "$APP_CLIENT_ID" || -z "$APP_PRIVATE_KEY" ]]; then
+            echo "::error::Configure repository variable DEPENDABOT_APP_CLIENT_ID and secret DEPENDABOT_APP_PRIVATE_KEY before enabling Dependabot-generated commits."
+            exit 1
+          fi
+
+      - name: Commit generated changes and update the PR branch
+        if: steps.refresh.outputs.changed == 'true'
+        id: commit
+        run: |
+          set -euo pipefail
           git config user.name 'imokokok'
           git config user.email '145034722+imokokok@users.noreply.github.com'
           git add -A
-          git commit -m 'chore(deps): refresh lockfile and generated artifacts'
-          git push origin "HEAD:${DEPENDABOT_BRANCH}"
+          git -c core.hooksPath=/dev/null commit -m 'chore(deps): refresh lockfile and generated artifacts'
+
+      # GITHUB_TOKEN suppresses follow-up PR checks. Use a repository-scoped
+      # App token so this push emits the normal pull_request synchronize event.
+      # Mint it only after npm/build scripts and the local commit have finished.
+      - name: Create a narrowly scoped GitHub App token
+        if: steps.refresh.outputs.changed == 'true'
+        id: app-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.DEPENDABOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Push refreshed files to the Dependabot branch
+        if: steps.refresh.outputs.changed == 'true'
+        env:
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          DEPENDABOT_BRANCH: ${{ github.head_ref }}
+        run: |
+          set -euo pipefail
+          auth="$(printf 'x-access-token:%s' "$APP_TOKEN" | base64 | tr -d '\n')"
+          git config --local --replace-all http.https://github.com/.extraheader "AUTHORIZATION: basic ${auth}"
+          trap 'git config --local --unset-all http.https://github.com/.extraheader || true' EXIT
+          git -c core.hooksPath=/dev/null \
+            -c credential.helper= \
+            -c remote.origin.url="https://github.com/${GITHUB_REPOSITORY}.git" \
+            push origin "HEAD:${DEPENDABOT_BRANCH}"
