@@ -256,7 +256,7 @@ function parseScenarioCommand(command: BotCommand, raw: string): { scenario: Tel
     if (!['supply', 'borrow'].includes(action!.toLowerCase()) || !['WETH', 'USDC'].includes(collateralSymbol!.toUpperCase()) || !['WETH', 'USDC'].includes(loanSymbol!.toUpperCase())) return null
     const collateral = number(collateralValue); const debt = number(debtValue)
     if (!Number.isFinite(collateral) || collateral <= 0 || !Number.isFinite(debt) || debt < 0) return null
-    return { scenario: 'base_lending', request: { scenario: 'base_lending', input: { protocolId: 'aave-v3-base', action: action!.toLowerCase(), collateralSymbol: collateralSymbol!.toUpperCase(), loanSymbol: loanSymbol!.toUpperCase(), collateralValueUsd: collateral, debtValueUsd: debt } } }
+    return { scenario: 'base_lending', request: { scenario: 'base_lending', input: { chainId: 8453, protocolId: 'aave-v3-base', action: action!.toLowerCase(), collateralSymbol: collateralSymbol!.toUpperCase(), loanSymbol: loanSymbol!.toUpperCase(), collateralValueUsd: collateral, debtValueUsd: debt } } }
   }
   if (command === 'perp' && parts.length === 4) {
     const [action, asset, size, margin] = parts
@@ -277,9 +277,26 @@ function parseScenarioCommand(command: BotCommand, raw: string): { scenario: Tel
 function scenarioInputSummary(scenario: string, request: Record<string, unknown>, locale: 'en' | 'zh'): string {
   const input = isRecord(request.input) ? request.input : {}
   if (scenario === 'base_lending') {
+    const chains: Record<string, string> = { '56': 'BNB Chain', '137': 'Polygon', '143': 'Monad', '999': 'HyperEVM', '42161': 'Arbitrum', '8453': 'Base' }
+    const protocols: Record<string, string> = {
+      'aave-v3-base': 'Aave V3', 'morpho-blue-base': 'Morpho Blue', 'compound-v3-base': 'Compound V3', 'moonwell-base': 'Moonwell',
+      'aave-v3-polygon': 'Aave V3', 'morpho-blue-polygon': 'Morpho Blue', 'aave-v3-arbitrum': 'Aave V3', 'compound-v3-arbitrum': 'Compound V3',
+      'morpho-blue-arbitrum': 'Morpho Blue', 'euler-v2-arbitrum': 'Euler V2', 'dolomite-arbitrum': 'Dolomite', 'fluid-vault-t1-arbitrum': 'Fluid T1',
+      'aave-v3-bnb': 'Aave V3', 'venus-core-bnb': 'Venus Core', 'lista-moolah-bnb': 'Lista Moolah', 'euler-v2-base': 'Euler V2',
+      'fluid-vault-t1-base': 'Fluid T1', 'morpho-blue-hyperevm': 'Morpho Blue', 'euler-v2-hyperevm': 'Euler V2',
+      'hyperlend-core-hyperevm': 'HyperLend Core', 'aave-v3-monad': 'Aave V3', 'morpho-blue-monad': 'Morpho Blue', 'euler-v2-monad': 'Euler V2',
+    }
+    const chain = chains[String(input.chainId)] ?? 'Unknown chain'
+    const protocol = protocols[String(input.protocolId)] ?? 'Lending protocol'
+    const reference = typeof input.marketId === 'string' ? `; market ID: ${input.marketId}`
+      : typeof input.marketAddress === 'string' ? `; market: ${input.marketAddress}${typeof input.collateralVaultAddress === 'string' ? `; collateral vault: ${input.collateralVaultAddress}` : ''}`
+        : input.protocolId === 'dolomite-arbitrum' ? `; collateral market: ${String(input.collateralMarketId)}; borrow market: ${String(input.loanMarketId)}; account: ${String(input.accountNumber)}` : ''
+    const referenceZh = typeof input.marketId === 'string' ? `；市场 ID：${input.marketId}`
+      : typeof input.marketAddress === 'string' ? `；市场地址：${input.marketAddress}${typeof input.collateralVaultAddress === 'string' ? `；抵押金库：${input.collateralVaultAddress}` : ''}`
+        : input.protocolId === 'dolomite-arbitrum' ? `；抵押市场：${String(input.collateralMarketId)}；借款市场：${String(input.loanMarketId)}；账户：${String(input.accountNumber)}` : ''
     return locale === 'zh'
-      ? `协议：${input.protocolId === 'compound-v3-base' ? 'Compound V3（Base）' : 'Aave V3（Base）'}；操作：${input.action === 'supply' ? '存入' : '借款'}；抵押：${String(input.collateralSymbol)}；借款资产：${String(input.loanSymbol)}；操作后抵押价值：$${String(input.collateralValueUsd)}；总债务：$${String(input.debtValueUsd)}`
-      : `Protocol: ${input.protocolId === 'compound-v3-base' ? 'Compound V3 (Base)' : 'Aave V3 (Base)'}; action: ${String(input.action)}; collateral: ${String(input.collateralSymbol)}; borrow asset: ${String(input.loanSymbol)}; post-action collateral: $${String(input.collateralValueUsd)}; total debt: $${String(input.debtValueUsd)}`
+      ? `网络：${chain}；协议：${protocol}；操作：${input.action === 'supply' ? '存入' : '借款'}；抵押：${String(input.collateralSymbol)}；借款资产：${String(input.loanSymbol)}；操作后抵押价值：$${String(input.collateralValueUsd)}；总债务：$${String(input.debtValueUsd)}${referenceZh}`
+      : `Network: ${chain}; protocol: ${protocol}; action: ${String(input.action)}; collateral: ${String(input.collateralSymbol)}; borrow asset: ${String(input.loanSymbol)}; post-action collateral: $${String(input.collateralValueUsd)}; total debt: $${String(input.debtValueUsd)}${reference}`
   }
   if (scenario === 'hyperliquid_perps') {
     const leverage = typeof input.sizeUsd === 'number' && typeof input.marginValueUsd === 'number' && input.marginValueUsd > 0 ? (input.sizeUsd / input.marginValueUsd).toFixed(2) : '—'
@@ -655,7 +672,7 @@ async function assessLinkedScenario(env: Env, telegramUserId: number, updateId: 
   if (canonicalJson(attestation.eip712) !== canonicalJson({ domain: TELEGRAM_SCENARIO_DOMAIN, types: TELEGRAM_SCENARIO_TYPES, primaryType: 'TelegramScenarioAssessment' }) ||
       hashTypedData(typedData).toLowerCase() !== attestation.uid.toLowerCase() || !(await verifyTypedData({ ...typedData, address: attestation.attester as `0x${string}`, signature: attestation.signature as `0x${string}` }))) throw new Error('SCENARIO_SIGNATURE_INVALID')
   const scenarioLabel = decision.scenario === 'base_lending'
-    ? (locale === 'zh' ? 'Base 借贷' : 'Base lending')
+    ? (locale === 'zh' ? '多链借贷' : 'Multichain lending')
     : decision.scenario === 'hyperliquid_perps'
       ? (locale === 'zh' ? 'Hyperliquid 永续' : 'Hyperliquid perps')
       : (locale === 'zh' ? 'DEX 报价' : 'DEX quote')
@@ -1008,7 +1025,7 @@ export default {
             { command: 'help', description: 'How to use this bot' },
             { command: 'cancel', description: 'Cancel the current step' },
             { command: 'unlink', description: 'Unlink your Insight account' },
-            { command: 'lending', description: 'Assess a Base lending scenario' },
+            { command: 'lending', description: 'Assess a lending scenario' },
             { command: 'perp', description: 'Assess a Hyperliquid perp scenario' },
             { command: 'swap', description: 'Review a Base DEX swap quote' },
           ],
@@ -1331,7 +1348,7 @@ export default {
             const token = Array.from(tokenBytes, byte => byte.toString(16).padStart(2, '0')).join('')
             const now = Math.floor(Date.now() / 1000)
             object.createScenarioQuote(token, message.chat.id, scenarioCommand.scenario, JSON.stringify(scenarioCommand.request), cost, now + 7 * 86_400, now)
-            const scenarioName = scenarioCommand.scenario === 'base_lending' ? (locale === 'zh' ? 'Base 借贷' : 'Base lending') : scenarioCommand.scenario === 'hyperliquid_perps' ? (locale === 'zh' ? 'Hyperliquid 永续' : 'Hyperliquid perps') : 'DEX swap'
+            const scenarioName = scenarioCommand.scenario === 'base_lending' ? (locale === 'zh' ? '多链借贷' : 'Multichain lending') : scenarioCommand.scenario === 'hyperliquid_perps' ? (locale === 'zh' ? 'Hyperliquid 永续' : 'Hyperliquid perps') : 'DEX swap'
             const inputSummary = scenarioInputSummary(scenarioCommand.scenario, scenarioCommand.request, locale)
             reply = locale === 'zh'
               ? `请核对你的参数：\n${inputSummary}\n\n确认进行 ${scenarioName} 只读评估？费用 ${cost} 积分；当前可用余额 ${account.balance! - account.frozen!}。仅在成功生成可信结果后扣费。点击确认后才读取最新数据；确认按钮 7 天后过期。机器人不会读取钱包、签名、创建授权或提交交易。`

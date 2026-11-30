@@ -7,7 +7,7 @@ The product does not create PriorSeal authorizations and does not connect to wal
 | Scenario | User entry | Insight role | PriorSeal role | Current state |
 | --- | --- | --- | --- | --- |
 | Polymarket | `/start` → **Assess Polymarket**; send an event/market link or use `/check <link|slug|ID> [outcome]` | Assess an open binary market and selected outcome | Verify signed decisions and evidence | Event links list open child markets; market outcomes and quote/balance are shown before confirmation |
-| Base lending | Menu → guided Mini App | Assess Aave V3 or Compound V3 on Base using caller-declared post-action collateral and debt | Verify signed assessment evidence | Assessment-only; linked Insight account required; no wallet reads |
+| Multichain lending | Menu → guided Mini App | Assess reviewed deployments on Base, Polygon, Arbitrum, BNB Chain, Monad, and HyperEVM using caller-declared post-action collateral and debt | Verify signed assessment evidence | Assessment-only; linked Insight account required; no wallet reads; exact market references required where the guard needs them |
 | Hyperliquid perps | Menu → guided Mini App | Assess caller-declared BTC/ETH size and margin with live venue/oracle context | Verify signed assessment evidence | Assessment-only; linked Insight account required |
 | DEX swap | Menu → guided Mini App | Assess input amount and direction for one of eight reviewed routes across Base, BNB Chain, and Monad | Verify signed assessment evidence | Assessment-only; no recipient or calldata |
 
@@ -30,9 +30,9 @@ PriorSeal's separate authorization and execution-verification products remain ou
 - `/evidence <market-id>` requires a linked Insight account, explicit confirmation, and a reviewed BLS macro-market binding. It charges only after signed evidence is verified, retains only the signed artifact for up to 30 days, and compensates failed delivery. `/evidence-record <record-id>` rechecks the commitment; retrieval is not a fresh assessment.
 - This bot does not create or manage CLOB orders.
 
-## Base lending
+## Multichain lending
 
-The Telegram menu opens the standalone `/telegram/scenarios?scenario=base_lending` Mini App. It collects protocol, action, supported assets, and caller-declared post-action collateral/debt values. V1 supports Aave V3 and Compound V3 on Base. The bot repeats the values with current price and available balance before asking for confirmation. It does not read an address or a user's actual wallet position and returns the signed guard result without calldata, a transaction envelope, or wallet interaction. The legacy `/lending` text command remains available for existing users.
+The Telegram menu opens the standalone `/telegram/scenarios?scenario=base_lending` Mini App. It collects network, protocol, action, assets, caller-declared post-action collateral/debt values, and protocol-specific market references. It exposes the EVM, Monad, and HyperEVM protocol deployments already supported by Insight's read-only lending guards: Aave, Compound, Morpho, Moonwell, Venus, Lista Moolah, Euler, Dolomite, Fluid T1, and HyperLend. Morpho/Lista require a market ID; Euler/Fluid require a market or vault address; Euler borrowing also requires the collateral vault; Dolomite requires collateral/loan market IDs and an account number. Fluid T1 is supply-only. The bot repeats the network, protocol, values, and market reference with current price and available balance before asking for confirmation. It does not read an address or a user's actual wallet position and returns the signed guard result without calldata, a transaction envelope, or wallet interaction. The legacy `/lending` text command remains available for existing users.
 
 ## Hyperliquid perps
 
