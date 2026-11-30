@@ -140,7 +140,7 @@
     "pg": "^8.23.1",
     "pkijs": "^3.4.3",
     "priorseal-sdk": "file:sdk",
-    "viem": "2.58.1"
+    "viem": "2.58.8"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.8",
