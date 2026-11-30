@@ -12,6 +12,7 @@ const DEX_PROFILES = new Set([
   'bnb-pancakeswap-v3-usdt-usdc',
   'bnb-pancakeswap-v3-usdt-wbnb',
   'monad-wmon-usdc',
+  'monad-pancakeswap-v3-wmon-usdc-500',
 ])
 const LENDING_PROTOCOL_CHAIN: Record<string, number> = {
   'aave-v3-base': 8453, 'morpho-blue-base': 8453, 'compound-v3-base': 8453, 'moonwell-base': 8453,
@@ -87,10 +88,15 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
     if (
       !hasOnlyKeys(parsed, ['type', 'scenario', 'input']) ||
       !hasOnlyKeys(input, ['protocolId', 'action', 'assetSymbol', 'marginAssetSymbol', 'sizeUsd', 'marginValueUsd']) ||
-      input.protocolId !== 'hyperliquid-perps-mainnet' ||
+      !['hyperliquid-perps-mainnet', 'synthetix-perps-v3-base', 'aster-perps-bnb-mainnet', 'perpl-perps-monad-mainnet', 'drift-v2-mainnet'].includes(String(input.protocolId)) ||
       !['open_long', 'open_short'].includes(String(input.action)) ||
-      !['BTC', 'ETH'].includes(String(input.assetSymbol)) ||
-      input.marginAssetSymbol !== 'USDC' ||
+      !/^[A-Z][A-Z0-9.-]{0,15}$/.test(String(input.assetSymbol)) ||
+      !['USDC', 'USDT', 'AUSD'].includes(String(input.marginAssetSymbol)) ||
+      (input.protocolId === 'hyperliquid-perps-mainnet' && (!['BTC', 'ETH'].includes(String(input.assetSymbol)) || input.marginAssetSymbol !== 'USDC')) ||
+      (input.protocolId === 'synthetix-perps-v3-base' && (!['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'PEPE'].includes(String(input.assetSymbol)) || input.marginAssetSymbol !== 'USDC')) ||
+      (input.protocolId === 'aster-perps-bnb-mainnet' && (!['BTC', 'ETH'].includes(String(input.assetSymbol)) || input.marginAssetSymbol !== 'USDT')) ||
+      (input.protocolId === 'perpl-perps-monad-mainnet' && (!['BTC', 'ETH', 'SOL', 'MON'].includes(String(input.assetSymbol)) || input.marginAssetSymbol !== 'AUSD')) ||
+      (input.protocolId === 'drift-v2-mainnet' && (!['BTC', 'ETH', 'SOL'].includes(String(input.assetSymbol)) || input.marginAssetSymbol !== 'USDC')) ||
       !boundedAmount(input.sizeUsd) ||
       !boundedAmount(input.marginValueUsd)
     )
@@ -101,13 +107,17 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
   if (parsed.scenario === 'dex_swap') {
     if (
       !hasOnlyKeys(parsed, ['type', 'scenario', 'input']) ||
-      !hasOnlyKeys(input, ['profileId', 'direction', 'amountIn']) ||
+      !Object.keys(input).every((key) => ['profileId', 'direction', 'amountIn', 'recipient', 'maxSlippageBps'].includes(key)) ||
+      !['profileId', 'direction', 'amountIn'].every((key) => key in input) ||
       typeof input.profileId !== 'string' ||
       !DEX_PROFILES.has(input.profileId) ||
       !['token0-to-token1', 'token1-to-token0'].includes(String(input.direction)) ||
       typeof input.amountIn !== 'string' ||
       input.amountIn.length > 32 ||
-      !/^(?:0\.(?:0*[1-9][0-9]*)|[1-9][0-9]*(?:\.[0-9]+)?)$/.test(input.amountIn)
+      !/^(?:0\.(?:0*[1-9][0-9]*)|[1-9][0-9]*(?:\.[0-9]+)?)$/.test(input.amountIn) ||
+      (input.recipient !== undefined && (typeof input.recipient !== 'string' || !EVM_ADDRESS.test(input.recipient))) ||
+      (input.maxSlippageBps !== undefined && input.maxSlippageBps !== 50) ||
+      (input.recipient !== undefined && !['base-aerodrome-slipstream-weth-usdc-cl100', 'base-aerodrome-slipstream-usdc-usdt-cl1', 'base-pancakeswap-v3-usdc-usdt', 'bnb-pancakeswap-v3-usdt-usdc', 'bnb-pancakeswap-v3-usdt-wbnb', 'monad-pancakeswap-v3-wmon-usdc-500'].includes(input.profileId))
     )
       return null
     return { scenario: 'dex_swap', request: { scenario: 'dex_swap', input } }

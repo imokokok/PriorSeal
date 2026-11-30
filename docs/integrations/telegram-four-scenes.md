@@ -1,21 +1,21 @@
 # Telegram bot: four-scenario product and rollout
 
-This document describes the four-scene read-only Telegram product. English is the default display language; users can switch to Simplified Chinese with the menu button or `/language`, and the preference is saved per Telegram account. User-facing flows show price and available balance before confirmation. Polymarket quote confirmations last up to two minutes; lending, perp, and DEX confirmations last seven days. Current market data is fetched after confirmation. Old JSON commands and transaction-bound Mini Apps remain disabled. New scenario release is conditional on Insight and PriorSeal production deployments and the production secret/DB checks described below.
+This document describes the four-scene Telegram product. English is the default display language; users can switch to Simplified Chinese with the menu button or `/language`, and the preference is saved per Telegram account. User-facing flows show price and available balance before confirmation. Polymarket quote confirmations last up to two minutes; lending, perp, and DEX confirmations last seven days. Current market data is fetched after confirmation. The Bot never signs or broadcasts; the reviewed EVM swap flow may return expiring unsigned calls for the user to inspect in their wallet.
 
-The product does not create PriorSeal authorizations and does not connect to wallets, sign, place orders, submit transactions, or relay user transactions.
+The product does not create PriorSeal authorizations, connect to wallets, or act on wallet or exchange credentials. It does not sign, place orders, submit transactions, or relay user transactions.
 
 | Scenario | User entry | Insight role | PriorSeal role | Current state |
 | --- | --- | --- | --- | --- |
 | Polymarket | `/start` → **Assess Polymarket**; send an event/market link or use `/check <link|slug|ID> [outcome]` | Assess an open binary market and selected outcome | Verify signed decisions and evidence | Event links list open child markets; market outcomes and quote/balance are shown before confirmation |
 | Multichain lending | Menu → guided Mini App | Assess reviewed deployments on Base, Polygon, Arbitrum, BNB Chain, Monad, and HyperEVM using caller-declared post-action collateral and debt | Verify signed assessment evidence | Assessment-only; linked Insight account required; no wallet reads; exact market references required where the guard needs them |
-| Hyperliquid perps | Menu → guided Mini App | Assess caller-declared BTC/ETH size and margin with live venue/oracle context | Verify signed assessment evidence | Assessment-only; linked Insight account required |
-| DEX swap | Menu → guided Mini App | Assess input amount and direction for one of eight reviewed routes across Base, BNB Chain, and Monad | Verify signed assessment evidence | Assessment-only; no recipient or calldata |
+| Perpetuals | Menu → guided Mini App | Assess reviewed markets on Hyperliquid, Synthetix/Base, Aster/BNB Chain, Perpl/Monad, and Drift/Solana | Verify signed assessment evidence | Caller-declared size and margin; live venue/oracle evidence; no order signing or submission |
+| DEX swap | Menu → guided Mini App | Nine reviewed route options across Base, BNB Chain, and Monad; six support exact pre-signing Guard | Verify signed assessment evidence | Exact amount, recipient, quote freshness, slippage, price impact, TWAP/reference checks; returns unsigned approval/swap calls only |
 
 ## Hard boundary
 
-The Telegram Worker and Mini Apps may collect assessment inputs, call Insight, verify signed decisions, and display or retain read-only evidence. They must not create wallet authorization, connect to a wallet, sign, broadcast, place, modify, cancel, forward, or relay a user's transaction or order. They must not retain wallet secrets or exchange credentials. A verdict of `ALLOW` is an assessment result only; it is not permission to execute. Any action the user chooses to take happens independently outside this Telegram integration.
+The Telegram Worker and Mini Apps may collect assessment inputs, call Insight, verify signed decisions, and display or retain evidence. The EVM DEX Guard can prepare exact unsigned approval/swap calls; these are not authorization. The Bot must not connect to a wallet, sign, broadcast, place, modify, cancel, forward, or relay a user's transaction or order. It must not retain wallet secrets or exchange credentials. A verdict of `ALLOW` is a risk result only; users must inspect the exact recipient, token, calldata, amount, slippage and expiry in their wallet and independently decide whether to sign.
 
-PriorSeal's separate authorization and execution-verification products remain outside these assessment flows. The Telegram integration never signs, submits, broadcasts, or relays a user's transaction or order. The review Mini App does not accept imported unsigned order artifacts.
+PriorSeal's separate authorization and execution-verification products remain outside these assessment flows. Exact transaction authorization and settlement verification are not performed by this Telegram integration.
 
 ## Polymarket
 
@@ -36,11 +36,11 @@ The Telegram menu opens the standalone `/telegram/scenarios?scenario=base_lendin
 
 ## Hyperliquid perps
 
-The Telegram menu opens the standalone `/telegram/scenarios?scenario=hyperliquid_perps` Mini App. Users select BTC/ETH, long/short, notional, and margin. The bot repeats these inputs with price and available balance before a separate confirmation that expires after seven days. Current venue and oracle data are collected after confirmation. All position values are caller-declared. The signed report has no IOC expiry, order envelope, signature request, or exchange authorization. The legacy `/perp` text command remains available.
+The Telegram menu opens the standalone `/telegram/scenarios?scenario=hyperliquid_perps` Mini App. Users select a supported venue/market, long/short, notional, and margin. The current reviewed set is Hyperliquid BTC/ETH, Synthetix Base BTC/ETH/SOL/XRP/DOGE/PEPE, Aster BNB BTC/ETH, Perpl Monad BTC/ETH/SOL/MON, and Drift Solana BTC/ETH/SOL. The Bot repeats the selected inputs with price and available balance before a separate confirmation that expires after seven days. Current venue and oracle data are collected after confirmation. All position values are caller-declared; the signed report does not read account positions or create an order. Exact order binding remains available through each venue's Guard/API where implemented, but Telegram does not yet collect or authorize those order payloads. The legacy `/perp` text command remains available for its Hyperliquid lane.
 
 ## DEX swap
 
-The Telegram menu opens the standalone `/telegram/scenarios?scenario=dex_swap` Mini App. Users choose a reviewed route, direction, and input amount. The bot repeats those inputs with price and available balance before confirmation; current quote and risk evidence is read after confirmation. It never collects a recipient or constructs approval/swap calldata. The result remains an assessment and does not claim to assess a transaction-specific slippage limit or execution outcome. The legacy `/swap` text command remains available for its two Base Aerodrome routes.
+The Telegram menu opens the standalone `/telegram/scenarios?scenario=dex_swap` Mini App. Users choose a reviewed route, direction, input amount and (on Guard-enabled routes) their wallet recipient. The bot repeats these inputs with price and available balance before confirmation; current quote and risk evidence is read after confirmation. Aerodrome Slipstream on Base, PancakeSwap V3 on Base/BNB Chain, and PancakeSwap V3 on Monad use the exact Guard to check quote freshness, min-out/slippage, price impact, TWAP/reference deviation and recipient binding, then return unsigned approval/swap calls with a short validity window. Two legacy Uniswap quote routes remain quote-only. Solana Orca exact-transaction Guard and settlement verification are not exposed in Telegram because the current Mini App has no wallet transaction-import/signing flow. The legacy `/swap` text command remains available for its two Base Aerodrome routes.
 
 The Mini App enables these reviewed profiles:
 
@@ -52,14 +52,15 @@ The Mini App enables these reviewed profiles:
 - `bnb-pancakeswap-v3-usdt-usdc`
 - `bnb-pancakeswap-v3-usdt-wbnb`
 - `monad-wmon-usdc`
+- `monad-pancakeswap-v3-wmon-usdc-500`
 
-Settlement verification of a user-performed trade is outside this Telegram product and must not be offered by the bot.
+The exact calldata and full signed assessment are attached as evidence. Settlement verification of a user-performed trade remains outside this Telegram product and must not be offered by the bot.
 
 ## Account, trial, billing, and release gates
 
 All three scenarios require a linked authenticated Insight account and use its existing credit wallet. The account screen shows current price and available credits before confirmation. Prepared confirmations are private-chat-bound, single-use, and available for seven days. The market read and assessment are performed only after confirmation. Charges are idempotent and scene-labelled; failures, signature-verification failures, and undelivered report files invoke an idempotent compensation route. Signed reports declare a 30-day validity window; after it, their signature remains historical evidence of the snapshot, not a current assessment.
 
-Each scene returns only a signed read-only report. A successful `ALLOW` remains a risk assessment, never transaction authorization. Production release additionally requires the Worker’s Ed25519 request-signing private key, the pinned Insight verification key, Supabase migration `telegram_readonly_scenarios`, and a smoke check that `/start`, account pricing, scenario confirmation, assessment signature verification, billing, and refund behavior are coherent. If any check is unavailable, that scene must fail closed and must not be described as live.
+Each scene returns a signed assessment. An EVM swap `ALLOW` may additionally carry expiring unsigned calls, but is never transaction authorization. Production release additionally requires the Worker’s Ed25519 request-signing private key, the pinned Insight verification key, Supabase migration `telegram_readonly_scenarios`, and a smoke check that `/start`, account pricing, scenario confirmation, assessment signature verification, billing, and refund behavior are coherent. If any check is unavailable, that scene must fail closed and must not be described as live.
 
 ## Operations and data handling
 
