@@ -699,6 +699,11 @@ function canonicalJson(value: unknown): string {
   throw new Error('SCENARIO_RESPONSE_INVALID')
 }
 
+function normalizedScenarioRequest(request: Record<string, unknown>): Record<string, unknown> {
+  if (request.scenario !== 'base_lending' || !isRecord(request.input) || request.input.chainId !== undefined) return request
+  return { ...request, input: { ...request.input, chainId: 8453 } }
+}
+
 async function assessLinkedScenario(env: Env, telegramUserId: number, updateId: number, request: Record<string, unknown>, locale: 'en' | 'zh'): Promise<{ text: string; evidence: Record<string, unknown> }> {
   const base = insightBase(env)
   const registryUrl = new URL(env.INSIGHT_KEY_REGISTRY_URL ?? '', base)
@@ -715,7 +720,17 @@ async function assessLinkedScenario(env: Env, telegramUserId: number, updateId: 
   const decision = response.data
   const attestation = decision.attestation
   const data = isRecord(attestation.data) ? attestation.data : null
+  const expectedAssessmentSchema = request.scenario === 'base_lending'
+    ? 'insight.telegram-lending-readonly-assessment.v1'
+    : request.scenario === 'hyperliquid_perps'
+      ? 'insight.telegram-perps-readonly-assessment.v2'
+      : request.scenario === 'dex_swap'
+        ? 'insight.telegram-dex-readonly-assessment.v1'
+        : null
   if (!data || decision.schema !== 'insight.telegram-scenario-assessment.v1' || decision.scenario !== request.scenario ||
+      !expectedAssessmentSchema || decision.assessment.schema !== expectedAssessmentSchema ||
+      !isRecord(decision.assessment.scope) || decision.assessment.scope.transactionAuthority !== 'none' ||
+      canonicalJson(decision.assessment.request) !== canonicalJson(normalizedScenarioRequest(request)) ||
       attestation.type !== 'TelegramScenarioAssessment' || data.scenario !== decision.scenario || data.schemaVersion !== 1 ||
       !Number.isSafeInteger(data.issuedAt) || !Number.isSafeInteger(data.validUntil) || (data.validUntil as number) <= (data.issuedAt as number) || (data.validUntil as number) - (data.issuedAt as number) > 30 * 86_400 ||
       !Number.isSafeInteger(data.verdict) || !/^0x[\da-f]{64}$/i.test(String(data.assessmentHash)) ||
@@ -742,9 +757,7 @@ async function assessLinkedScenario(env: Env, telegramUserId: number, updateId: 
     ? (locale === 'zh' ? '多链借贷' : 'Multichain lending')
     : decision.scenario === 'hyperliquid_perps'
       ? (locale === 'zh' ? '永续合约风险评估' : 'Perpetual market risk check')
-      : decision.assessment.schema === 'insight.telegram-dex-exact-guard-assessment.v1'
-        ? (locale === 'zh' ? 'DEX 精确兑换 Guard' : 'DEX exact swap Guard')
-        : (locale === 'zh' ? 'DEX 报价' : 'DEX quote')
+      : (locale === 'zh' ? 'DEX 报价评估' : 'DEX quote assessment')
   const verdictLabel = riskVerdict === 'ALLOW'
     ? (locale === 'zh' ? '低风险信号' : 'ALLOW')
     : riskVerdict === 'CAUTION'
@@ -777,14 +790,12 @@ async function assessLinkedScenario(env: Env, telegramUserId: number, updateId: 
     `${locale === 'zh' ? '评估时间' : 'Assessment time'}: ${String(decision.assessment.evaluatedAt ?? 'n/a')}`,
     ...(notes.length ? [`${locale === 'zh' ? '判断依据' : 'Review notes'}: ${notes.join('; ')}`] : []),
     ...(limitations.length ? [`${locale === 'zh' ? '范围限制' : 'Scope limits'}: ${limitations.join('; ')}`] : []),
-    ...(typeof decision.assessment.validUntil === 'number' ? [`${locale === 'zh' ? '待签调用有效至' : 'Prepared calls valid through'}: ${new Date(decision.assessment.validUntil * 1000).toISOString()}`] : []),
     `${locale === 'zh' ? '评估签名有效至' : 'Assessment attestation valid through'}: ${new Date(Number(data.validUntil) * 1000).toISOString()}`,
     `${locale === 'zh' ? '签名评估摘要' : 'Signed assessment'}: ${committed}`,
+    `${locale === 'zh' ? 'PriorSeal 签名验证' : 'PriorSeal verification'}: ${locale === 'zh' ? '通过' : 'passed'}`,
     `${locale === 'zh' ? '交易权限' : 'Transaction authority'}: none`,
     `${locale === 'zh' ? 'Insight 扣除积分' : 'Insight credits charged'}: ${String(isRecord(response.billing) ? response.billing.chargedCredits : 'confirmed')}`,
-    decision.assessment.schema === 'insight.telegram-dex-exact-guard-assessment.v1'
-      ? (locale === 'zh' ? '这是待你复核的未签名调用；不要签署已过期或 BLOCK 的结果。机器人不代签、不广播。' : 'These calls are unsigned and require your review. Never sign expired or BLOCK results. The bot does not sign or broadcast.')
-      : (locale === 'zh' ? '这是只读风险评估，不是交易指令或结果保证；机器人不代签、不广播。' : 'This is a read-only risk assessment, not a trade instruction or guarantee. The bot does not sign or broadcast.'),
+    locale === 'zh' ? '这是只读风险评估，不是交易指令或结果保证；机器人不代签、不广播。' : 'This is a read-only risk assessment, not a trade instruction or guarantee. The bot does not sign or broadcast.',
   ].join('\n')
   return { text: summary, evidence: decision }
 }
@@ -1561,14 +1572,25 @@ export default {
       } catch (error) {
         const code = safeOperationalErrorCode(error)
         console.error(JSON.stringify({ event: 'telegram_scenario_assessment_failed', code, scenario: confirmedScenario.scenario }))
+        const duplicateUpdate = code === 'INSIGHT_HTTP_409' || code === 'TELEGRAM_UPDATE_ALREADY_CHARGED'
         let refundConfirmed = false
-        try { await refundUndeliveredAssessment(env, message.chat.id, update.update_id); refundConfirmed = true }
-        catch (refundError) {
-          const refundCode = safeOperationalErrorCode(refundError)
-          console.error(JSON.stringify({ event: 'telegram_scenario_refund_failed', code: refundCode }))
+        if (duplicateUpdate) {
+          // A conflict means this idempotency key may already belong to a prior
+          // successful assessment. Never refund it as compensation for a replay.
+          linkedAssessmentForRefund = null
+        } else {
+          try { await refundUndeliveredAssessment(env, message.chat.id, update.update_id); refundConfirmed = true }
+          catch (refundError) {
+            const refundCode = safeOperationalErrorCode(refundError)
+            console.error(JSON.stringify({ event: 'telegram_scenario_refund_failed', code: refundCode }))
+          }
         }
         if (refundConfirmed) linkedAssessmentForRefund = null
-        reply = refundConfirmed
+        reply = duplicateUpdate
+          ? (locale === 'zh'
+            ? '这个 Telegram 更新编号已处理过，本次没有重复评估或冲正原扣费。请重新打开场景表单并生成新的确认。'
+            : 'This Telegram update was already handled. No duplicate assessment was run and the earlier charge was not reversed. Reopen the scenario form to create a fresh confirmation.')
+          : refundConfirmed
           ? (code === 'SCENARIO_PRICE_CHANGED'
             ? (locale === 'zh' ? '评估价格已变化，本次没有扣费。请重新打开场景表单并确认新价格。' : 'The assessment price changed. Nothing was charged. Reopen the scenario form to review and confirm the new price.')
             : code === 'CREDIT_EXHAUSTED'
@@ -1946,13 +1968,18 @@ export default {
         } catch (error) {
           const code = safeOperationalErrorCode(error)
           console.error(JSON.stringify({ event: 'telegram_polymarket_source_evidence_failed', code }))
+          const duplicateUpdate = code === 'INSIGHT_HTTP_409' || code === 'TELEGRAM_UPDATE_ALREADY_CHARGED'
           let refundConfirmed = false
-          if (linkedAssessmentForRefund) {
+          if (duplicateUpdate) {
+            linkedAssessmentForRefund = null
+          } else if (linkedAssessmentForRefund) {
             try { await refundUndeliveredAssessment(env, message.chat.id, update.update_id, 'source_evidence'); refundConfirmed = true }
             catch (refundError) { console.error(JSON.stringify({ event: 'telegram_source_evidence_refund_failed', code: safeOperationalErrorCode(refundError) })) }
           }
           if (refundConfirmed) linkedAssessmentForRefund = null
-          reply = refundConfirmed
+          reply = duplicateUpdate
+            ? (locale === 'zh' ? '这个 Telegram 更新编号已处理过。没有重复获取证据，也没有冲正原扣费；请重新发起一个新的证据请求。' : 'This Telegram update was already handled. Evidence was not collected again and the earlier charge was not reversed. Start a new evidence request.')
+            : refundConfirmed
             ? (locale === 'zh' ? '无法生成或验证 BLS 来源证据；系统已确认没有扣费或已冲正。请检查市场是否仍开放且存在已审核 BLS 绑定，然后重试。' : 'BLS source evidence could not be produced or verified. The system confirmed that no charge remains. Check that the market is open and has a reviewed BLS binding, then retry.')
             : (locale === 'zh' ? '无法确认来源证据请求的扣费冲正。请先用 /account 查看余额并联系支持；不要重复提交。' : 'The source-evidence charge reversal is unconfirmed. Check /account and contact support before retrying; do not resubmit yet.')
         }
@@ -2023,14 +2050,22 @@ export default {
             successfulPolymarketAssessment = true
           } catch (error) {
             const reason = error instanceof Error ? error.message : 'UNKNOWN'
-            console.error(JSON.stringify({ event: 'telegram_linked_polymarket_assessment_failed', code: safeOperationalErrorCode(reason) }))
-            try {
-              await refundUndeliveredAssessment(env, message.chat.id, update.update_id)
-            } catch (refundError) {
-              const refundReason = safeOperationalErrorCode(refundError)
-              console.error(JSON.stringify({ event: 'telegram_assessment_interrupted_refund_failed', code: refundReason }))
+            const failureCode = safeOperationalErrorCode(reason)
+            const duplicateUpdate = failureCode === 'INSIGHT_HTTP_409' || failureCode === 'TELEGRAM_UPDATE_ALREADY_CHARGED'
+            console.error(JSON.stringify({ event: 'telegram_linked_polymarket_assessment_failed', code: failureCode }))
+            if (duplicateUpdate) {
+              linkedAssessmentForRefund = null
+            } else {
+              try {
+                await refundUndeliveredAssessment(env, message.chat.id, update.update_id)
+              } catch (refundError) {
+                const refundReason = safeOperationalErrorCode(refundError)
+                console.error(JSON.stringify({ event: 'telegram_assessment_interrupted_refund_failed', code: refundReason }))
+              }
             }
-            reply = reason === 'CREDIT_EXHAUSTED' || reason === 'INSIGHT_HTTP_402'
+            reply = duplicateUpdate
+              ? (locale === 'zh' ? '这个 Telegram 更新编号已处理过。请重新提交并确认一个新的评估；原有扣费不会因重复请求而冲正。' : 'This Telegram update was already handled. Submit and confirm a fresh assessment; the original charge is not reversed for a replay.')
+              : reason === 'CREDIT_EXHAUSTED' || reason === 'INSIGHT_HTTP_402'
               ? (locale === 'zh'
                 ? 'Insight 可用积分不足。使用 /account 查看余额，并前往 Insight 账单充值。本次没有完成评估或扣费。'
                 : 'Your Insight credit balance cannot cover this assessment. Use /account to check your balance and open Insight Billing to add credits. No assessment was delivered.')
