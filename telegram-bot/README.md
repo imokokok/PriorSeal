@@ -9,7 +9,7 @@ This bot is a read-only assessment and evidence interface. It does not connect t
 3. One successful assessment is sponsored before account linking. A failed assessment or failed Telegram delivery does not consume that trial.
 4. To continue, use `/link`, sign in on the official Insight website, and explicitly confirm the one-time account link. It expires after 15 minutes and can be used once.
 5. Use `/account` to check the Insight credit balance and price. Linked assessments debit credits only after Insight returns a trusted signed result. `/usage` shows recent assessment and source-evidence charges. The bot does not require users to create an API key. `/unlink` removes the association.
-6. The other three scenes open a guided Mini App from the menu: Aave V3 or Compound V3 lending on Base, BTC/ETH perps on Hyperliquid, and eight reviewed DEX routes on Base, BNB Chain, or Monad. The form returns the selected inputs to the bot, which repeats them with the current credit price and balance before a separate confirmation. They require a linked Insight account; current market and protocol data is read only after confirmation.
+6. The other three scenes open a guided Mini App from the menu: lending across Base, Polygon, Arbitrum, BNB Chain, Monad, and HyperEVM; BTC/ETH perps on Hyperliquid; and eight reviewed DEX routes on Base, BNB Chain, or Monad. Lending covers the protocol deployments already supported by Insight's read-only guards. The form returns the selected inputs to the bot, which repeats the chain, protocol, position values, and any market reference with the current credit price and balance before a separate confirmation. They require a linked Insight account; current market and protocol data is read only after confirmation.
 7. English is the default. Tap **🌐 中文** in the menu or send `/language` to switch to Simplified Chinese; the choice is saved for the Telegram account. The menu button then changes to **🌐 English**.
 
 The two-minute quote review window for general Polymarket markets is separate from the market-close buffer. The Worker records successful confirmation-to-Telegram-delivery durations without Telegram IDs or request contents, retaining at most 10,000 samples for 30 days. The measured reserve and market-close cutoff are retained for the legacy BTC five-minute flow only. Price drift is measured against the live market tick size, not a fixed percentage.
@@ -61,7 +61,7 @@ The first deployment creates the SQLite-backed Durable Object migration declared
 | Scene | Current state | Planned user input | Hard boundary |
 | --- | --- | --- | --- |
 | Polymarket | Controlled pilot | BTC market and Up/Down buttons | No order placement or trade authorization |
-| Base lending | Guided Mini App | Aave V3 or Compound V3 on Base; user-declared post-action collateral and debt | No wallet position read, raw calls, or calldata |
+| Multichain lending | Guided Mini App | Reviewed deployments on Base, Polygon, Arbitrum, BNB Chain, Monad, and HyperEVM; user-declared post-action collateral and debt, with market references for isolated/vault protocols | No wallet position read, raw calls, or calldata; selected market parameters are read live and unsupported markets fail closed |
 | Hyperliquid perps | Guided Mini App | BTC/ETH, long/short, size and margin | No order envelope or exchange submission |
 | DEX swap | Guided Mini App | Eight reviewed Base, BNB Chain, and Monad routes; selected direction and input amount | No recipient, approval call, or swap submission |
 

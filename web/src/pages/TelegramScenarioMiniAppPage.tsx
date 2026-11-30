@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Notice, PageHeader } from '../components'
 import './base-lending-telegram.css'
 import './telegram-defi-mini-app.css'
@@ -9,6 +9,44 @@ type TelegramWebApp = {
   ready?: () => void
   expand?: () => void
   sendData?: (data: string) => void
+}
+
+type LendingProtocol = { id: string; chainId: number; label: string; ref?: 'marketId' | 'marketAddress' | 'dolomite'; supplyOnly?: boolean }
+const LENDING_PROTOCOLS: readonly LendingProtocol[] = [
+  { id: 'aave-v3-base', chainId: 8453, label: 'Aave V3 · Base' },
+  { id: 'morpho-blue-base', chainId: 8453, label: 'Morpho Blue · Base', ref: 'marketId' },
+  { id: 'compound-v3-base', chainId: 8453, label: 'Compound V3 · Base' },
+  { id: 'moonwell-base', chainId: 8453, label: 'Moonwell · Base' },
+  { id: 'aave-v3-polygon', chainId: 137, label: 'Aave V3 · Polygon' },
+  { id: 'morpho-blue-polygon', chainId: 137, label: 'Morpho Blue · Polygon', ref: 'marketId' },
+  { id: 'aave-v3-arbitrum', chainId: 42161, label: 'Aave V3 · Arbitrum' },
+  { id: 'compound-v3-arbitrum', chainId: 42161, label: 'Compound V3 · Arbitrum' },
+  { id: 'morpho-blue-arbitrum', chainId: 42161, label: 'Morpho Blue · Arbitrum', ref: 'marketId' },
+  { id: 'euler-v2-arbitrum', chainId: 42161, label: 'Euler V2 · Arbitrum', ref: 'marketAddress' },
+  { id: 'dolomite-arbitrum', chainId: 42161, label: 'Dolomite · Arbitrum', ref: 'dolomite' },
+  { id: 'fluid-vault-t1-arbitrum', chainId: 42161, label: 'Fluid T1 · Arbitrum', ref: 'marketAddress', supplyOnly: true },
+  { id: 'aave-v3-bnb', chainId: 56, label: 'Aave V3 · BNB Chain' },
+  { id: 'venus-core-bnb', chainId: 56, label: 'Venus Core · BNB Chain' },
+  { id: 'lista-moolah-bnb', chainId: 56, label: 'Lista Moolah · BNB Chain', ref: 'marketId' },
+  { id: 'euler-v2-base', chainId: 8453, label: 'Euler V2 · Base', ref: 'marketAddress' },
+  { id: 'fluid-vault-t1-base', chainId: 8453, label: 'Fluid T1 · Base', ref: 'marketAddress', supplyOnly: true },
+  { id: 'morpho-blue-hyperevm', chainId: 999, label: 'Morpho Blue · HyperEVM', ref: 'marketId' },
+  { id: 'euler-v2-hyperevm', chainId: 999, label: 'Euler V2 · HyperEVM', ref: 'marketAddress' },
+  { id: 'hyperlend-core-hyperevm', chainId: 999, label: 'HyperLend Core · HyperEVM' },
+  { id: 'aave-v3-monad', chainId: 143, label: 'Aave V3 · Monad' },
+  { id: 'morpho-blue-monad', chainId: 143, label: 'Morpho Blue · Monad', ref: 'marketId' },
+  { id: 'euler-v2-monad', chainId: 143, label: 'Euler V2 · Monad', ref: 'marketAddress' },
+] as const
+const LENDING_CHAINS = [
+  [8453, 'Base'], [137, 'Polygon'], [42161, 'Arbitrum'], [56, 'BNB Chain'], [143, 'Monad'], [999, 'HyperEVM'],
+] as const
+const LENDING_ASSET_SUGGESTIONS: Record<number, string[]> = {
+  8453: ['WETH', 'cbETH', 'cbBTC', 'USDC', 'USDbC', 'USDT', 'wstETH', 'weETH', 'EURC'],
+  137: ['WETH', 'WBTC', 'WMATIC', 'USDC', 'USDT', 'DAI'],
+  42161: ['WETH', 'WBTC', 'ARB', 'USDC', 'USDT', 'DAI', 'wstETH', 'weETH'],
+  56: ['BNB', 'WBNB', 'BTCB', 'ETH', 'USDC', 'USDT', 'DAI'],
+  143: ['WMON', 'WETH', 'USDC', 'USDT0', 'USDE', 'CBBTC', 'WSTETH', 'WEETH'],
+  999: ['WHYPE', 'USDC', 'USDT0', 'UBTC', 'UETH', 'WSTHYPE', 'KHYPE'],
 }
 
 declare global {
@@ -53,6 +91,7 @@ const copy = {
     swapSub: 'Review a quote and spot-to-TWAP price difference.',
     scenario: 'Scenario',
     protocol: 'Protocol',
+    network: 'Network',
     action: 'What are you planning?',
     collateral: 'Collateral asset',
     loan: 'Borrow asset',
@@ -76,6 +115,16 @@ const copy = {
     sent: 'Sent to the bot. Review the displayed credit cost and press Confirm to start the assessment.',
     amountHint: 'Enter a positive number. USD values are your own estimate; we do not read your wallet.',
     lendHint: 'Use the total collateral and debt you expect after the action. Current on-chain risk limits are checked.',
+    marketId: 'Market ID (bytes32)',
+    marketAddress: 'Market or vault address',
+    collateralVaultAddress: 'Collateral vault address',
+    collateralMarketId: 'Collateral market ID',
+    loanMarketId: 'Borrow market ID',
+    accountNumber: 'Dolomite account number',
+    marketRefHint: 'This protocol needs its exact market. Paste the market reference; the bot checks it against live chain data.',
+    marketRefHintZh: '该协议需要指定具体市场。粘贴市场标识，机器人会读取链上数据校验。',
+    marketRefRequired: 'Enter the required market reference before continuing.',
+    assetHint: 'Type an asset symbol or choose a common example. Availability is checked against the selected protocol live.',
     perpHint: 'The assessment checks reviewed BTC/ETH markets, declared leverage, cross-oracle prices, and live venue data.',
     swapHint: 'Only the listed reviewed pools are available. The quote is indicative and no slippage-protected order is built.',
     disclaimer: 'The result is a read-only risk assessment, not a prediction, financial advice, or permission to trade.',
@@ -94,6 +143,7 @@ const copy = {
     swapSub: '查看报价与现货/TWAP 价格偏差。',
     scenario: '场景',
     protocol: '协议',
+    network: '网络',
     action: '你准备做什么？',
     collateral: '抵押资产',
     loan: '借款资产',
@@ -117,6 +167,16 @@ const copy = {
     sent: '已发送给机器人。请先查看积分费用，再点击“确认”开始评估。',
     amountHint: '请输入大于 0 的数字。美元估值由你填写；我们不会读取钱包。',
     lendHint: '填写操作完成后的抵押品与债务总额。评估会读取协议链上风险参数。',
+    marketId: '市场 ID（bytes32）',
+    marketAddress: '市场或金库地址',
+    collateralVaultAddress: '抵押金库地址',
+    collateralMarketId: '抵押市场 ID',
+    loanMarketId: '借款市场 ID',
+    accountNumber: 'Dolomite 账户编号',
+    marketRefHint: '该协议需要指定具体市场。粘贴市场标识，机器人会读取链上数据校验。',
+    marketRefHintZh: '该协议需要指定具体市场。粘贴市场标识，机器人会读取链上数据校验。',
+    marketRefRequired: '请先填写该协议要求的市场标识。',
+    assetHint: '输入资产代码，或从常见示例中选择。评估时会按所选协议实时校验资产是否可用。',
     perpHint: '评估会检查已审核的 BTC/ETH 市场、杠杆、跨源预言机价格和实时盘口数据。',
     swapHint: '只能选择列表中的已审核池。报价仅供参考，不会生成带滑点保护的交易。',
     disclaimer: '结果是只读风险评估，不是预测、投资建议或交易许可。',
@@ -138,11 +198,18 @@ export function TelegramScenarioMiniAppPage() {
   const [language, setLanguage] = useState<'en' | 'zh'>('en')
   const [scenario, setScenario] = useState<Scenario>(requestedScenario)
   const [protocolId, setProtocolId] = useState('aave-v3-base')
+  const [chainId, setChainId] = useState(8453)
   const [action, setAction] = useState<'supply' | 'borrow'>('borrow')
   const [collateralSymbol, setCollateralSymbol] = useState('WETH')
   const [loanSymbol, setLoanSymbol] = useState('USDC')
   const [collateralValueUsd, setCollateralValueUsd] = useState('5000')
   const [debtValueUsd, setDebtValueUsd] = useState('1200')
+  const [marketId, setMarketId] = useState('')
+  const [marketAddress, setMarketAddress] = useState('')
+  const [collateralVaultAddress, setCollateralVaultAddress] = useState('')
+  const [collateralMarketId, setCollateralMarketId] = useState('')
+  const [loanMarketId, setLoanMarketId] = useState('')
+  const [accountNumber, setAccountNumber] = useState('0')
   const [assetSymbol, setAssetSymbol] = useState<'BTC' | 'ETH'>('BTC')
   const [perpAction, setPerpAction] = useState<'open_long' | 'open_short'>('open_long')
   const [sizeUsd, setSizeUsd] = useState('600')
@@ -153,6 +220,8 @@ export function TelegramScenarioMiniAppPage() {
   const [notice, setNotice] = useState('')
   const t = copy[language]
   const [token0, token1] = DEX_ASSETS[profileId]
+  const selectedProtocol = LENDING_PROTOCOLS.find((protocol) => protocol.id === protocolId) ?? LENDING_PROTOCOLS[0]
+  const protocolsForChain = LENDING_PROTOCOLS.filter((protocol) => protocol.chainId === chainId)
   const miniApp = typeof window !== 'undefined' ? window.Telegram?.WebApp : undefined
   const isTelegram = Boolean(miniApp?.sendData)
 
@@ -162,12 +231,6 @@ export function TelegramScenarioMiniAppPage() {
     window.Telegram?.WebApp?.ready?.()
     window.Telegram?.WebApp?.expand?.()
   }, [])
-
-  const collateralOptions = useMemo(
-    () => (protocolId === 'compound-v3-base' ? ['WETH', 'cbETH'] : ['ETH', 'WBTC', 'cbBTC', 'tBTC', 'cbETH', 'USDC', 'USDT']),
-    [protocolId],
-  )
-  const loanOptions = protocolId === 'compound-v3-base' ? ['USDC'] : ['USDC', 'USDT', 'ETH', 'WBTC', 'cbBTC', 'tBTC', 'cbETH']
 
   function submit() {
     if (!miniApp?.sendData) {
@@ -182,7 +245,19 @@ export function TelegramScenarioMiniAppPage() {
         setNotice(t.amountHint)
         return
       }
-      payload = { scenario, input: { protocolId, action, collateralSymbol, loanSymbol, collateralValueUsd: collateral, debtValueUsd: debt } }
+      if ((selectedProtocol.ref === 'marketId' && !/^0x[a-fA-F0-9]{64}$/.test(marketId.trim())) ||
+          (selectedProtocol.ref === 'marketAddress' && !/^0x[a-fA-F0-9]{40}$/.test(marketAddress.trim())) ||
+          (selectedProtocol.ref === 'dolomite' && ![collateralMarketId, loanMarketId, accountNumber].every((value) => /^(?:0|[1-9][0-9]*)$/.test(value.trim()))) ||
+          (protocolId.startsWith('euler-v2-') && action === 'borrow' && !/^0x[a-fA-F0-9]{40}$/.test(collateralVaultAddress.trim()))) {
+        setNotice(t.marketRefRequired)
+        return
+      }
+      const input: Record<string, unknown> = { chainId, protocolId, action, collateralSymbol, loanSymbol, collateralValueUsd: collateral, debtValueUsd: debt }
+      if (selectedProtocol.ref === 'marketId') input.marketId = marketId.trim()
+      if (selectedProtocol.ref === 'marketAddress') input.marketAddress = marketAddress.trim()
+      if (selectedProtocol.ref === 'marketAddress' && protocolId.startsWith('euler-v2-') && action === 'borrow') input.collateralVaultAddress = collateralVaultAddress.trim()
+      if (selectedProtocol.ref === 'dolomite') Object.assign(input, { collateralMarketId: collateralMarketId.trim(), loanMarketId: loanMarketId.trim(), accountNumber: accountNumber.trim() })
+      payload = { scenario, input }
     } else if (scenario === 'hyperliquid_perps') {
       const size = positive(sizeUsd)
       const margin = positive(marginValueUsd)
@@ -244,47 +319,64 @@ export function TelegramScenarioMiniAppPage() {
               <p className="telegram-field-help">{t.lendHint}</p>
               <div className="lending-form-grid">
                 <label>
-                  {t.protocol}
+                  {t.network}
                   <select
-                    value={protocolId}
+                    value={chainId}
                     onChange={(event) => {
-                      const id = event.target.value
-                      setProtocolId(id)
-                      setCollateralSymbol(id === 'compound-v3-base' ? 'WETH' : 'ETH')
+                      const nextChain = Number(event.target.value)
+                      const nextProtocol = LENDING_PROTOCOLS.find((protocol) => protocol.chainId === nextChain)!
+                      setChainId(nextChain)
+                      setProtocolId(nextProtocol.id)
+                      setAction(nextProtocol.supplyOnly ? 'supply' : 'borrow')
+                      setCollateralSymbol(nextChain === 999 ? 'WHYPE' : nextChain === 143 ? 'WMON' : nextChain === 56 ? 'BNB' : 'WETH')
                       setLoanSymbol('USDC')
                     }}
                   >
-                    <option value="aave-v3-base">Aave V3 · Base</option>
-                    <option value="compound-v3-base">Compound V3 · Base</option>
+                    {LENDING_CHAINS.map(([id, label]) => <option value={id} key={id}>{label}</option>)}
+                  </select>
+                </label>
+                <label>
+                  {t.protocol}
+                  <select value={protocolId} onChange={(event) => {
+                    const next = LENDING_PROTOCOLS.find((protocol) => protocol.id === event.target.value)!
+                    setProtocolId(next.id)
+                    setAction(next.supplyOnly ? 'supply' : 'borrow')
+                    setCollateralSymbol(next.chainId === 999 ? 'WHYPE' : next.chainId === 143 ? 'WMON' : next.chainId === 56 ? 'BNB' : 'WETH')
+                    setLoanSymbol('USDC')
+                  }}>
+                    {protocolsForChain.map((protocol) => <option value={protocol.id} key={protocol.id}>{protocol.label}</option>)}
                   </select>
                 </label>
                 <label>
                   {t.action}
-                  <select value={action} onChange={(event) => setAction(event.target.value as 'supply' | 'borrow')}>
+                  <select value={action} onChange={(event) => setAction(event.target.value as 'supply' | 'borrow')} disabled={Boolean(selectedProtocol.supplyOnly)}>
                     <option value="borrow">{t.borrow}</option>
                     <option value="supply">{t.supply}</option>
                   </select>
                 </label>
                 <label>
                   {t.collateral}
-                  <select value={collateralSymbol} onChange={(event) => setCollateralSymbol(event.target.value)}>
-                    {collateralOptions.map((symbol) => (
-                      <option key={symbol}>{symbol}</option>
-                    ))}
-                  </select>
+                  <input list="telegram-lending-assets" value={collateralSymbol} onChange={(event) => setCollateralSymbol(event.target.value.toUpperCase())} maxLength={16} autoComplete="off" />
                 </label>
                 <label>
                   {t.loan}
-                  <select value={loanSymbol} onChange={(event) => setLoanSymbol(event.target.value)}>
-                    {loanOptions.map((symbol) => (
-                      <option key={symbol}>{symbol}</option>
-                    ))}
-                  </select>
+                  <input list="telegram-lending-assets" value={loanSymbol} onChange={(event) => setLoanSymbol(event.target.value.toUpperCase())} maxLength={16} autoComplete="off" />
                 </label>
+                <datalist id="telegram-lending-assets">{LENDING_ASSET_SUGGESTIONS[chainId]?.map((symbol) => <option value={symbol} key={symbol} />)}</datalist>
+                <p className="telegram-field-help">{t.assetHint}</p>
                 <label>
                   {t.collateralValue}
                   <input inputMode="decimal" value={collateralValueUsd} onChange={(event) => setCollateralValueUsd(event.target.value)} />
                 </label>
+                {selectedProtocol.ref && <p className="telegram-field-help">{language === 'zh' ? t.marketRefHintZh : t.marketRefHint}</p>}
+                {selectedProtocol.ref === 'marketId' && <label>{t.marketId}<input value={marketId} onChange={(event) => setMarketId(event.target.value)} placeholder="0x…" autoComplete="off" /></label>}
+                {selectedProtocol.ref === 'marketAddress' && <label>{t.marketAddress}<input value={marketAddress} onChange={(event) => setMarketAddress(event.target.value)} placeholder="0x…" autoComplete="off" /></label>}
+                {selectedProtocol.ref === 'marketAddress' && protocolId.startsWith('euler-v2-') && action === 'borrow' && <label>{t.collateralVaultAddress}<input value={collateralVaultAddress} onChange={(event) => setCollateralVaultAddress(event.target.value)} placeholder="0x…" autoComplete="off" /></label>}
+                {selectedProtocol.ref === 'dolomite' && <>
+                  <label>{t.collateralMarketId}<input inputMode="numeric" value={collateralMarketId} onChange={(event) => setCollateralMarketId(event.target.value)} /></label>
+                  <label>{t.loanMarketId}<input inputMode="numeric" value={loanMarketId} onChange={(event) => setLoanMarketId(event.target.value)} /></label>
+                  <label>{t.accountNumber}<input inputMode="numeric" value={accountNumber} onChange={(event) => setAccountNumber(event.target.value)} /></label>
+                </>}
                 <label>
                   {t.debtValue}
                   <input inputMode="decimal" value={debtValueUsd} onChange={(event) => setDebtValueUsd(event.target.value)} />

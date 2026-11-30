@@ -13,7 +13,19 @@ const DEX_PROFILES = new Set([
   'bnb-pancakeswap-v3-usdt-wbnb',
   'monad-wmon-usdc',
 ])
-const BASE_LENDING_PROTOCOLS = new Set(['aave-v3-base', 'compound-v3-base'])
+const LENDING_PROTOCOL_CHAIN: Record<string, number> = {
+  'aave-v3-base': 8453, 'morpho-blue-base': 8453, 'compound-v3-base': 8453, 'moonwell-base': 8453,
+  'aave-v3-polygon': 137, 'morpho-blue-polygon': 137,
+  'aave-v3-arbitrum': 42161, 'compound-v3-arbitrum': 42161, 'morpho-blue-arbitrum': 42161,
+  'euler-v2-arbitrum': 42161, 'dolomite-arbitrum': 42161, 'fluid-vault-t1-arbitrum': 42161,
+  'aave-v3-bnb': 56, 'venus-core-bnb': 56, 'lista-moolah-bnb': 56,
+  'euler-v2-base': 8453, 'fluid-vault-t1-base': 8453,
+  'morpho-blue-hyperevm': 999, 'euler-v2-hyperevm': 999, 'hyperlend-core-hyperevm': 999,
+  'aave-v3-monad': 143, 'morpho-blue-monad': 143, 'euler-v2-monad': 143,
+}
+const EVM_ADDRESS = /^0x[a-fA-F0-9]{40}$/
+const MORPHO_MARKET_ID = /^0x[a-fA-F0-9]{64}$/
+const UINT = /^(?:0|[1-9][0-9]*)$/
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -40,18 +52,32 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
   const input = parsed.input
 
   if (parsed.scenario === 'base_lending') {
+    const protocolId = typeof input.protocolId === 'string' ? input.protocolId : ''
+    const requiresMarketId = protocolId.startsWith('morpho-blue-') || protocolId === 'lista-moolah-bnb'
+    const requiresMarketAddress = protocolId.startsWith('euler-v2-') || protocolId.startsWith('fluid-vault-t1-')
+    const requiresDolomite = protocolId === 'dolomite-arbitrum'
+    const expectedKeys = ['chainId', 'protocolId', 'action', 'collateralSymbol', 'loanSymbol', 'collateralValueUsd', 'debtValueUsd',
+      ...(requiresMarketId ? ['marketId'] : []), ...(requiresMarketAddress ? ['marketAddress'] : []),
+      ...(protocolId.startsWith('euler-v2-') && input.action === 'borrow' ? ['collateralVaultAddress'] : []),
+      ...(requiresDolomite ? ['collateralMarketId', 'loanMarketId', 'accountNumber'] : [])]
     if (
       !hasOnlyKeys(parsed, ['type', 'scenario', 'input']) ||
-      !hasOnlyKeys(input, ['protocolId', 'action', 'collateralSymbol', 'loanSymbol', 'collateralValueUsd', 'debtValueUsd']) ||
+      !hasOnlyKeys(input, expectedKeys) ||
       typeof input.protocolId !== 'string' ||
-      !BASE_LENDING_PROTOCOLS.has(input.protocolId) ||
+      !(protocolId in LENDING_PROTOCOL_CHAIN) ||
+      input.chainId !== LENDING_PROTOCOL_CHAIN[protocolId] ||
       !['supply', 'borrow'].includes(String(input.action)) ||
+      (protocolId.startsWith('fluid-vault-t1-') && input.action !== 'supply') ||
       typeof input.collateralSymbol !== 'string' ||
-      !/^[A-Za-z][A-Za-z0-9.-]{0,11}$/.test(input.collateralSymbol) ||
+      !/^[A-Za-z][A-Za-z0-9.-]{0,15}$/.test(input.collateralSymbol) ||
       typeof input.loanSymbol !== 'string' ||
-      !/^[A-Za-z][A-Za-z0-9.-]{0,11}$/.test(input.loanSymbol) ||
+      !/^[A-Za-z][A-Za-z0-9.-]{0,15}$/.test(input.loanSymbol) ||
       !boundedAmount(input.collateralValueUsd) ||
-      !boundedAmount(input.debtValueUsd, true)
+      !boundedAmount(input.debtValueUsd, true) ||
+      (requiresMarketId && (typeof input.marketId !== 'string' || !MORPHO_MARKET_ID.test(input.marketId))) ||
+      (requiresMarketAddress && (typeof input.marketAddress !== 'string' || !EVM_ADDRESS.test(input.marketAddress))) ||
+      (protocolId.startsWith('euler-v2-') && input.action === 'borrow' && (typeof input.collateralVaultAddress !== 'string' || !EVM_ADDRESS.test(input.collateralVaultAddress))) ||
+      (requiresDolomite && (![input.collateralMarketId, input.loanMarketId, input.accountNumber].every((value) => typeof value === 'string' && UINT.test(value))))
     )
       return null
     return { scenario: 'base_lending', request: { scenario: 'base_lending', input } }

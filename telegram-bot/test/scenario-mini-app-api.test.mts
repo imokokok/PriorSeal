@@ -8,7 +8,7 @@ const envelope = (scenario: string, input: Record<string, unknown>) =>
 test('Telegram Mini App accepts reviewed lending, perp, and DEX inputs', () => {
   assert.equal(
     parseScenarioMiniAppData(envelope('base_lending', {
-      protocolId: 'compound-v3-base', action: 'borrow', collateralSymbol: 'WETH', loanSymbol: 'USDC', collateralValueUsd: 5_000, debtValueUsd: 1_200,
+      chainId: 8453, protocolId: 'compound-v3-base', action: 'borrow', collateralSymbol: 'WETH', loanSymbol: 'USDC', collateralValueUsd: 5_000, debtValueUsd: 1_200,
     }))?.scenario,
     'base_lending',
   )
@@ -33,6 +33,21 @@ test('Telegram Mini App accepts reviewed lending, perp, and DEX inputs', () => {
     }))
     assert.equal(payload?.scenario, 'dex_swap', profileId)
   }
+})
+
+test('Telegram Mini App accepts supported multichain lending and market references', () => {
+  const base = { action: 'borrow', collateralSymbol: 'WETH', loanSymbol: 'USDC', collateralValueUsd: 5_000, debtValueUsd: 1_200 }
+  const cases = [
+    { ...base, chainId: 137, protocolId: 'aave-v3-polygon' },
+    { ...base, chainId: 42161, protocolId: 'dolomite-arbitrum', collateralMarketId: '1', loanMarketId: '2', accountNumber: '0' },
+    { ...base, chainId: 999, protocolId: 'morpho-blue-hyperevm', marketId: `0x${'1'.repeat(64)}` },
+    { ...base, chainId: 143, protocolId: 'euler-v2-monad', marketAddress: `0x${'1'.repeat(40)}`, collateralVaultAddress: `0x${'2'.repeat(40)}` },
+    { ...base, chainId: 56, protocolId: 'lista-moolah-bnb', marketId: `0x${'1'.repeat(64)}` },
+  ]
+  for (const input of cases) assert.equal(parseScenarioMiniAppData(envelope('base_lending', input))?.scenario, 'base_lending')
+  assert.equal(parseScenarioMiniAppData(envelope('base_lending', { ...base, chainId: 137, protocolId: 'aave-v3-base' })), null)
+  assert.equal(parseScenarioMiniAppData(envelope('base_lending', { ...base, chainId: 8453, protocolId: 'morpho-blue-base' })), null)
+  assert.equal(parseScenarioMiniAppData(envelope('base_lending', { ...base, chainId: 8453, protocolId: 'fluid-vault-t1-base', marketAddress: `0x${'1'.repeat(40)}`, action: 'borrow' })), null)
 })
 
 test('Telegram Mini App rejects unknown fields, profiles, values, and oversized payloads', () => {
