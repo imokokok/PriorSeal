@@ -64,6 +64,14 @@ const DEX_ROUTES = [
   ['bnb-pancakeswap-v3-usdt-usdc', 'BNB Chain · PancakeSwap · USDT / USDC'],
   ['bnb-pancakeswap-v3-usdt-wbnb', 'BNB Chain · PancakeSwap · USDT / WBNB'],
   ['monad-wmon-usdc', 'Monad · Uniswap · WMON / USDC'],
+  ['monad-pancakeswap-v3-wmon-usdc-500', 'Monad · PancakeSwap V3 · WMON / USDC · Guard'],
+] as const
+const PERP_VENUES = [
+  { id: 'hyperliquid-perps-mainnet', label: 'Hyperliquid · Mainnet', margin: 'USDC', assets: ['BTC', 'ETH'] },
+  { id: 'synthetix-perps-v3-base', label: 'Synthetix · Base', margin: 'USDC', assets: ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'PEPE'] },
+  { id: 'aster-perps-bnb-mainnet', label: 'Aster · BNB Chain', margin: 'USDT', assets: ['BTC', 'ETH'] },
+  { id: 'perpl-perps-monad-mainnet', label: 'Perpl · Monad', margin: 'AUSD', assets: ['BTC', 'ETH', 'SOL', 'MON'] },
+  { id: 'drift-v2-mainnet', label: 'Drift · Solana', margin: 'USDC', assets: ['BTC', 'ETH', 'SOL'] },
 ] as const
 const DEX_ASSETS: Record<(typeof DEX_ROUTES)[number][0], [string, string]> = {
   'base-aerodrome-slipstream-weth-usdc-cl100': ['WETH', 'USDC'],
@@ -74,6 +82,7 @@ const DEX_ASSETS: Record<(typeof DEX_ROUTES)[number][0], [string, string]> = {
   'bnb-pancakeswap-v3-usdt-usdc': ['USDT', 'USDC'],
   'bnb-pancakeswap-v3-usdt-wbnb': ['USDT', 'WBNB'],
   'monad-wmon-usdc': ['WMON', 'USDC'],
+  'monad-pancakeswap-v3-wmon-usdc-500': ['WMON', 'USDC'],
 }
 
 const copy = {
@@ -82,13 +91,13 @@ const copy = {
     title: 'Choose a risk check',
     intro: 'Tell us what you are considering. We will show the inputs and credit cost in Telegram before checking live data.',
     mode: 'Assessment only',
-    noWallet: 'No wallet connection. No transaction or order is created.',
+    noWallet: 'No wallet connection or signing. Swap Guard can prepare unsigned calls; you review and sign only in your own wallet.',
     lending: 'Lending',
     lendingSub: 'Check a what-if borrow against current protocol limits.',
     perp: 'Perpetuals',
-    perpSub: 'Check leverage, market depth, oracle prices, and funding.',
+    perpSub: 'Compare supported venues, leverage, oracle prices, funding, and market evidence.',
     swap: 'DEX swap',
-    swapSub: 'Review a quote and spot-to-TWAP price difference.',
+    swapSub: 'Check a live quote, slippage, price impact, and exact unsigned swap calls on reviewed routes.',
     scenario: 'Scenario',
     protocol: 'Protocol',
     network: 'Network',
@@ -100,9 +109,11 @@ const copy = {
     size: 'Position size (USD)',
     margin: 'Margin (USD)',
     market: 'Market',
+    venue: 'Venue',
     side: 'Direction',
     route: 'Reviewed swap route',
     amount: 'Amount to swap',
+    recipient: 'Your wallet address (receives the swap)',
     direction: 'Swap direction',
     forward: 'First asset to second',
     reverse: 'Second asset to first',
@@ -125,8 +136,8 @@ const copy = {
     marketRefHintZh: '该协议需要指定具体市场。粘贴市场标识，机器人会读取链上数据校验。',
     marketRefRequired: 'Enter the required market reference before continuing.',
     assetHint: 'Type an asset symbol or choose a common example. Availability is checked against the selected protocol live.',
-    perpHint: 'The assessment checks reviewed BTC/ETH markets, declared leverage, cross-oracle prices, and live venue data.',
-    swapHint: 'Only the listed reviewed pools are available. The quote is indicative and no slippage-protected order is built.',
+    perpHint: 'The assessment checks caller-entered size and margin against supported venue and oracle evidence. It does not read your positions or submit orders.',
+    swapHint: 'Guard routes cap slippage at 0.5%, check live quote freshness and price impact, then return expiring unsigned calls. Check the recipient and every call in your wallet before signing.',
     disclaimer: 'The result is a read-only risk assessment, not a prediction, financial advice, or permission to trade.',
   },
   zh: {
@@ -134,13 +145,13 @@ const copy = {
     title: '选择风险评估',
     intro: '告诉我们你正在考虑的操作。读取实时数据前，机器人会先展示参数和积分费用。',
     mode: '仅评估',
-    noWallet: '不连接钱包，也不会创建交易或订单。',
+    noWallet: '不连接钱包、不代签。Swap Guard 可准备未签名调用；你只在自己的钱包里检查并签名。',
     lending: '借贷',
     lendingSub: '按协议当前参数检查假设中的借款风险。',
     perp: '永续合约',
-    perpSub: '检查杠杆、盘口深度、预言机价格和资金费率。',
+    perpSub: '比较支持的交易场所、杠杆、预言机价格、资金费率和市场数据。',
     swap: 'DEX 兑换',
-    swapSub: '查看报价与现货/TWAP 价格偏差。',
+    swapSub: '检查实时报价、滑点、价格影响，并为已审核路线准备精确未签名兑换调用。',
     scenario: '场景',
     protocol: '协议',
     network: '网络',
@@ -152,9 +163,11 @@ const copy = {
     size: '仓位名义价值（美元）',
     margin: '保证金（美元）',
     market: '交易对',
+    venue: '交易场所',
     side: '方向',
     route: '已审核兑换池',
     amount: '兑换数量',
+    recipient: '你的钱包地址（接收兑换资产）',
     direction: '兑换方向',
     forward: '池中第一种资产 → 第二种',
     reverse: '池中第二种资产 → 第一种',
@@ -177,8 +190,8 @@ const copy = {
     marketRefHintZh: '该协议需要指定具体市场。粘贴市场标识，机器人会读取链上数据校验。',
     marketRefRequired: '请先填写该协议要求的市场标识。',
     assetHint: '输入资产代码，或从常见示例中选择。评估时会按所选协议实时校验资产是否可用。',
-    perpHint: '评估会检查已审核的 BTC/ETH 市场、杠杆、跨源预言机价格和实时盘口数据。',
-    swapHint: '只能选择列表中的已审核池。报价仅供参考，不会生成带滑点保护的交易。',
+    perpHint: '评估会用你填写的仓位和保证金检查支持交易场所及预言机数据；不会读取你的持仓或提交订单。',
+    swapHint: 'Guard 路线将滑点上限设为 0.5%，检查实时报价有效期与价格影响，然后返回限时未签名调用。签名前请在钱包核对接收地址和每一笔调用。',
     disclaimer: '结果是只读风险评估，不是预测、投资建议或交易许可。',
   },
 } as const
@@ -210,17 +223,20 @@ export function TelegramScenarioMiniAppPage() {
   const [collateralMarketId, setCollateralMarketId] = useState('')
   const [loanMarketId, setLoanMarketId] = useState('')
   const [accountNumber, setAccountNumber] = useState('0')
-  const [assetSymbol, setAssetSymbol] = useState<'BTC' | 'ETH'>('BTC')
+  const [assetSymbol, setAssetSymbol] = useState<string>('BTC')
+  const [perpVenueId, setPerpVenueId] = useState<(typeof PERP_VENUES)[number]['id']>(PERP_VENUES[0].id)
   const [perpAction, setPerpAction] = useState<'open_long' | 'open_short'>('open_long')
   const [sizeUsd, setSizeUsd] = useState('600')
   const [marginValueUsd, setMarginValueUsd] = useState('300')
   const [profileId, setProfileId] = useState<(typeof DEX_ROUTES)[number][0]>(DEX_ROUTES[0][0])
   const [direction, setDirection] = useState<'token0-to-token1' | 'token1-to-token0'>('token0-to-token1')
   const [amountIn, setAmountIn] = useState('0.01')
+  const [recipient, setRecipient] = useState('')
   const [notice, setNotice] = useState('')
   const t = copy[language]
   const [token0, token1] = DEX_ASSETS[profileId]
   const selectedProtocol = LENDING_PROTOCOLS.find((protocol) => protocol.id === protocolId) ?? LENDING_PROTOCOLS[0]
+  const selectedPerpVenue = PERP_VENUES.find((venue) => venue.id === perpVenueId) ?? PERP_VENUES[0]
   const protocolsForChain = LENDING_PROTOCOLS.filter((protocol) => protocol.chainId === chainId)
   const miniApp = typeof window !== 'undefined' ? window.Telegram?.WebApp : undefined
   const isTelegram = Boolean(miniApp?.sendData)
@@ -267,14 +283,19 @@ export function TelegramScenarioMiniAppPage() {
       }
       payload = {
         scenario,
-        input: { protocolId: 'hyperliquid-perps-mainnet', action: perpAction, assetSymbol, marginAssetSymbol: 'USDC', sizeUsd: size, marginValueUsd: margin },
+        input: { protocolId: perpVenueId, action: perpAction, assetSymbol, marginAssetSymbol: selectedPerpVenue.margin, sizeUsd: size, marginValueUsd: margin },
       }
     } else {
       if (positive(amountIn) === null) {
         setNotice(t.amountHint)
         return
       }
-      payload = { scenario, input: { profileId, direction, amountIn } }
+      const exactRoutes = new Set(['base-aerodrome-slipstream-weth-usdc-cl100', 'base-aerodrome-slipstream-usdc-usdt-cl1', 'base-pancakeswap-v3-usdc-usdt', 'bnb-pancakeswap-v3-usdt-usdc', 'bnb-pancakeswap-v3-usdt-wbnb', 'monad-pancakeswap-v3-wmon-usdc-500'])
+      if (exactRoutes.has(profileId) && !/^0x[a-fA-F0-9]{40}$/.test(recipient.trim())) {
+        setNotice(language === 'zh' ? '请输入有效的 EVM 钱包接收地址。' : 'Enter a valid EVM wallet address to receive the swap.')
+        return
+      }
+      payload = { scenario, input: { profileId, direction, amountIn, ...(exactRoutes.has(profileId) ? { recipient: recipient.trim() } : {}) } }
     }
     miniApp.sendData(JSON.stringify({ type: 'insight_telegram_scenario_v1', ...payload }))
     setNotice(t.sent)
@@ -390,10 +411,19 @@ export function TelegramScenarioMiniAppPage() {
               <p className="telegram-field-help">{t.perpHint}</p>
               <div className="lending-form-grid">
                 <label>
+                  {t.venue}
+                  <select value={perpVenueId} onChange={(event) => {
+                    const venue = PERP_VENUES.find((item) => item.id === event.target.value) ?? PERP_VENUES[0]
+                    setPerpVenueId(venue.id)
+                    setAssetSymbol(venue.assets[0])
+                  }}>
+                    {PERP_VENUES.map((venue) => <option value={venue.id} key={venue.id}>{venue.label} · {venue.margin}</option>)}
+                  </select>
+                </label>
+                <label>
                   {t.market}
-                  <select value={assetSymbol} onChange={(event) => setAssetSymbol(event.target.value as 'BTC' | 'ETH')}>
-                    <option value="BTC">BTC-PERP</option>
-                    <option value="ETH">ETH-PERP</option>
+                  <select value={assetSymbol} onChange={(event) => setAssetSymbol(event.target.value)}>
+                    {selectedPerpVenue.assets.map((asset) => <option value={asset} key={asset}>{asset}-PERP</option>)}
                   </select>
                 </label>
                 <label>
@@ -408,7 +438,7 @@ export function TelegramScenarioMiniAppPage() {
                   <input inputMode="decimal" value={sizeUsd} onChange={(event) => setSizeUsd(event.target.value)} />
                 </label>
                 <label>
-                  {t.margin}
+                  {t.margin} ({selectedPerpVenue.margin})
                   <input inputMode="decimal" value={marginValueUsd} onChange={(event) => setMarginValueUsd(event.target.value)} />
                 </label>
               </div>
@@ -441,9 +471,13 @@ export function TelegramScenarioMiniAppPage() {
                   </select>
                 </label>
                 <label>
-                  {t.amount}
+                  {t.amount} ({direction === 'token0-to-token1' ? token0 : token1})
                   <input inputMode="decimal" value={amountIn} onChange={(event) => setAmountIn(event.target.value)} />
                 </label>
+                {profileId !== 'base-weth-usdc' && profileId !== 'base-uniswap-v3-weth-usdc-500' && profileId !== 'monad-wmon-usdc' && <label>
+                  {t.recipient}
+                  <input value={recipient} onChange={(event) => setRecipient(event.target.value)} placeholder="0x…" autoComplete="off" />
+                </label>}
               </div>
             </>
           )}

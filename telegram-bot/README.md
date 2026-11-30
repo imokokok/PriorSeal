@@ -1,6 +1,6 @@
 # Insight × PriorSeal Telegram bot
 
-This bot is a read-only assessment and evidence interface. It does not connect to a wallet, request authorization or signatures, create transaction instructions, place or relay orders, or submit transactions. A successful `ALLOW` result is an assessment only.
+This bot is an assessment and evidence interface. It does not connect to a wallet, request authorization or signatures, place or relay orders, or submit transactions. Reviewed EVM swap routes can return exact unsigned calls for the user to inspect and sign independently in their own wallet. A successful `ALLOW` is never authorization.
 
 ## User flow
 
@@ -9,7 +9,7 @@ This bot is a read-only assessment and evidence interface. It does not connect t
 3. One successful assessment is sponsored before account linking. A failed assessment or failed Telegram delivery does not consume that trial.
 4. To continue, use `/link`, sign in on the official Insight website, and explicitly confirm the one-time account link. It expires after 15 minutes and can be used once.
 5. Use `/account` to check the Insight credit balance and price. Linked assessments debit credits only after Insight returns a trusted signed result. `/usage` shows recent assessment and source-evidence charges. The bot does not require users to create an API key. `/unlink` removes the association.
-6. The other three scenes open a guided Mini App from the menu: lending across Base, Polygon, Arbitrum, BNB Chain, Monad, and HyperEVM; BTC/ETH perps on Hyperliquid; and eight reviewed DEX routes on Base, BNB Chain, or Monad. Lending covers the protocol deployments already supported by Insight's read-only guards. The form returns the selected inputs to the bot, which repeats the chain, protocol, position values, and any market reference with the current credit price and balance before a separate confirmation. They require a linked Insight account; current market and protocol data is read only after confirmation.
+6. The other three scenes open a guided Mini App from the menu: lending across Base, Polygon, Arbitrum, BNB Chain, Monad, and HyperEVM; reviewed perpetual markets on Hyperliquid, Base/Synthetix, BNB Chain/Aster, Monad/Perpl, and Solana/Drift; and nine DEX route options on Base, BNB Chain, or Monad. Perp checks use caller-declared size and margin with venue/oracle evidence. Six reviewed Aerodrome and PancakeSwap routes return an expiring exact unsigned swap preparation; three Uniswap routes remain quote-only. The form returns the selected inputs to the bot, which repeats the chain, protocol, position values, amount, and recipient with current price and balance before a separate confirmation. They require a linked Insight account; current market and protocol data is read only after confirmation.
 7. English is the default. Tap **🌐 中文** in the menu or send `/language` to switch to Simplified Chinese; the choice is saved for the Telegram account. The menu button then changes to **🌐 English**.
 
 The two-minute quote review window for general Polymarket markets is separate from the market-close buffer. The Worker records successful confirmation-to-Telegram-delivery durations without Telegram IDs or request contents, retaining at most 10,000 samples for 30 days. The measured reserve and market-close cutoff are retained for the legacy BTC five-minute flow only. Price drift is measured against the live market tick size, not a fixed percentage.
@@ -62,10 +62,10 @@ The first deployment creates the SQLite-backed Durable Object migration declared
 | --- | --- | --- | --- |
 | Polymarket | Controlled pilot | BTC market and Up/Down buttons | No order placement or trade authorization |
 | Multichain lending | Guided Mini App | Reviewed deployments on Base, Polygon, Arbitrum, BNB Chain, Monad, and HyperEVM; user-declared post-action collateral and debt, with market references for isolated/vault protocols | No wallet position read, raw calls, or calldata; selected market parameters are read live and unsupported markets fail closed |
-| Hyperliquid perps | Guided Mini App | BTC/ETH, long/short, size and margin | No order envelope or exchange submission |
-| DEX swap | Guided Mini App | Eight reviewed Base, BNB Chain, and Monad routes; selected direction and input amount | No recipient, approval call, or swap submission |
+| Perpetuals | Guided Mini App | Reviewed markets on Hyperliquid, Base/Synthetix, BNB Chain/Aster, Monad/Perpl, and Solana/Drift; long/short, size and margin | Assessment only; no user position read, signing, or exchange submission |
+| DEX swap | Guided Mini App | Nine reviewed Base, BNB Chain, and Monad route options; selected direction and input amount; recipient for exact Guard routes | Exact unsigned approval/swap calls only on six reviewed Aerodrome/PancakeSwap pools; three Uniswap routes are quote-only; no signing or submission |
 
-The public scenario Mini App is an input form only. It returns choices to the bot; price and available balance are repeated in Telegram before the user confirms. The prior execution-oriented endpoints remain disabled. Product contracts and release gates are in [the four-scene design](../docs/integrations/telegram-four-scenes.md).
+The public scenario Mini App returns choices to the bot; price and available balance are repeated in Telegram before the user confirms. For Guard-enabled EVM swaps, the signed evidence includes exact unsigned calls bound to the recipient and quote validity. The Bot never signs or submits these calls. Product contracts and release gates are in [the four-scene design](../docs/integrations/telegram-four-scenes.md).
 
 ## Data handling
 
