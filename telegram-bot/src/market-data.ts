@@ -22,6 +22,91 @@ export type PolymarketEventChoice = {
 
 export type MarketReference = { price: number; tickSize: number }
 
+export type KalshiMarketReference = {
+  ticker: string
+  title: string
+  subtitle: string | null
+  status: string
+  closeTime: string | null
+  yesBid: number | null
+  yesAsk: number | null
+  noBid: number | null
+  noAsk: number | null
+  chosenSidePrice: number
+  tickSize: number
+}
+
+export function kalshiTickerFromReference(reference: string): string {
+  const input = reference.trim()
+  let ticker = input
+  if (/^https:\/\//i.test(input)) {
+    let url: URL
+    try { url = new URL(input) } catch { throw new Error('KALSHI_MARKET_INVALID') }
+    if (url.protocol !== 'https:' || !['kalshi.com', 'www.kalshi.com'].includes(url.hostname.toLowerCase()) || url.username || url.password) {
+      throw new Error('KALSHI_MARKET_INVALID')
+    }
+    const segments = url.pathname.split('/').filter(Boolean)
+    if (segments[0]?.toLowerCase() !== 'markets') throw new Error('KALSHI_MARKET_INVALID')
+    ticker = [...segments].reverse().find((segment) => /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/.test(segment) && /\d/.test(segment) && /[-_:]/.test(segment)) ?? ''
+  }
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/.test(ticker)) throw new Error('KALSHI_MARKET_INVALID')
+  return ticker.toUpperCase()
+}
+
+function dollarsOrCents(dollars: unknown, cents: unknown): number | null {
+  const value = dollars !== null && dollars !== undefined ? Number(dollars) : cents !== null && cents !== undefined ? Number(cents) / 100 : Number.NaN
+  return Number.isFinite(value) && value >= 0 && value <= 1 ? value : null
+}
+
+function kalshiCloseTime(value: unknown): string | null {
+  if (typeof value !== 'string' && typeof value !== 'number') return null
+  const ms = typeof value === 'number' && value < 1_000_000_000_000 ? value * 1000 : value
+  const parsed = typeof ms === 'number' ? ms : Date.parse(ms)
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null
+}
+
+export async function fetchKalshiMarketReference(
+  rawReference: string,
+  side: 'yes' | 'no',
+  fetcher: typeof fetch = fetch,
+): Promise<KalshiMarketReference> {
+  const ticker = kalshiTickerFromReference(rawReference)
+  const url = new URL(`https://external-api.kalshi.com/trade-api/v2/markets/${encodeURIComponent(ticker)}`)
+  const raw = await getJson(url, 'KALSHI', 64 * 1024, fetcher)
+  if (!record(raw) || !record(raw.market)) throw new Error('KALSHI_MARKET_INVALID')
+  const market = raw.market
+  const responseTicker = typeof market.ticker === 'string' ? market.ticker.toUpperCase() : ''
+  const marketType = typeof market.market_type === 'string' ? market.market_type.toLowerCase() : ''
+  const status = typeof market.status === 'string' ? market.status.toLowerCase() : ''
+  if (responseTicker !== ticker || marketType !== 'binary' || status !== 'active') {
+    throw new Error('KALSHI_MARKET_NOT_ASSESSABLE')
+  }
+  const yesBid = dollarsOrCents(market.yes_bid_dollars, market.yes_bid)
+  const yesAsk = dollarsOrCents(market.yes_ask_dollars, market.yes_ask)
+  const noBid = dollarsOrCents(market.no_bid_dollars, market.no_bid)
+  const noAsk = dollarsOrCents(market.no_ask_dollars, market.no_ask)
+  const chosenSidePrice = side === 'yes' ? yesAsk ?? yesBid : noAsk ?? noBid
+  if (chosenSidePrice === null) throw new Error('KALSHI_QUOTE_UNAVAILABLE')
+  // `title` is deprecated by Kalshi; `yes_sub_title` is the current market label.
+  const title = (typeof market.title === 'string' ? market.title.trim() : '') ||
+    (typeof market.yes_sub_title === 'string' ? market.yes_sub_title.trim() : '')
+  if (!title || title.length > 2_048) throw new Error('KALSHI_MARKET_INVALID')
+  return {
+    ticker,
+    title,
+    subtitle: typeof market.subtitle === 'string' ? market.subtitle.slice(0, 2_048) :
+      typeof market.no_sub_title === 'string' ? market.no_sub_title.slice(0, 2_048) : null,
+    status,
+    closeTime: kalshiCloseTime(market.close_time),
+    yesBid,
+    yesAsk,
+    noBid,
+    noAsk,
+    chosenSidePrice,
+    tickSize: 0.01,
+  }
+}
+
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
@@ -63,10 +148,10 @@ function tokensOf(market: Record<string, unknown>): MarketToken[] | null {
   return null
 }
 
-async function getJson(url: URL, service: 'GAMMA' | 'CLOB', maxBytes = 128 * 1024): Promise<unknown> {
+async function getJson(url: URL, service: 'GAMMA' | 'CLOB' | 'KALSHI', maxBytes = 128 * 1024, fetcher: typeof fetch = fetch): Promise<unknown> {
   let response: Response
   try {
-    response = await fetch(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(5_000) })
+    response = await fetcher(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(5_000) })
   } catch { throw new Error(`POLYMARKET_${service}_UNAVAILABLE`) }
   if (!response.ok) throw new Error(`POLYMARKET_${service}_UNAVAILABLE`)
   const length = Number(response.headers.get('content-length'))
