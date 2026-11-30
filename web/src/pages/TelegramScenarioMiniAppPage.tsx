@@ -64,7 +64,6 @@ const DEX_ROUTES = [
   ['bnb-pancakeswap-v3-usdt-usdc', 'BNB Chain · PancakeSwap · USDT / USDC'],
   ['bnb-pancakeswap-v3-usdt-wbnb', 'BNB Chain · PancakeSwap · USDT / WBNB'],
   ['monad-wmon-usdc', 'Monad · Uniswap · WMON / USDC'],
-  ['monad-pancakeswap-v3-wmon-usdc-500', 'Monad · PancakeSwap V3 · WMON / USDC · Guard'],
 ] as const
 const PERP_VENUES = [
   { id: 'hyperliquid-perps-mainnet', label: 'Hyperliquid · Mainnet', margin: 'USDC', assets: ['BTC', 'ETH'] },
@@ -82,7 +81,6 @@ const DEX_ASSETS: Record<(typeof DEX_ROUTES)[number][0], [string, string]> = {
   'bnb-pancakeswap-v3-usdt-usdc': ['USDT', 'USDC'],
   'bnb-pancakeswap-v3-usdt-wbnb': ['USDT', 'WBNB'],
   'monad-wmon-usdc': ['WMON', 'USDC'],
-  'monad-pancakeswap-v3-wmon-usdc-500': ['WMON', 'USDC'],
 }
 
 const copy = {
@@ -91,13 +89,13 @@ const copy = {
     title: 'Choose a risk check',
     intro: 'Tell us what you are considering. We will show the inputs and credit cost in Telegram before checking live data.',
     mode: 'Assessment only',
-    noWallet: 'No wallet connection or signing. Swap Guard can prepare unsigned calls; you review and sign only in your own wallet.',
+    noWallet: 'No wallet connection or signing. Telegram returns read-only assessments and signed evidence only.',
     lending: 'Lending',
     lendingSub: 'Check a what-if borrow against current protocol limits.',
     perp: 'Perpetuals',
     perpSub: 'Compare supported venues, leverage, oracle prices, funding, and market evidence.',
     swap: 'DEX swap',
-    swapSub: 'Check a live quote, slippage, price impact, and exact unsigned swap calls on reviewed routes.',
+    swapSub: 'Review a current quote and pool-price deviation for a reviewed route.',
     scenario: 'Scenario',
     protocol: 'Protocol',
     network: 'Network',
@@ -113,7 +111,6 @@ const copy = {
     side: 'Direction',
     route: 'Reviewed swap route',
     amount: 'Amount to swap',
-    recipient: 'Your wallet address (receives the swap)',
     direction: 'Swap direction',
     forward: 'First asset to second',
     reverse: 'Second asset to first',
@@ -137,7 +134,7 @@ const copy = {
     marketRefRequired: 'Enter the required market reference before continuing.',
     assetHint: 'Type an asset symbol or choose a common example. Availability is checked against the selected protocol live.',
     perpHint: 'The assessment checks caller-entered size and margin against supported venue and oracle evidence. It does not read your positions or submit orders.',
-    swapHint: 'Guard routes cap slippage at 0.5%, check live quote freshness and price impact, then return expiring unsigned calls. Check the recipient and every call in your wallet before signing.',
+    swapHint: 'The quote and risk evidence are for review only. This check does not model transaction-specific slippage or execution and does not prepare wallet calls.',
     disclaimer: 'The result is a read-only risk assessment, not a prediction, financial advice, or permission to trade.',
   },
   zh: {
@@ -145,13 +142,13 @@ const copy = {
     title: '选择风险评估',
     intro: '告诉我们你正在考虑的操作。读取实时数据前，机器人会先展示参数和积分费用。',
     mode: '仅评估',
-    noWallet: '不连接钱包、不代签。Swap Guard 可准备未签名调用；你只在自己的钱包里检查并签名。',
+    noWallet: '不连接钱包、不代签。Telegram 只返回只读评估和签名证据。',
     lending: '借贷',
     lendingSub: '按协议当前参数检查假设中的借款风险。',
     perp: '永续合约',
     perpSub: '比较支持的交易场所、杠杆、预言机价格、资金费率和市场数据。',
     swap: 'DEX 兑换',
-    swapSub: '检查实时报价、滑点、价格影响，并为已审核路线准备精确未签名兑换调用。',
+    swapSub: '查看已审核路线的实时报价和池价偏差。',
     scenario: '场景',
     protocol: '协议',
     network: '网络',
@@ -167,7 +164,6 @@ const copy = {
     side: '方向',
     route: '已审核兑换池',
     amount: '兑换数量',
-    recipient: '你的钱包地址（接收兑换资产）',
     direction: '兑换方向',
     forward: '池中第一种资产 → 第二种',
     reverse: '池中第二种资产 → 第一种',
@@ -191,7 +187,7 @@ const copy = {
     marketRefRequired: '请先填写该协议要求的市场标识。',
     assetHint: '输入资产代码，或从常见示例中选择。评估时会按所选协议实时校验资产是否可用。',
     perpHint: '评估会用你填写的仓位和保证金检查支持交易场所及预言机数据；不会读取你的持仓或提交订单。',
-    swapHint: 'Guard 路线将滑点上限设为 0.5%，检查实时报价有效期与价格影响，然后返回限时未签名调用。签名前请在钱包核对接收地址和每一笔调用。',
+    swapHint: '报价和风险证据仅供审核。本评估不模拟具体交易的滑点或执行，也不会准备钱包调用。',
     disclaimer: '结果是只读风险评估，不是预测、投资建议或交易许可。',
   },
 } as const
@@ -231,7 +227,6 @@ export function TelegramScenarioMiniAppPage() {
   const [profileId, setProfileId] = useState<(typeof DEX_ROUTES)[number][0]>(DEX_ROUTES[0][0])
   const [direction, setDirection] = useState<'token0-to-token1' | 'token1-to-token0'>('token0-to-token1')
   const [amountIn, setAmountIn] = useState('0.01')
-  const [recipient, setRecipient] = useState('')
   const [notice, setNotice] = useState('')
   const t = copy[language]
   const [token0, token1] = DEX_ASSETS[profileId]
@@ -290,12 +285,7 @@ export function TelegramScenarioMiniAppPage() {
         setNotice(t.amountHint)
         return
       }
-      const exactRoutes = new Set(['base-aerodrome-slipstream-weth-usdc-cl100', 'base-aerodrome-slipstream-usdc-usdt-cl1', 'base-pancakeswap-v3-usdc-usdt', 'bnb-pancakeswap-v3-usdt-usdc', 'bnb-pancakeswap-v3-usdt-wbnb', 'monad-pancakeswap-v3-wmon-usdc-500'])
-      if (exactRoutes.has(profileId) && !/^0x[a-fA-F0-9]{40}$/.test(recipient.trim())) {
-        setNotice(language === 'zh' ? '请输入有效的 EVM 钱包接收地址。' : 'Enter a valid EVM wallet address to receive the swap.')
-        return
-      }
-      payload = { scenario, input: { profileId, direction, amountIn, ...(exactRoutes.has(profileId) ? { recipient: recipient.trim() } : {}) } }
+      payload = { scenario, input: { profileId, direction, amountIn } }
     }
     miniApp.sendData(JSON.stringify({ type: 'insight_telegram_scenario_v1', ...payload }))
     setNotice(t.sent)
@@ -474,10 +464,6 @@ export function TelegramScenarioMiniAppPage() {
                   {t.amount} ({direction === 'token0-to-token1' ? token0 : token1})
                   <input inputMode="decimal" value={amountIn} onChange={(event) => setAmountIn(event.target.value)} />
                 </label>
-                {profileId !== 'base-weth-usdc' && profileId !== 'base-uniswap-v3-weth-usdc-500' && profileId !== 'monad-wmon-usdc' && <label>
-                  {t.recipient}
-                  <input value={recipient} onChange={(event) => setRecipient(event.target.value)} placeholder="0x…" autoComplete="off" />
-                </label>}
               </div>
             </>
           )}
