@@ -39,8 +39,21 @@ jobs:
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
 
-      - name: Regenerate core artifacts
-        run: npm run core:build
+      - name: Regenerate SDK and core artifacts
+        run: |
+          npm run sdk:build
+          npm run core:build
+
+      - name: Regenerate portable verifier fixture
+        run: node examples/402signal-eip3009-settlement-binding-v1/scripts/build.mjs
+
+      - name: Regenerate Cloudflare Worker types
+        run: npm exec -- wrangler types worker-configuration.d.ts
+
+      - name: Verify refreshed generated artifacts
+        run: |
+          npm run worker:types:check
+          npm run portable:check
 
       - name: Commit generated changes back to the pull request
         env:
