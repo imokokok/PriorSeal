@@ -27,13 +27,15 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ github.head_ref }}
-          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version-file: .node-version
           cache: npm
+
+      - name: Remove checkout credentials before package scripts
+        run: git config --local --unset-all http.https://github.com/.extraheader || true
 
       - name: Refresh the lockfile
         run: npm install --package-lock-only --no-audit --no-fund
