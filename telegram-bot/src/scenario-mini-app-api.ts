@@ -60,6 +60,7 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       ...(requiresMarketId ? ['marketId'] : []), ...(requiresMarketAddress ? ['marketAddress'] : []),
       ...(protocolId.startsWith('euler-v2-') && input.action === 'borrow' ? ['collateralVaultAddress'] : []),
       ...(requiresDolomite ? ['collateralMarketId', 'loanMarketId', 'accountNumber'] : [])]
+    if (typeof input.accountAddress === 'string') expectedKeys.push('accountAddress')
     if (
       !hasOnlyKeys(parsed, ['type', 'scenario', 'input']) ||
       !hasOnlyKeys(input, expectedKeys) ||
@@ -74,6 +75,7 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       !/^[A-Za-z][A-Za-z0-9.-]{0,15}$/.test(input.loanSymbol) ||
       !boundedAmount(input.collateralValueUsd) ||
       !boundedAmount(input.debtValueUsd, true) ||
+      (input.accountAddress !== undefined && (typeof input.accountAddress !== 'string' || !EVM_ADDRESS.test(input.accountAddress))) ||
       (requiresMarketId && (typeof input.marketId !== 'string' || !MORPHO_MARKET_ID.test(input.marketId))) ||
       (requiresMarketAddress && (typeof input.marketAddress !== 'string' || !EVM_ADDRESS.test(input.marketAddress))) ||
       (protocolId.startsWith('euler-v2-') && input.action === 'borrow' && (typeof input.collateralVaultAddress !== 'string' || !EVM_ADDRESS.test(input.collateralVaultAddress))) ||
@@ -84,9 +86,12 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
   }
 
   if (parsed.scenario === 'hyperliquid_perps') {
+    const expectedPerpKeys = ['protocolId', 'action', 'assetSymbol', 'marginAssetSymbol', 'sizeUsd', 'marginValueUsd',
+      ...(typeof input.accountAddress === 'string' ? ['accountAddress'] : [])]
     if (
       !hasOnlyKeys(parsed, ['type', 'scenario', 'input']) ||
-      !hasOnlyKeys(input, ['protocolId', 'action', 'assetSymbol', 'marginAssetSymbol', 'sizeUsd', 'marginValueUsd']) ||
+      !hasOnlyKeys(input, expectedPerpKeys) ||
+      (input.accountAddress !== undefined && (input.protocolId !== 'hyperliquid-perps-mainnet' || typeof input.accountAddress !== 'string' || !EVM_ADDRESS.test(input.accountAddress))) ||
       !['hyperliquid-perps-mainnet', 'synthetix-perps-v3-base', 'aster-perps-bnb-mainnet', 'perpl-perps-monad-mainnet', 'drift-v2-mainnet'].includes(String(input.protocolId)) ||
       !['open_long', 'open_short'].includes(String(input.action)) ||
       !/^[A-Z][A-Z0-9.-]{0,15}$/.test(String(input.assetSymbol)) ||

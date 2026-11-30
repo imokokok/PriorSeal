@@ -68,6 +68,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
+  const actual = Object.keys(value)
+  return actual.length === keys.length && actual.every((key) => keys.includes(key))
+}
+
 async function readBoundedText(request: Request, maxBytes: number): Promise<string | null> {
   const length = Number(request.headers.get('content-length'))
   if (Number.isFinite(length) && length > maxBytes) return null
@@ -301,14 +306,14 @@ function scenarioInputSummary(scenario: string, request: Record<string, unknown>
       : typeof input.marketAddress === 'string' ? `；市场地址：${input.marketAddress}${typeof input.collateralVaultAddress === 'string' ? `；抵押金库：${input.collateralVaultAddress}` : ''}`
         : input.protocolId === 'dolomite-arbitrum' ? `；抵押市场：${String(input.collateralMarketId)}；借款市场：${String(input.loanMarketId)}；账户：${String(input.accountNumber)}` : ''
     return locale === 'zh'
-      ? `网络：${chain}；协议：${protocol}；操作：${input.action === 'supply' ? '存入' : '借款'}；抵押：${String(input.collateralSymbol)}；借款资产：${String(input.loanSymbol)}；操作后抵押价值：$${String(input.collateralValueUsd)}；总债务：$${String(input.debtValueUsd)}${referenceZh}`
-      : `Network: ${chain}; protocol: ${protocol}; action: ${String(input.action)}; collateral: ${String(input.collateralSymbol)}; borrow asset: ${String(input.loanSymbol)}; post-action collateral: $${String(input.collateralValueUsd)}; total debt: $${String(input.debtValueUsd)}${reference}`
+      ? `网络：${chain}；协议：${protocol}；操作：${input.action === 'supply' ? '存入' : '借款'}；抵押：${String(input.collateralSymbol)}；借款资产：${String(input.loanSymbol)}；操作后抵押价值：$${String(input.collateralValueUsd)}；总债务：$${String(input.debtValueUsd)}${typeof input.accountAddress === 'string' ? '；公开地址：用于本次一次性读取' : ''}${referenceZh}`
+      : `Network: ${chain}; protocol: ${protocol}; action: ${String(input.action)}; collateral: ${String(input.collateralSymbol)}; borrow asset: ${String(input.loanSymbol)}; post-action collateral: $${String(input.collateralValueUsd)}; total debt: $${String(input.debtValueUsd)}${typeof input.accountAddress === 'string' ? '; public address: one-time read' : ''}${reference}`
   }
   if (scenario === 'hyperliquid_perps') {
     const leverage = typeof input.sizeUsd === 'number' && typeof input.marginValueUsd === 'number' && input.marginValueUsd > 0 ? (input.sizeUsd / input.marginValueUsd).toFixed(2) : '—'
     return locale === 'zh'
-      ? `市场：${String(input.assetSymbol)} 永续；方向：${input.action === 'open_short' ? '做空' : '做多'}；名义仓位：$${String(input.sizeUsd)}；保证金：$${String(input.marginValueUsd)}；估算杠杆：${leverage}×`
-      : `Market: ${String(input.assetSymbol)} perpetual; direction: ${input.action === 'open_short' ? 'short' : 'long'}; notional: $${String(input.sizeUsd)}; margin: $${String(input.marginValueUsd)}; estimated leverage: ${leverage}×`
+      ? `市场：${String(input.assetSymbol)} 永续；方向：${input.action === 'open_short' ? '做空' : '做多'}；名义仓位：$${String(input.sizeUsd)}；保证金：$${String(input.marginValueUsd)}；估算杠杆：${leverage}×${typeof input.accountAddress === 'string' ? '；Hyperliquid 公开地址：用于本次一次性读取' : ''}`
+      : `Market: ${String(input.assetSymbol)} perpetual; direction: ${input.action === 'open_short' ? 'short' : 'long'}; notional: $${String(input.sizeUsd)}; margin: $${String(input.marginValueUsd)}; estimated leverage: ${leverage}×${typeof input.accountAddress === 'string' ? '; Hyperliquid public address: one-time read' : ''}`
   }
   const routeNames: Record<string, string> = {
     'base-aerodrome-slipstream-weth-usdc-cl100': 'Base · Aerodrome · WETH / USDC',
@@ -700,8 +705,64 @@ function canonicalJson(value: unknown): string {
 }
 
 function normalizedScenarioRequest(request: Record<string, unknown>): Record<string, unknown> {
-  if (request.scenario !== 'base_lending' || !isRecord(request.input) || request.input.chainId !== undefined) return request
-  return { ...request, input: { ...request.input, chainId: 8453 } }
+  if (!isRecord(request.input)) return request
+  const input = { ...request.input }
+  if (typeof input.accountAddress === 'string') {
+    input.accountAddressHash = keccak256(toBytes(input.accountAddress.toLowerCase()))
+    delete input.accountAddress
+  }
+  if (request.scenario === 'base_lending' && input.chainId === undefined) input.chainId = 8453
+  return { ...request, input }
+}
+
+function isVerifiedScenarioEvidenceContract(value: unknown, request: Record<string, unknown>): boolean {
+  if (!isRecord(value) || !hasExactKeys(value, ['schema', 'version', 'requestHash', 'request', 'evaluatedAt', 'inputSources', 'observations', 'accountState', 'transactionAuthority']) ||
+      value.schema !== 'insight.telegram-assessment-evidence.v2' || value.version !== 2 ||
+      value.transactionAuthority !== 'none' || !['not_read', 'public_read', 'unavailable'].includes(String(value.accountState)) ||
+      typeof value.requestHash !== 'string' || !/^0x[\da-f]{64}$/i.test(value.requestHash) ||
+      !isRecord(value.request) || canonicalJson(value.request) !== canonicalJson(request) ||
+      value.requestHash.toLowerCase() !== keccak256(toBytes(canonicalJson(value.request))).toLowerCase() ||
+      typeof value.evaluatedAt !== 'string' || !Number.isFinite(Date.parse(value.evaluatedAt)) ||
+      !Array.isArray(value.inputSources) || value.inputSources.length < 1 || value.inputSources.length > 32 ||
+      !Array.isArray(value.observations) || value.observations.length < 1 || value.observations.length > 24) return false
+  const validKinds = new Set(['user_declared', 'user_selected', 'reviewed_configuration'])
+  if (!value.inputSources.every((item) => isRecord(item) && hasExactKeys(item, ['path', 'kind']) && typeof item.path === 'string' && item.path.length > 0 &&
+      item.path.length <= 120 && validKinds.has(String(item.kind)))) return false
+  const observationKinds = new Set(['protocol_parameters', 'oracle_assessment', 'venue_market', 'onchain_quote', 'account_state'])
+  const observationsValid = value.observations.every((item) => {
+    if (!isRecord(item) || !hasExactKeys(item, ['kind', 'provider', 'status', 'retrievedAt', 'observedAt', 'freshnessSeconds', 'chain', 'attestation']) ||
+        !observationKinds.has(String(item.kind)) || typeof item.provider !== 'string' ||
+        item.provider.length < 1 || item.provider.length > 100 || !['observed', 'unavailable'].includes(String(item.status)) ||
+        typeof item.retrievedAt !== 'string' || !Number.isFinite(Date.parse(item.retrievedAt)) ||
+        !(item.observedAt === null || (typeof item.observedAt === 'string' && Number.isFinite(Date.parse(item.observedAt)))) ||
+        !(item.freshnessSeconds === null || (typeof item.freshnessSeconds === 'number' && Number.isFinite(item.freshnessSeconds) && item.freshnessSeconds >= 0))) return false
+    if (item.chain !== null && (!isRecord(item.chain) || !hasExactKeys(item.chain, ['chainId', 'blockNumber', 'blockHash', 'readWindow']) || !Number.isSafeInteger(item.chain.chainId) ||
+        (item.chain.blockNumber !== null && (typeof item.chain.blockNumber !== 'string' || !/^(0|[1-9][0-9]*)$/.test(item.chain.blockNumber))) ||
+        (item.chain.blockHash !== null && (typeof item.chain.blockHash !== 'string' || !/^0x[\da-f]{64}$/i.test(item.chain.blockHash))) ||
+        !(item.chain.readWindow === null || (isRecord(item.chain.readWindow) && hasExactKeys(item.chain.readWindow, ['startBlock', 'endBlock']) &&
+          (item.chain.readWindow.startBlock === null || (typeof item.chain.readWindow.startBlock === 'string' && /^(0|[1-9][0-9]*)$/.test(item.chain.readWindow.startBlock))) &&
+          (item.chain.readWindow.endBlock === null || (typeof item.chain.readWindow.endBlock === 'string' && /^(0|[1-9][0-9]*)$/.test(item.chain.readWindow.endBlock))))))) return false
+    if (item.attestation !== null && (!isRecord(item.attestation) || !hasExactKeys(item.attestation, ['uid', 'attester']) || typeof item.attestation.uid !== 'string' ||
+        typeof item.attestation.attester !== 'string')) return false
+    return true
+  })
+  if (!observationsValid) return false
+  const accountRows = value.observations.filter((item) => isRecord(item) && item.kind === 'account_state')
+  if (value.accountState === 'not_read') return accountRows.length === 0
+  if (accountRows.length !== 1) return false
+  return isRecord(accountRows[0]) && accountRows[0].status === (value.accountState === 'public_read' ? 'observed' : 'unavailable')
+}
+
+function scenarioEvidenceSummary(value: unknown, locale: 'en' | 'zh'): string | null {
+  if (!isRecord(value) || !Array.isArray(value.observations)) return null
+  const rows = value.observations.filter(isRecord).slice(0, 6).map((source) => {
+    const provider = typeof source.provider === 'string' ? safeField(source.provider, 48) : 'unknown'
+    const age = typeof source.freshnessSeconds === 'number' && Number.isFinite(source.freshnessSeconds)
+      ? `${Math.ceil(source.freshnessSeconds)}s`
+      : locale === 'zh' ? '时效未报告' : 'age unavailable'
+    return `${provider} (${source.status === 'unavailable' ? (locale === 'zh' ? '不可用' : 'unavailable') : age})`
+  })
+  return rows.length ? `${locale === 'zh' ? '数据来源 / 时效' : 'Data sources / age'}: ${rows.join('; ')}` : null
 }
 
 async function assessLinkedScenario(env: Env, telegramUserId: number, updateId: number, request: Record<string, unknown>, locale: 'en' | 'zh'): Promise<{ text: string; evidence: Record<string, unknown> }> {
@@ -727,11 +788,14 @@ async function assessLinkedScenario(env: Env, telegramUserId: number, updateId: 
       : request.scenario === 'dex_swap'
         ? 'insight.telegram-dex-readonly-assessment.v1'
         : null
-  if (!data || decision.schema !== 'insight.telegram-scenario-assessment.v1' || decision.scenario !== request.scenario ||
+  if (!data || !['insight.telegram-scenario-assessment.v1', 'insight.telegram-scenario-assessment.v2'].includes(String(decision.schema)) || decision.scenario !== request.scenario ||
       !expectedAssessmentSchema || decision.assessment.schema !== expectedAssessmentSchema ||
       !isRecord(decision.assessment.scope) || decision.assessment.scope.transactionAuthority !== 'none' ||
       canonicalJson(decision.assessment.request) !== canonicalJson(normalizedScenarioRequest(request)) ||
-      attestation.type !== 'TelegramScenarioAssessment' || data.scenario !== decision.scenario || data.schemaVersion !== 1 ||
+      attestation.type !== 'TelegramScenarioAssessment' || data.scenario !== decision.scenario ||
+      ![1, 2].includes(Number(data.schemaVersion)) ||
+      (String(decision.schema).endsWith('.v2') !== (Number(data.schemaVersion) === 2)) ||
+      (data.schemaVersion === 2 && !isVerifiedScenarioEvidenceContract(decision.assessment.evidenceContract, normalizedScenarioRequest(request))) ||
       !Number.isSafeInteger(data.issuedAt) || !Number.isSafeInteger(data.validUntil) || (data.validUntil as number) <= (data.issuedAt as number) || (data.validUntil as number) - (data.issuedAt as number) > 30 * 86_400 ||
       !Number.isSafeInteger(data.verdict) || !/^0x[\da-f]{64}$/i.test(String(data.assessmentHash)) ||
       typeof attestation.attester !== 'string' || typeof attestation.signature !== 'string' || typeof attestation.uid !== 'string') throw new Error('SCENARIO_ATTESTATION_INVALID')
@@ -749,7 +813,7 @@ async function assessLinkedScenario(env: Env, telegramUserId: number, updateId: 
       revoked.some(item => isRecord(item) && item.key_id === key.key_id) ||
       (typeof key.validFrom === 'string' && Date.parse(key.validFrom) > (data.issuedAt as number) * 1000) ||
       (typeof key.validUntil === 'string' && Date.parse(key.validUntil) < (data.issuedAt as number) * 1000)) throw new Error('SCENARIO_ATTESTER_UNTRUSTED')
-  const message = { assessmentHash: String(data.assessmentHash) as `0x${string}`, scenario: String(data.scenario), verdict: Number(data.verdict), issuedAt: BigInt(Number(data.issuedAt)), validUntil: BigInt(Number(data.validUntil)), schemaVersion: 1n }
+  const message = { assessmentHash: String(data.assessmentHash) as `0x${string}`, scenario: String(data.scenario), verdict: Number(data.verdict), issuedAt: BigInt(Number(data.issuedAt)), validUntil: BigInt(Number(data.validUntil)), schemaVersion: BigInt(Number(data.schemaVersion)) }
   const typedData = { domain: TELEGRAM_SCENARIO_DOMAIN, types: TELEGRAM_SCENARIO_TYPES, primaryType: 'TelegramScenarioAssessment' as const, message }
   if (canonicalJson(attestation.eip712) !== canonicalJson({ domain: TELEGRAM_SCENARIO_DOMAIN, types: TELEGRAM_SCENARIO_TYPES, primaryType: 'TelegramScenarioAssessment' }) ||
       hashTypedData(typedData).toLowerCase() !== attestation.uid.toLowerCase() || !(await verifyTypedData({ ...typedData, address: attestation.attester as `0x${string}`, signature: attestation.signature as `0x${string}` }))) throw new Error('SCENARIO_SIGNATURE_INVALID')
@@ -771,6 +835,43 @@ async function assessLinkedScenario(env: Env, telegramUserId: number, updateId: 
   const scope = isRecord(decision.assessment.scope) ? decision.assessment.scope : null
   const market = isRecord(decision.assessment.market) ? decision.assessment.market : null
   const projected = isRecord(decision.assessment.projected) ? decision.assessment.projected : null
+  const evidenceContract = isRecord(decision.assessment.evidenceContract) ? decision.assessment.evidenceContract : null
+  const accountRead = isRecord(decision.assessment.accountRead) ? decision.assessment.accountRead : null
+  const expectedAddressHash = isRecord(request.input) && typeof request.input.accountAddress === 'string'
+    ? keccak256(toBytes(request.input.accountAddress.toLowerCase())).toLowerCase()
+    : null
+  if ((expectedAddressHash !== null && accountRead?.addressHash !== expectedAddressHash) ||
+      (expectedAddressHash === null && accountRead !== null)) throw new Error('SCENARIO_ACCOUNT_BINDING_INVALID')
+  const accountLines: string[] = []
+  if (accountRead?.status === 'observed') {
+    for (const [key, label] of [['collaterals', locale === 'zh' ? '已读抵押' : 'Read collateral'], ['borrows', locale === 'zh' ? '已读借款' : 'Read debt'], ['positions', locale === 'zh' ? '已读永续仓位' : 'Read perp positions']] as const) {
+      const rows = Array.isArray(accountRead[key]) ? accountRead[key].filter(isRecord).slice(0, 3) : []
+      if (!rows.length) continue
+      const values = rows.map((row) => {
+        const symbol = typeof row.symbol === 'string' ? row.symbol : typeof row.asset === 'string' ? row.asset : 'asset'
+        const amount = typeof row.amount === 'number' && Number.isFinite(row.amount) ? row.amount.toPrecision(5)
+          : typeof row.size === 'number' && Number.isFinite(row.size) ? row.size.toPrecision(5) : null
+        const usd = typeof row.valueUsd === 'number' && Number.isFinite(row.valueUsd) ? ` · $${row.valueUsd.toFixed(2)}`
+          : typeof row.positionValueUsd === 'number' && Number.isFinite(row.positionValueUsd) ? ` · $${row.positionValueUsd.toFixed(2)}` : ''
+        return `${safeField(symbol, 32)}${amount ? ` ${amount}` : ''}${usd}`
+      })
+      accountLines.push(`${label}: ${values.join(', ')}`)
+    }
+    if (!accountLines.length) accountLines.push(locale === 'zh' ? '公开账户读取成功；未发现开放仓位。' : 'Public account read succeeded; no open positions were returned.')
+  }
+  const sourceRows = evidenceContract && Array.isArray(evidenceContract.observations)
+    ? evidenceContract.observations.filter(isRecord).slice(0, 6)
+    : []
+  const sourceSummary = sourceRows.map((source) => {
+    const provider = typeof source.provider === 'string' ? safeField(source.provider, 48) : 'unknown'
+    const freshness = typeof source.freshnessSeconds === 'number' && Number.isFinite(source.freshnessSeconds)
+      ? `${Math.ceil(source.freshnessSeconds)}s`
+      : null
+    const status = source.status === 'unavailable'
+      ? (locale === 'zh' ? '不可用' : 'unavailable')
+      : freshness ?? (locale === 'zh' ? '时效未报告' : 'age unavailable')
+    return `${provider} (${status})`
+  })
   const exactInput = market && isRecord(market.exactInput) ? market.exactInput : null
   const routeLabel = market && typeof market.market === 'string' ? market.market : null
   const assetPair = market && typeof market.sourceAsset === 'string' && typeof market.destinationAsset === 'string'
@@ -788,6 +889,15 @@ async function assessLinkedScenario(env: Env, telegramUserId: number, updateId: 
       ? [`${locale === 'zh' ? '报价比例' : 'Quote rate'}: 1 ${assetPair.split(' → ')[0]} ≈ ${exactInput.effectiveDestinationPerSource.toPrecision(6)} ${assetPair.split(' → ')[1]}`] : []),
     `${locale === 'zh' ? '评估' : 'Verdict'}: ${verdictLabel}`,
     `${locale === 'zh' ? '评估时间' : 'Assessment time'}: ${String(decision.assessment.evaluatedAt ?? 'n/a')}`,
+    ...(sourceSummary.length ? [`${locale === 'zh' ? '数据来源 / 时效' : 'Data sources / age'}: ${sourceSummary.join('; ')}`] : []),
+    ...accountLines,
+    ...(evidenceContract?.accountState === 'not_read'
+      ? [locale === 'zh' ? '账户仓位：未读取；评估中的金额按用户填写值处理。' : 'Account positions: not read; assessment amounts are caller-declared.']
+      : evidenceContract?.accountState === 'unavailable'
+        ? [locale === 'zh' ? '账户仓位：本次读取不可用；评估仍按用户填写值处理。' : 'Account positions: read unavailable; assessment still uses caller-declared values.']
+        : evidenceContract?.accountState === 'public_read'
+          ? [locale === 'zh' ? '账户仓位：通过公开接口临时读取，本次完成后不保存。' : 'Account positions: read once from a public source and not retained by this assessment.']
+          : []),
     ...(notes.length ? [`${locale === 'zh' ? '判断依据' : 'Review notes'}: ${notes.join('; ')}`] : []),
     ...(limitations.length ? [`${locale === 'zh' ? '范围限制' : 'Scope limits'}: ${limitations.join('; ')}`] : []),
     `${locale === 'zh' ? '评估签名有效至' : 'Assessment attestation valid through'}: ${new Date(Number(data.validUntil) * 1000).toISOString()}`,
@@ -944,7 +1054,11 @@ async function checkKalshiGuard(
   if (!isRecord(registry)) throw new Error('KEY_REGISTRY_INVALID')
   const decision = isRecord(response) && 'decision' in response ? response.decision : response
   const verified = await verifyInsightKalshiGuardDecision(decision, { marketTicker: ticker, action }, registry as KeyRegistry)
-  const guard = verified.guard
+  const guard = verified.guard as typeof verified.guard & { evidenceContract?: unknown }
+  if (!isVerifiedScenarioEvidenceContract(guard.evidenceContract, {
+    scenario: 'kalshi',
+    input: { protocolId: 'kalshi-prediction-mainnet', marketTicker: ticker, action },
+  })) throw new Error('SCENARIO_EVIDENCE_INVALID')
   const quotes = isRecord(guard.quotes) ? guard.quotes : {}
   const market = isRecord(guard.market) ? guard.market : {}
   const fees = isRecord(guard.fees) ? guard.fees : {}
@@ -969,6 +1083,7 @@ async function checkKalshiGuard(
   const evaluatedAt = typeof guard.evaluatedAt === 'string' && Number.isFinite(Date.parse(guard.evaluatedAt))
     ? new Date(guard.evaluatedAt).toISOString()
     : 'n/a'
+  const evidenceLine = scenarioEvidenceSummary(guard.evidenceContract, locale)
   const report = locale === 'zh'
     ? [
       'Kalshi 只读市场评估',
@@ -980,6 +1095,7 @@ async function checkKalshiGuard(
       '市场状态：' + safeField(market.status) + ' · 收盘：' + close,
       '规则说明：' + (rulesPresent ? '可用' : '缺失') + ' · 费用类型：' + safeField(feeText),
       '检查：' + counts.pass + ' 通过，' + counts.caution + ' 提示，' + counts.block + ' 阻止 · 评估时间：' + evaluatedAt,
+      ...(evidenceLine ? [evidenceLine] : []),
       ...(reasons.length ? ['注意：' + reasons.join('；')] : []),
       'Insight 签名和可信密钥已验证 · 交易权限：无',
       '报价来自 Kalshi。结算信息由其 API 声明，未独立核算；这不是预测或交易建议，也不会下单。',
@@ -994,6 +1110,7 @@ async function checkKalshiGuard(
       'Market: ' + safeField(market.status) + ' · close: ' + close,
       'Rules: ' + (rulesPresent ? 'available' : 'missing') + ' · fee type: ' + safeField(feeText),
       'Checks: ' + counts.pass + ' pass, ' + counts.caution + ' caution, ' + counts.block + ' block · assessed: ' + evaluatedAt,
+      ...(evidenceLine ? [evidenceLine] : []),
       ...(reasons.length ? ['Notes: ' + reasons.join('; ')] : []),
       'Insight signature and trusted key verified · transaction authority: none',
       'Kalshi supplies the quote and API-declared settlement metadata; settlement is not independently verified. No forecast, recommendation, or order is produced.',
@@ -1119,6 +1236,10 @@ async function checkMarket(
   if (!guard || guard.market === null || !isRecord(guard.market) || guard.market.marketSlug !== slug || guard.action !== action) {
     throw new Error('ATTESTED_RESULT_MISMATCH')
   }
+  if (!isVerifiedScenarioEvidenceContract(guard.evidenceContract, {
+    scenario: 'polymarket_binary',
+    input: { protocolId: PROTOCOL_ID, action, marketSlug: slug },
+  })) throw new Error('SCENARIO_EVIDENCE_INVALID')
   if (reference) {
     const quotes = isRecord(guard.quotes) ? guard.quotes : null
     const assessedPrice = quotes && typeof quotes.chosenSidePrice === 'number' ? quotes.chosenSidePrice : Number.NaN
@@ -1127,7 +1248,8 @@ async function checkMarket(
   const billingText = isRecord(response) && typeof response.chargedCredits === 'number'
     ? locale === 'zh' ? `\n本次扣除 Insight 积分：${response.chargedCredits}` : `\nInsight credits charged: ${response.chargedCredits}`
     : ''
-  return `${buildSummary(slug, action, guard, locale)}${billingText}`
+  const sourceLine = scenarioEvidenceSummary(guard.evidenceContract, locale)
+  return `${buildSummary(slug, action, guard, locale)}${sourceLine ? `\n${sourceLine}` : ''}${billingText}`
 }
 
 async function checkPolymarketOutcome(
@@ -1168,6 +1290,10 @@ async function checkPolymarketOutcome(
   if (!assessment || !market || !selectedOutcome || market.id !== marketId || selectedOutcome.name !== outcome) {
     throw new Error('ATTESTED_RESULT_MISMATCH')
   }
+  if (!isVerifiedScenarioEvidenceContract(assessment.evidenceContract, {
+    scenario: 'polymarket_market',
+    input: { marketId, outcome },
+  })) throw new Error('SCENARIO_EVIDENCE_INVALID')
   const probability = typeof selectedOutcome.probability === 'number' && Number.isFinite(selectedOutcome.probability)
     ? selectedOutcome.probability
     : Number.NaN
@@ -1182,9 +1308,10 @@ async function checkPolymarketOutcome(
   const verdict = ['ALLOW', 'CAUTION', 'BLOCK'].includes(String(assessment.verdict)) ? String(assessment.verdict) : 'UNKNOWN'
   const price = Number.isFinite(probability) ? `${(probability * 100).toFixed(1)}%` : 'unavailable'
   const question = safeField(market.question, 240)
+  const sourceLine = scenarioEvidenceSummary(assessment.evidenceContract, locale)
   const details = locale === 'zh'
-    ? [`Polymarket 市场评估`, `问题：${question}`, `市场 ID：${marketId}`, `选择：${outcome}`, `风险判定：${verdict} · 场所概率：${price}`, `检查：${counts.pass} 通过 · ${counts.caution} 提示 · ${counts.block} 阻止`, `市场状态：${market.active === true && market.closed === false ? '开放' : '未开放或状态未知'}`, `有效期至：${String(verified.validUntil ?? '未知')}`, '可信签名已验证。此结果不是预测、交易建议或交易授权。']
-    : [`Polymarket market assessment`, `Question: ${question}`, `Market ID: ${marketId}`, `Outcome: ${outcome}`, `Risk verdict: ${verdict} · venue probability: ${price}`, `Checks: ${counts.pass} pass · ${counts.caution} caution · ${counts.block} block`, `Market status: ${market.active === true && market.closed === false ? 'open' : 'not open or unknown'}`, `Valid until: ${String(verified.validUntil ?? 'unknown')}`, 'Trusted signature verified. This is not a forecast, trade recommendation, or transaction authorization.']
+    ? [`Polymarket 市场评估`, `问题：${question}`, `市场 ID：${marketId}`, `选择：${outcome}`, `风险判定：${verdict} · 场所概率：${price}`, `检查：${counts.pass} 通过 · ${counts.caution} 提示 · ${counts.block} 阻止`, `市场状态：${market.active === true && market.closed === false ? '开放' : '未开放或状态未知'}`, ...(sourceLine ? [sourceLine] : []), `有效期至：${String(verified.validUntil ?? '未知')}`, '可信签名已验证。此结果不是预测、交易建议或交易授权。']
+    : [`Polymarket market assessment`, `Question: ${question}`, `Market ID: ${marketId}`, `Outcome: ${outcome}`, `Risk verdict: ${verdict} · venue probability: ${price}`, `Checks: ${counts.pass} pass · ${counts.caution} caution · ${counts.block} block`, `Market status: ${market.active === true && market.closed === false ? 'open' : 'not open or unknown'}`, ...(sourceLine ? [sourceLine] : []), `Valid until: ${String(verified.validUntil ?? 'unknown')}`, 'Trusted signature verified. This is not a forecast, trade recommendation, or transaction authorization.']
   const billingText = isRecord(response) && typeof response.chargedCredits === 'number'
     ? locale === 'zh' ? `本次扣除 Insight 积分：${response.chargedCredits}` : `Insight credits charged: ${response.chargedCredits}`
     : ''
@@ -1709,12 +1836,14 @@ export default {
             const tokenBytes = crypto.getRandomValues(new Uint8Array(12))
             const token = Array.from(tokenBytes, byte => byte.toString(16).padStart(2, '0')).join('')
             const now = Math.floor(Date.now() / 1000)
-            object.createScenarioQuote(token, message.chat.id, scenarioCommand.scenario, JSON.stringify(scenarioCommand.request), cost, now + 7 * 86_400, now)
+            const containsAccountAddress = isRecord(scenarioCommand.request.input) && typeof scenarioCommand.request.input.accountAddress === 'string'
+            const quoteTtl = containsAccountAddress ? 10 * 60 : 7 * 86_400
+            await object.createScenarioQuote(token, message.chat.id, scenarioCommand.scenario, JSON.stringify(scenarioCommand.request), cost, now + quoteTtl, now)
             const scenarioName = scenarioCommand.scenario === 'base_lending' ? (locale === 'zh' ? '多链借贷' : 'Multichain lending') : scenarioCommand.scenario === 'hyperliquid_perps' ? (locale === 'zh' ? 'Hyperliquid 永续' : 'Hyperliquid perps') : 'DEX swap'
             const inputSummary = scenarioInputSummary(scenarioCommand.scenario, scenarioCommand.request, locale)
             reply = locale === 'zh'
-              ? `请核对你的参数：\n${inputSummary}\n\n确认进行 ${scenarioName} 只读评估？费用 ${cost} 积分；当前可用余额 ${account.balance! - account.frozen!}。仅在成功生成可信结果后扣费。点击确认后才读取最新数据；确认按钮 7 天后过期。机器人不会读取钱包、签名、创建授权或提交交易。`
-              : `Review your inputs:\n${inputSummary}\n\nConfirm the ${scenarioName} read-only assessment? Cost: ${cost} credits; available: ${account.balance! - account.frozen!}. Credits are charged only after a trusted result is produced. Current data is fetched after confirmation; this button expires in 7 days. The bot will not read a wallet, sign, authorize, or submit transactions.`
+              ? `请核对你的参数：\n${inputSummary}\n\n确认进行 ${scenarioName} 只读评估？费用 ${cost} 积分；当前可用余额 ${account.balance! - account.frozen!}。仅在成功生成可信结果后扣费。点击确认后才读取最新数据；${containsAccountAddress ? '含公开地址的一次性确认信息最多保留 10 分钟，确认使用后立即删除；' : '确认按钮 7 天后过期；'}机器人不会连接钱包、签名、创建授权或提交交易。`
+              : `Review your inputs:\n${inputSummary}\n\nConfirm the ${scenarioName} read-only assessment? Cost: ${cost} credits; available: ${account.balance! - account.frozen!}. Credits are charged only after a trusted result is produced. Current data is fetched after confirmation; ${containsAccountAddress ? 'the one-time public-address confirmation is held privately for up to 10 minutes and deleted when used; ' : 'this button expires in 7 days. '}The bot will not connect to a wallet, sign, authorize, or submit transactions.`
             replyMarkup = { inline_keyboard: [[{ text: locale === 'zh' ? '确认并评估' : 'Confirm assessment', callback_data: `scenario-confirm:${token}` }], [{ text: locale === 'zh' ? '取消' : 'Cancel', callback_data: 'menu:cancel' }]] }
           }
         } catch { reply = locale === 'zh' ? '账户、价格或余额暂时无法核验；没有评估，请稍后重试。' : 'Account, price, or balance could not be verified. No assessment was requested; retry later.' }

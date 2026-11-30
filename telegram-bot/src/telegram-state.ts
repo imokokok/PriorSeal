@@ -115,7 +115,7 @@ export class TelegramBotState extends DurableObject<Env> {
         PRIMARY KEY(month, update_id)
       )`)
       const nextExpiry = ctx.storage.sql.exec<{ expires_at: number }>(
-        'SELECT MIN(expires_at) AS expires_at FROM source_evidence',
+        'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes)',
       ).toArray()[0]?.expires_at
       if (typeof nextExpiry === 'number') await ctx.storage.setAlarm(nextExpiry * 1000)
     })
@@ -205,7 +205,7 @@ export class TelegramBotState extends DurableObject<Env> {
       'DELETE FROM source_evidence WHERE update_id IN (SELECT update_id FROM source_evidence ORDER BY recorded_at DESC LIMIT -1 OFFSET ?)',
       MAX_SOURCE_EVIDENCE_RECORDS,
     )
-    await this.scheduleEvidenceExpiry()
+    await this.scheduleExpiryAlarm()
   }
 
   async getSourceEvidence(updateId: number, now: number): Promise<{
@@ -227,7 +227,7 @@ export class TelegramBotState extends DurableObject<Env> {
     if (!row) return null
     if (row.expires_at <= now) {
       sql.exec('DELETE FROM source_evidence WHERE update_id = ?', updateId)
-      await this.scheduleEvidenceExpiry()
+      await this.scheduleExpiryAlarm()
       return null
     }
     return {
@@ -241,12 +241,13 @@ export class TelegramBotState extends DurableObject<Env> {
   async alarm(): Promise<void> {
     const now = Math.floor(Date.now() / 1000)
     this.ctx.storage.sql.exec('DELETE FROM source_evidence WHERE expires_at <= ?', now)
-    await this.scheduleEvidenceExpiry()
+    this.ctx.storage.sql.exec('DELETE FROM scenario_quotes WHERE expires_at <= ?', now)
+    await this.scheduleExpiryAlarm()
   }
 
-  private async scheduleEvidenceExpiry(): Promise<void> {
+  private async scheduleExpiryAlarm(): Promise<void> {
     const nextExpiry = this.ctx.storage.sql.exec<{ expires_at: number }>(
-      'SELECT MIN(expires_at) AS expires_at FROM source_evidence',
+      'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes)',
     ).toArray()[0]?.expires_at
     if (typeof nextExpiry === 'number') await this.ctx.storage.setAlarm(nextExpiry * 1000)
     else await this.ctx.storage.deleteAlarm()
@@ -494,7 +495,7 @@ export class TelegramBotState extends DurableObject<Env> {
     return option as EventMarketOption
   }
 
-  createScenarioQuote(token: string, telegramUserId: number, scenario: string, requestJson: string, cost: number, expiresAt: number, now: number): void {
+  async createScenarioQuote(token: string, telegramUserId: number, scenario: string, requestJson: string, cost: number, expiresAt: number, now: number): Promise<void> {
     if (!/^[a-f0-9]{24}$/.test(token) || !Number.isSafeInteger(telegramUserId) || telegramUserId <= 0 ||
         !['base_lending', 'hyperliquid_perps', 'dex_swap'].includes(scenario) || new TextEncoder().encode(requestJson).byteLength > 4096 ||
         !Number.isSafeInteger(cost) || cost <= 0 || !Number.isSafeInteger(now) || !Number.isSafeInteger(expiresAt) ||
@@ -504,6 +505,7 @@ export class TelegramBotState extends DurableObject<Env> {
     const sql = this.ctx.storage.sql
     sql.exec('DELETE FROM scenario_quotes WHERE expires_at <= ?', now)
     sql.exec('INSERT INTO scenario_quotes(token, telegram_user_id, scenario, request_json, quoted_cost, expires_at) VALUES (?, ?, ?, ?, ?, ?)', token, String(telegramUserId), scenario, requestJson, cost, expiresAt)
+    await this.scheduleExpiryAlarm()
   }
 
   consumeScenarioQuote(token: string, telegramUserId: number, now: number): { scenario: string; request: Record<string, unknown>; cost: number } | null {
@@ -515,7 +517,7 @@ export class TelegramBotState extends DurableObject<Env> {
     let request: unknown
     try { request = JSON.parse(row.request_json) } catch { return null }
     if (!request || typeof request !== 'object' || Array.isArray(request)) return null
-    sql.exec('UPDATE scenario_quotes SET consumed = 1 WHERE token = ? AND consumed = 0', token)
+    sql.exec('DELETE FROM scenario_quotes WHERE token = ? AND consumed = 0', token)
     return { scenario: row.scenario, request: request as Record<string, unknown>, cost: row.quoted_cost }
   }
 
