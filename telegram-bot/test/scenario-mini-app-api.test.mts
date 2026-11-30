@@ -37,7 +37,6 @@ test('Telegram Mini App accepts reviewed lending, perp, and DEX inputs', () => {
     'bnb-pancakeswap-v3-usdt-usdc',
     'bnb-pancakeswap-v3-usdt-wbnb',
     'monad-wmon-usdc',
-    'monad-pancakeswap-v3-wmon-usdc-500',
   ]) {
     const payload = parseScenarioMiniAppData(envelope('dex_swap', {
       profileId, direction: 'token0-to-token1', amountIn: '0.01',
@@ -61,22 +60,17 @@ test('Telegram Mini App accepts supported multichain lending and market referenc
   assert.equal(parseScenarioMiniAppData(envelope('base_lending', { ...base, chainId: 8453, protocolId: 'fluid-vault-t1-base', marketAddress: `0x${'1'.repeat(40)}`, action: 'borrow' })), null)
 })
 
-test('Telegram Mini App rejects unknown fields, profiles, values, and oversized payloads', () => {
+test('Telegram Mini App rejects unknown and transaction-specific fields, profiles, invalid values, and oversized payloads', () => {
   const validInput = { profileId: 'base-weth-usdc', direction: 'token0-to-token1', amountIn: '0.01' }
   assert.equal(parseScenarioMiniAppData('{'), null)
   assert.equal(parseScenarioMiniAppData('x'.repeat(4_097)), null)
   assert.equal(parseScenarioMiniAppData(envelope('dex_swap', { ...validInput, recipient: '0x1111111111111111111111111111111111111111' })), null)
   assert.equal(parseScenarioMiniAppData(envelope('dex_swap', {
     profileId: 'monad-pancakeswap-v3-wmon-usdc-500', direction: 'token0-to-token1', amountIn: '0.01',
-    recipient: '0x1111111111111111111111111111111111111111', maxSlippageBps: 50,
-  }))?.scenario, 'dex_swap')
+  })), null)
   assert.equal(parseScenarioMiniAppData(envelope('dex_swap', {
     profileId: 'monad-wmon-usdc', direction: 'token0-to-token1', amountIn: '0.01',
     recipient: '0x1111111111111111111111111111111111111111',
-  })), null)
-  assert.equal(parseScenarioMiniAppData(envelope('dex_swap', {
-    profileId: 'monad-pancakeswap-v3-wmon-usdc-500', direction: 'token0-to-token1', amountIn: '0.01',
-    recipient: '0x1111111111111111111111111111111111111111', maxSlippageBps: 500,
   })), null)
   assert.equal(parseScenarioMiniAppData(envelope('dex_swap', { ...validInput, profileId: 'ethereum-unreviewed-pool' })), null)
   assert.equal(parseScenarioMiniAppData(envelope('dex_swap', { ...validInput, amountIn: '0' })), null)
