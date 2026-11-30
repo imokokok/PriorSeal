@@ -22,6 +22,7 @@
     "test/**/*.mts",
     "test/**/*.ts",
     "playwright.config.ts",
+    "types/node-crypto-pem.d.ts",
     "worker-configuration.d.ts"
   ]
 }
