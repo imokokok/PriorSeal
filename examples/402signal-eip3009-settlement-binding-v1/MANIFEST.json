@@ -21,8 +21,8 @@
     },
     {
       "path": "verify.mjs",
-      "bytes": 212527,
-      "sha256": "056aa376e18da3b5e93b24aa0f6aa82b54425e0de78895f132b778c782542f33"
+      "bytes": 210226,
+      "sha256": "3ae31a4cb0cfdee55293a22341f468152bf83cac7f8c9117915fdc5cc95ac826"
     },
     {
       "path": "fixture/generated/cases.json",

@@ -140,7 +140,7 @@ var init_size = __esm({
 var version;
 var init_version = __esm({
   "node_modules/viem/_esm/errors/version.js"() {
-    version = "2.58.1";
+    version = "2.58.8";
   }
 });
 
@@ -161,6 +161,12 @@ var init_base = __esm({
       version: `viem@${version}`
     };
     BaseError = class _BaseError extends Error {
+      details;
+      docsPath;
+      metaMessages;
+      shortMessage;
+      version;
+      name = "BaseError";
       constructor(shortMessage, args = {}) {
         const details = (() => {
           if (args.cause instanceof _BaseError)
@@ -184,42 +190,6 @@ var init_base = __esm({
           ...errorConfig.version ? [`Version: ${errorConfig.version}`] : []
         ].join("\n");
         super(message, args.cause ? { cause: args.cause } : void 0);
-        Object.defineProperty(this, "details", {
-          enumerable: true,
-          configurable: true,
-          writable: true,
-          value: void 0
-        });
-        Object.defineProperty(this, "docsPath", {
-          enumerable: true,
-          configurable: true,
-          writable: true,
-          value: void 0
-        });
-        Object.defineProperty(this, "metaMessages", {
-          enumerable: true,
-          configurable: true,
-          writable: true,
-          value: void 0
-        });
-        Object.defineProperty(this, "shortMessage", {
-          enumerable: true,
-          configurable: true,
-          writable: true,
-          value: void 0
-        });
-        Object.defineProperty(this, "version", {
-          enumerable: true,
-          configurable: true,
-          writable: true,
-          value: void 0
-        });
-        Object.defineProperty(this, "name", {
-          enumerable: true,
-          configurable: true,
-          writable: true,
-          value: "BaseError"
-        });
         this.details = details;
         this.docsPath = docsPath2;
         this.metaMessages = args.metaMessages;
@@ -242,6 +212,9 @@ var init_abi = __esm({
     init_size();
     init_base();
     AbiDecodingDataSizeTooSmallError = class extends BaseError {
+      data;
+      params;
+      size;
       constructor({ data, params, size: size2 }) {
         super([`Data size of ${size2} bytes is too small for given parameters.`].join("\n"), {
           metaMessages: [
@@ -249,24 +222,6 @@ var init_abi = __esm({
             `Data:   ${data} (${size2} bytes)`
           ],
           name: "AbiDecodingDataSizeTooSmallError"
-        });
-        Object.defineProperty(this, "data", {
-          enumerable: true,
-          configurable: true,
-          writable: true,
-          value: void 0
-        });
-        Object.defineProperty(this, "params", {
-          enumerable: true,
-          configurable: true,
-          writable: true,
-          value: void 0
-        });
-        Object.defineProperty(this, "size", {
-          enumerable: true,
-          configurable: true,
-          writable: true,
-          value: void 0
         });
         this.data = data;
         this.params = params;
@@ -344,6 +299,10 @@ var init_abi = __esm({
       }
     };
     DecodeLogDataMismatch = class extends BaseError {
+      abiItem;
+      data;
+      params;
+      size;
       constructor({ abiItem, data, params, size: size2 }) {
         super([
           `Data size of ${size2} bytes is too small for non-indexed event parameters.`
@@ -354,30 +313,6 @@ var init_abi = __esm({
           ],
           name: "DecodeLogDataMismatch"
         });
-        Object.defineProperty(this, "abiItem", {
-          enumerable: true,
-          configurable: true,
-          writable: true,
-          value: void 0
-        });
-        Object.defineProperty(this, "data", {
-          enumerable: true,
-          configurable: true,
-          writable: true,
-          value: void 0
-        });
-        Object.defineProperty(this, "params", {
-          enumerable: true,
-          configurable: true,
-          writable: true,
-          value: void 0
-        });
-        Object.defineProperty(this, "size", {
-          enumerable: true,
-          configurable: true,
-          writable: true,
-          value: void 0
-        });
         this.abiItem = abiItem;
         this.data = data;
         this.params = params;
@@ -385,16 +320,11 @@ var init_abi = __esm({
       }
     };
     DecodeLogTopicsMismatch = class extends BaseError {
+      abiItem;
       constructor({ abiItem, param }) {
         super([
           `Expected a topic for indexed event parameter${param.name ? ` "${param.name}"` : ""} on event "${formatAbiItem2(abiItem, { includeName: true })}".`
         ].join("\n"), { name: "DecodeLogTopicsMismatch" });
-        Object.defineProperty(this, "abiItem", {
-          enumerable: true,
-          configurable: true,
-          writable: true,
-          value: void 0
-        });
         this.abiItem = abiItem;
       }
     };
@@ -1198,14 +1128,9 @@ var LruMap;
 var init_lru = __esm({
   "node_modules/viem/_esm/utils/lru.js"() {
     LruMap = class extends Map {
+      maxSize;
       constructor(size2) {
         super();
-        Object.defineProperty(this, "maxSize", {
-          enumerable: true,
-          configurable: true,
-          writable: true,
-          value: void 0
-        });
         this.maxSize = size2;
       }
       get(key) {
