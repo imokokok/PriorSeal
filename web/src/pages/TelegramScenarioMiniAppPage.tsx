@@ -89,7 +89,7 @@ const copy = {
     title: 'Choose a risk check',
     intro: 'Tell us what you are considering. We will show the inputs and credit cost in Telegram before checking live data.',
     mode: 'Assessment only',
-    noWallet: 'No wallet connection or signing. Telegram returns read-only assessments and signed evidence only.',
+    noWallet: 'No wallet connection or signing. You may enter a public address for a one-time position read; it is not stored by this assessment.',
     lending: 'Lending',
     lendingSub: 'Check a what-if borrow against current protocol limits.',
     perp: 'Perpetuals',
@@ -106,6 +106,8 @@ const copy = {
     debtValue: 'Total debt after the action (USD)',
     size: 'Position size (USD)',
     margin: 'Margin (USD)',
+    accountAddress: 'Public account address (optional)',
+    accountReadHint: 'If provided, the address is read once where a supported reader is available; otherwise the report says unavailable. It is not stored by this assessment. No connection or signature is requested.',
     market: 'Market',
     venue: 'Venue',
     side: 'Direction',
@@ -122,7 +124,7 @@ const copy = {
     notInTelegram: 'Open this page from the bot menu in Telegram to send your choices securely.',
     sent: 'Sent to the bot. Review the displayed credit cost and press Confirm to start the assessment.',
     amountHint: 'Enter a positive number. USD values are your own estimate; we do not read your wallet.',
-    lendHint: 'Use the total collateral and debt you expect after the action. Current on-chain risk limits are checked.',
+    lendHint: 'Use the total collateral and debt you expect after the action. Current on-chain risk limits are checked; a supported protocol may also read your current public position.',
     marketId: 'Market ID (bytes32)',
     marketAddress: 'Market or vault address',
     collateralVaultAddress: 'Collateral vault address',
@@ -133,7 +135,7 @@ const copy = {
     marketRefHintZh: '该协议需要指定具体市场。粘贴市场标识，机器人会读取链上数据校验。',
     marketRefRequired: 'Enter the required market reference before continuing.',
     assetHint: 'Type an asset symbol or choose a common example. Availability is checked against the selected protocol live.',
-    perpHint: 'The assessment checks caller-entered size and margin against supported venue and oracle evidence. It does not read your positions or submit orders.',
+    perpHint: 'The assessment checks size and margin against venue and oracle evidence. Hyperliquid can optionally read a public account; other venues use your entered estimates. No order is submitted.',
     swapHint: 'The quote and risk evidence are for review only. This check does not model transaction-specific slippage or execution and does not prepare wallet calls.',
     disclaimer: 'The result is a read-only risk assessment, not a prediction, financial advice, or permission to trade.',
   },
@@ -142,7 +144,7 @@ const copy = {
     title: '选择风险评估',
     intro: '告诉我们你正在考虑的操作。读取实时数据前，机器人会先展示参数和积分费用。',
     mode: '仅评估',
-    noWallet: '不连接钱包、不代签。Telegram 只返回只读评估和签名证据。',
+    noWallet: '不连接钱包、不代签。你可以填写公开地址进行一次性仓位读取；本次评估不会保存该地址。',
     lending: '借贷',
     lendingSub: '按协议当前参数检查假设中的借款风险。',
     perp: '永续合约',
@@ -159,6 +161,8 @@ const copy = {
     debtValue: '操作后的债务总额（美元）',
     size: '仓位名义价值（美元）',
     margin: '保证金（美元）',
+    accountAddress: '公开账户地址（可选）',
+    accountReadHint: '填写后仅在支持读取器的协议上尝试读取；无法读取时会明确显示不可用。本次评估不会保存地址，无需连接钱包或签名。',
     market: '交易对',
     venue: '交易场所',
     side: '方向',
@@ -175,7 +179,7 @@ const copy = {
     notInTelegram: '请从 Telegram 机器人菜单打开此页面，才能安全地把选项发送给机器人。',
     sent: '已发送给机器人。请先查看积分费用，再点击“确认”开始评估。',
     amountHint: '请输入大于 0 的数字。美元估值由你填写；我们不会读取钱包。',
-    lendHint: '填写操作完成后的抵押品与债务总额。评估会读取协议链上风险参数。',
+    lendHint: '填写操作完成后的抵押品与债务总额。评估会读取协议链上风险参数；支持的协议还可读取当前公开仓位。',
     marketId: '市场 ID（bytes32）',
     marketAddress: '市场或金库地址',
     collateralVaultAddress: '抵押金库地址',
@@ -186,7 +190,7 @@ const copy = {
     marketRefHintZh: '该协议需要指定具体市场。粘贴市场标识，机器人会读取链上数据校验。',
     marketRefRequired: '请先填写该协议要求的市场标识。',
     assetHint: '输入资产代码，或从常见示例中选择。评估时会按所选协议实时校验资产是否可用。',
-    perpHint: '评估会用你填写的仓位和保证金检查支持交易场所及预言机数据；不会读取你的持仓或提交订单。',
+    perpHint: '评估会结合交易场所和预言机数据检查仓位与保证金。Hyperliquid 可选读取公开账户；其他场所使用你填写的估值，不会提交订单。',
     swapHint: '报价和风险证据仅供审核。本评估不模拟具体交易的滑点或执行，也不会准备钱包调用。',
     disclaimer: '结果是只读风险评估，不是预测、投资建议或交易许可。',
   },
@@ -213,6 +217,7 @@ export function TelegramScenarioMiniAppPage() {
   const [loanSymbol, setLoanSymbol] = useState('USDC')
   const [collateralValueUsd, setCollateralValueUsd] = useState('5000')
   const [debtValueUsd, setDebtValueUsd] = useState('1200')
+  const [accountAddress, setAccountAddress] = useState('')
   const [marketId, setMarketId] = useState('')
   const [marketAddress, setMarketAddress] = useState('')
   const [collateralVaultAddress, setCollateralVaultAddress] = useState('')
@@ -268,6 +273,10 @@ export function TelegramScenarioMiniAppPage() {
       if (selectedProtocol.ref === 'marketAddress') input.marketAddress = marketAddress.trim()
       if (selectedProtocol.ref === 'marketAddress' && protocolId.startsWith('euler-v2-') && action === 'borrow') input.collateralVaultAddress = collateralVaultAddress.trim()
       if (selectedProtocol.ref === 'dolomite') Object.assign(input, { collateralMarketId: collateralMarketId.trim(), loanMarketId: loanMarketId.trim(), accountNumber: accountNumber.trim() })
+      if (accountAddress.trim()) {
+        if (!/^0x[a-fA-F0-9]{40}$/.test(accountAddress.trim())) { setNotice(t.accountReadHint); return }
+        input.accountAddress = accountAddress.trim()
+      }
       payload = { scenario, input }
     } else if (scenario === 'hyperliquid_perps') {
       const size = positive(sizeUsd)
@@ -278,7 +287,8 @@ export function TelegramScenarioMiniAppPage() {
       }
       payload = {
         scenario,
-        input: { protocolId: perpVenueId, action: perpAction, assetSymbol, marginAssetSymbol: selectedPerpVenue.margin, sizeUsd: size, marginValueUsd: margin },
+        input: { protocolId: perpVenueId, action: perpAction, assetSymbol, marginAssetSymbol: selectedPerpVenue.margin, sizeUsd: size, marginValueUsd: margin,
+          ...(accountAddress.trim() && perpVenueId === 'hyperliquid-perps-mainnet' ? { accountAddress: accountAddress.trim() } : {}) },
       }
     } else {
       if (positive(amountIn) === null) {
@@ -379,6 +389,11 @@ export function TelegramScenarioMiniAppPage() {
                   {t.collateralValue}
                   <input inputMode="decimal" value={collateralValueUsd} onChange={(event) => setCollateralValueUsd(event.target.value)} />
                 </label>
+                <label>
+                  {t.accountAddress}
+                  <input value={accountAddress} onChange={(event) => setAccountAddress(event.target.value.trim())} placeholder="0x…" autoComplete="off" maxLength={42} />
+                </label>
+                <p className="telegram-field-help">{t.accountReadHint}</p>
                 {selectedProtocol.ref && <p className="telegram-field-help">{language === 'zh' ? t.marketRefHintZh : t.marketRefHint}</p>}
                 {selectedProtocol.ref === 'marketId' && <label>{t.marketId}<input value={marketId} onChange={(event) => setMarketId(event.target.value)} placeholder="0x…" autoComplete="off" /></label>}
                 {selectedProtocol.ref === 'marketAddress' && <label>{t.marketAddress}<input value={marketAddress} onChange={(event) => setMarketAddress(event.target.value)} placeholder="0x…" autoComplete="off" /></label>}
@@ -431,6 +446,13 @@ export function TelegramScenarioMiniAppPage() {
                   {t.margin} ({selectedPerpVenue.margin})
                   <input inputMode="decimal" value={marginValueUsd} onChange={(event) => setMarginValueUsd(event.target.value)} />
                 </label>
+                {perpVenueId === 'hyperliquid-perps-mainnet' && <>
+                  <label>
+                    {t.accountAddress}
+                    <input value={accountAddress} onChange={(event) => setAccountAddress(event.target.value.trim())} placeholder="0x…" autoComplete="off" maxLength={42} />
+                  </label>
+                  <p className="telegram-field-help">{t.accountReadHint}</p>
+                </>}
               </div>
             </>
           )}

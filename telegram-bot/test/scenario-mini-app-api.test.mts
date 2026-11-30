@@ -60,6 +60,26 @@ test('Telegram Mini App accepts supported multichain lending and market referenc
   assert.equal(parseScenarioMiniAppData(envelope('base_lending', { ...base, chainId: 8453, protocolId: 'fluid-vault-t1-base', marketAddress: `0x${'1'.repeat(40)}`, action: 'borrow' })), null)
 })
 
+test('Telegram Mini App accepts public address reads only on the supported lending and Hyperliquid lanes', () => {
+  const address = `0x${'1'.repeat(40)}`
+  assert.equal(parseScenarioMiniAppData(envelope('base_lending', {
+    chainId: 8453, protocolId: 'aave-v3-base', action: 'borrow', collateralSymbol: 'WETH', loanSymbol: 'USDC',
+    collateralValueUsd: 5_000, debtValueUsd: 1_200, accountAddress: address,
+  }))?.scenario, 'base_lending')
+  assert.equal(parseScenarioMiniAppData(envelope('hyperliquid_perps', {
+    protocolId: 'hyperliquid-perps-mainnet', action: 'open_long', assetSymbol: 'BTC', marginAssetSymbol: 'USDC',
+    sizeUsd: 600, marginValueUsd: 300, accountAddress: address,
+  }))?.scenario, 'hyperliquid_perps')
+  assert.equal(parseScenarioMiniAppData(envelope('hyperliquid_perps', {
+    protocolId: 'drift-v2-mainnet', action: 'open_long', assetSymbol: 'BTC', marginAssetSymbol: 'USDC',
+    sizeUsd: 600, marginValueUsd: 300, accountAddress: address,
+  })), null)
+  assert.equal(parseScenarioMiniAppData(envelope('base_lending', {
+    chainId: 8453, protocolId: 'aave-v3-base', action: 'borrow', collateralSymbol: 'WETH', loanSymbol: 'USDC',
+    collateralValueUsd: 5_000, debtValueUsd: 1_200, accountAddress: '0x1234',
+  })), null)
+})
+
 test('Telegram Mini App rejects unknown and transaction-specific fields, profiles, invalid values, and oversized payloads', () => {
   const validInput = { profileId: 'base-weth-usdc', direction: 'token0-to-token1', amountIn: '0.01' }
   assert.equal(parseScenarioMiniAppData('{'), null)
