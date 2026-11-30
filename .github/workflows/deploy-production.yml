@@ -54,6 +54,7 @@ jobs:
         if: steps.release-current.outputs.current == 'true'
         run: |
           npm ci
+          npm run sdk:build
           npm run core:build:operations
 
       - name: Verify merged PR checks and tested tree
