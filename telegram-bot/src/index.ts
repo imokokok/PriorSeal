@@ -15,13 +15,17 @@ import {
   USER_REVIEW_WINDOW_MS,
 } from './assessment-window.js'
 import {
+  fetchKalshiMarketReference,
+  kalshiTickerFromReference,
   fetchMarketReference,
   fetchPolymarketEventChoice,
   fetchPolymarketMarketChoice,
   type MarketReference,
+  type KalshiMarketReference,
   type PolymarketEventChoice,
   type PolymarketEventMarketChoice,
 } from './market-data.js'
+import { verifyInsightKalshiGuardDecision } from './kalshi-assessment.js'
 import { createInsightFetcher } from './insight-fetch.js'
 import { parseScenarioMiniAppData } from './scenario-mini-app-api.js'
 import {
@@ -49,7 +53,7 @@ type TelegramMessage = { chat: { id: number }; from?: { id: number; language_cod
 type TelegramCallbackQuery = { id: string; from: { id: number; language_code?: string }; message?: TelegramMessage; data?: string }
 type TelegramUpdate = { update_id: number; message?: TelegramMessage; callback_query?: TelegramCallbackQuery }
 type GuardVerdict = 'ALLOW' | 'CAUTION' | 'BLOCK'
-type BotCommand = 'start' | 'help' | 'menu' | 'usage' | 'privacy' | 'language' | 'cancel' | 'check' | 'evidence' | 'evidence-record' | 'link' | 'unlink' | 'account' | 'lending' | 'perp' | 'swap' | 'scenario-run'
+type BotCommand = 'start' | 'help' | 'menu' | 'usage' | 'privacy' | 'language' | 'cancel' | 'check' | 'kalshi' | 'evidence' | 'evidence-record' | 'link' | 'unlink' | 'account' | 'lending' | 'perp' | 'swap' | 'scenario-run'
 type PolymarketReference = { kind: 'event' | 'market'; value: string; allowEventFallback: boolean }
 type TelegramScenario = 'base_lending' | 'hyperliquid_perps' | 'dex_swap'
 
@@ -58,7 +62,7 @@ const MAX_RESPONSE_BYTES = 512 * 1024
 const PROTOCOL_ID = 'polymarket-prediction-mainnet'
 const INSIGHT_POLYMARKET_EVENTS_URL = 'https://www.oracleinsight.xyz/polymarket/markets'
 const INSIGHT_POLYMARKET_POSITIONS_URL = 'https://www.oracleinsight.xyz/polymarket'
-const COMMAND_PATTERN = /^\/(start|help|menu|usage|privacy|cancel|check|evidence-record|evidence|link|unlink|account|lending|perp|swap)(?:@[a-z0-9_]+)?(?:\s+([\s\S]*))?$/i
+const COMMAND_PATTERN = /^\/(start|help|menu|usage|privacy|cancel|check|kalshi|evidence-record|evidence|link|unlink|account|lending|perp|swap)(?:@[a-z0-9_]+)?(?:\s+([\s\S]*))?$/i
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -154,7 +158,7 @@ function commandOf(text: string): { command: BotCommand; args: string } | null {
   const match = COMMAND_PATTERN.exec(text.trim())
   if (!match) return null
   const command = match[1]?.toLowerCase()
-  if (command !== 'start' && command !== 'help' && command !== 'menu' && command !== 'usage' && command !== 'privacy' && command !== 'language' && command !== 'cancel' && command !== 'check' && command !== 'evidence' && command !== 'evidence-record' && command !== 'link' && command !== 'unlink' && command !== 'account' &&
+  if (command !== 'start' && command !== 'help' && command !== 'menu' && command !== 'usage' && command !== 'privacy' && command !== 'language' && command !== 'cancel' && command !== 'check' && command !== 'kalshi' && command !== 'evidence' && command !== 'evidence-record' && command !== 'link' && command !== 'unlink' && command !== 'account' &&
       command !== 'lending' && command !== 'perp' && command !== 'swap') return null
   return { command, args: match[2]?.trim() ?? '' }
 }
@@ -223,6 +227,7 @@ function scenarioButton(env: Env, scenario: TelegramScenario, text: string): Rec
 function assessmentMenu(env: Env): Record<string, unknown> {
   return { inline_keyboard: [
     [{ text: 'Assess Polymarket', callback_data: 'market:generic:menu' }, scenarioButton(env, 'base_lending', 'Assess lending')],
+    [{ text: 'Assess Kalshi', callback_data: 'market:kalshi:menu' }],
     [{ text: 'Explore Polymarket events', url: INSIGHT_POLYMARKET_EVENTS_URL }, { text: 'View positions', url: INSIGHT_POLYMARKET_POSITIONS_URL }],
     [scenarioButton(env, 'hyperliquid_perps', 'Assess perps'), scenarioButton(env, 'dex_swap', 'Assess swap')],
     [{ text: 'Link Insight account', callback_data: 'account:link' }, { text: 'Credits & account', callback_data: 'account:status' }],
@@ -234,6 +239,7 @@ function localizedMenu(locale: 'en' | 'zh', env: Env): Record<string, unknown> {
   if (locale === 'en') return assessmentMenu(env)
   return { inline_keyboard: [
     [{ text: '评估 Polymarket', callback_data: 'market:generic:menu' }, scenarioButton(env, 'base_lending', '评估借贷')],
+    [{ text: '评估 Kalshi', callback_data: 'market:kalshi:menu' }],
     [{ text: '浏览 Polymarket 事件', url: INSIGHT_POLYMARKET_EVENTS_URL }, { text: '查看持仓', url: INSIGHT_POLYMARKET_POSITIONS_URL }],
     [scenarioButton(env, 'hyperliquid_perps', '评估永续'), scenarioButton(env, 'dex_swap', '评估 Swap')],
     [{ text: '绑定 Insight 账户', callback_data: 'account:link' }, { text: '积分与账户', callback_data: 'account:status' }],
@@ -354,6 +360,23 @@ function eventMarketSelectionKeyboard(token: string, page: number, pageCount: nu
   return { inline_keyboard: [...rows, ...(navigation.length ? [navigation] : []), [{ text: locale === 'zh' ? '取消' : 'Cancel', callback_data: 'menu:cancel' }]] }
 }
 
+function kalshiSideKeyboard(token: string, locale: 'en' | 'zh'): Record<string, unknown> {
+  return { inline_keyboard: [
+    [
+      { text: locale === 'zh' ? '评估 YES' : 'Assess YES', callback_data: 'kalshi-select:' + token + ':yes' },
+      { text: locale === 'zh' ? '评估 NO' : 'Assess NO', callback_data: 'kalshi-select:' + token + ':no' },
+    ],
+    [{ text: locale === 'zh' ? '取消' : 'Cancel', callback_data: 'menu:cancel' }],
+  ] }
+}
+
+function kalshiConfirmationKeyboard(token: string, locale: 'en' | 'zh'): Record<string, unknown> {
+  return { inline_keyboard: [
+    [{ text: locale === 'zh' ? '确认并评估' : 'Confirm assessment', callback_data: 'kalshi-confirm:' + token }],
+    [{ text: locale === 'zh' ? '取消' : 'Cancel', callback_data: 'menu:cancel' }],
+  ] }
+}
+
 function polymarketReference(raw: string): PolymarketReference | null {
   const value = raw.trim()
   if (/^[0-9]{1,100}$/.test(value)) return { kind: 'market', value, allowEventFallback: false }
@@ -381,6 +404,11 @@ function directPolymarketLinkCommand(text: string): { command: 'check'; args: st
   if (text.length > 2_000 || !polymarketReference(text)) return null
   if (!/^https:\/\/(?:www\.)?polymarket\.com\/(?:event|market)\//i.test(text.trim())) return null
   return { command: 'check', args: text.trim() }
+}
+
+function directKalshiLinkCommand(text: string): { command: 'kalshi'; args: string } | null {
+  if (text.length > 2_000 || !/^https:\/\/(?:www\.)?kalshi\.com\/markets\//i.test(text.trim())) return null
+  try { return { command: 'kalshi', args: kalshiTickerFromReference(text.trim()) } } catch { return null }
 }
 
 function parseCheckArgs(raw: string): { market: string | null; outcome: string | null } {
@@ -473,6 +501,45 @@ async function issueAssessmentQuote(
       ? `免费试用报价\n市场 ID / slug：${safeField(slug, 200)}\n结果：${safeField(side, 100)}\n用户费用：0 积分（由试点额度赞助）\n${expiryCopy}\n\n每个 Telegram 账户限一次，试点每月总额上限 ${SPONSORED_TRIAL_MONTHLY_CREDIT_CAP} 积分。确认后才会启动。`
       : `Sponsored trial quote\nMarket ID / slug: ${safeField(slug, 200)}\nOutcome: ${safeField(side, 100)}\nYour cost: 0 credits (covered by the pilot)\n${expiryCopy}\n\nOne per Telegram account; the pilot has a global monthly ceiling of ${SPONSORED_TRIAL_MONTHLY_CREDIT_CAP} credits. Confirm to start.`
   return { text: quoteText, keyboard: confirmationKeyboard(token, locale) }
+}
+
+async function issueKalshiQuote(
+  state: TelegramBotState,
+  telegramUserId: number,
+  reference: KalshiMarketReference,
+  side: 'yes' | 'no',
+  cost: number,
+  linked: boolean,
+  available: number,
+  locale: 'en' | 'zh',
+): Promise<{ text: string; keyboard: Record<string, unknown> }> {
+  const now = Math.floor(Date.now() / 1_000)
+  const expiresAt = now + 120
+  const token = Array.from(crypto.getRandomValues(new Uint8Array(12)), byte => byte.toString(16).padStart(2, '0')).join('')
+  await state.createAssessmentQuote(token, telegramUserId, reference.ticker, side, cost,
+    reference.chosenSidePrice, reference.tickSize, expiresAt, now)
+  const yesBid = reference.yesBid === null ? 'n/a' : String(Math.round(reference.yesBid * 100)) + '¢'
+  const yesAsk = reference.yesAsk === null ? 'n/a' : String(Math.round(reference.yesAsk * 100)) + '¢'
+  const noBid = reference.noBid === null ? 'n/a' : String(Math.round(reference.noBid * 100)) + '¢'
+  const noAsk = reference.noAsk === null ? 'n/a' : String(Math.round(reference.noAsk * 100)) + '¢'
+  const close = reference.closeTime ?? (locale === 'zh' ? '未提供' : 'not provided')
+  const quote = String(Math.round(reference.chosenSidePrice * 100)) + '¢'
+  const text = linked
+    ? locale === 'zh'
+      ? 'Kalshi 评估报价\n' + safeField(reference.title, 220) + '\nTicker：' + reference.ticker + '\n选项：' + side.toUpperCase() + ' · 当前参考价 ' + quote +
+        '\nYES 买/卖：' + yesBid + ' / ' + yesAsk + ' · NO 买/卖：' + noBid + ' / ' + noAsk + '\n收盘时间：' + close +
+        '\n费用：' + cost + ' Insight 积分 · 可用余额：' + available + '\n报价有效 120 秒。\n\n确认后才会运行只读评估并扣费；若报价变化超过 1¢，需要重新确认。'
+      : 'Kalshi assessment quote\n' + safeField(reference.title, 220) + '\nTicker: ' + reference.ticker + '\nSide: ' + side.toUpperCase() + ' · current reference ' + quote +
+        '\nYES bid/ask: ' + yesBid + ' / ' + yesAsk + ' · NO bid/ask: ' + noBid + ' / ' + noAsk + '\nClose: ' + close +
+        '\nCost: ' + cost + ' Insight credits · available: ' + available + '\nQuote expires in 120 seconds.\n\nConfirm to run the read-only assessment. A move greater than 1¢ requires fresh confirmation.'
+    : locale === 'zh'
+      ? 'Kalshi 赞助试点评估报价\n' + safeField(reference.title, 220) + '\nTicker：' + reference.ticker + '\n选项：' + side.toUpperCase() + ' · 当前参考价 ' + quote +
+        '\nYES 买/卖：' + yesBid + ' / ' + yesAsk + ' · NO 买/卖：' + noBid + ' / ' + noAsk + '\n收盘时间：' + close +
+        '\n个人费用：0（试点赞助）\n报价有效 120 秒。\n\n每个 Telegram 账户仅一次；确认后才运行只读评估。'
+      : 'Kalshi sponsored pilot quote\n' + safeField(reference.title, 220) + '\nTicker: ' + reference.ticker + '\nSide: ' + side.toUpperCase() + ' · current reference ' + quote +
+        '\nYES bid/ask: ' + yesBid + ' / ' + yesAsk + ' · NO bid/ask: ' + noBid + ' / ' + noAsk + '\nClose: ' + close +
+        '\nYour cost: 0 (sponsored pilot)\nQuote expires in 120 seconds. One per Telegram account; confirm to run the read-only assessment.'
+  return { text, keyboard: kalshiConfirmationKeyboard(token, locale) }
 }
 
 async function sendTelegramEvidenceRecord(env: Env, chatId: number, caption: string, recordId: number, payload: unknown): Promise<boolean> {
@@ -788,6 +855,7 @@ async function assessLinkedPolymarket(
   const chargedCredits = isRecord(response.billing) && typeof response.billing.chargedCredits === 'number'
     ? response.billing.chargedCredits
     : 0
+  if (!Number.isSafeInteger(chargedCredits) || chargedCredits <= 0) throw new Error('TELEGRAM_ASSESSMENT_BILLING_INVALID')
   return { decision: response.data, chargedCredits }
 }
 
@@ -814,6 +882,119 @@ async function assessLinkedPolymarketMarket(
   return { decision: response.data, chargedCredits }
 }
 
+async function assessLinkedKalshi(
+  env: Env,
+  telegramUserId: number,
+  updateId: number,
+  ticker: string,
+  action: 'buy_yes' | 'buy_no',
+): Promise<{ decision: unknown; chargedCredits: number }> {
+  const endpoint = new URL('/api/telegram/assessment', insightBase(env))
+  const response = await signedInsightJson(env, endpoint.toString(), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({
+      telegramUserId: String(telegramUserId),
+      updateId,
+      input: { protocolId: 'kalshi-prediction-mainnet', marketTicker: ticker, action },
+    }),
+  })
+  if (!isRecord(response) || response.success !== true || !('data' in response)) {
+    const code = isRecord(response) && typeof response.code === 'string' ? response.code : 'TELEGRAM_ASSESSMENT_UNAVAILABLE'
+    throw new Error(code)
+  }
+  const chargedCredits = isRecord(response.billing) && typeof response.billing.chargedCredits === 'number'
+    ? response.billing.chargedCredits
+    : 0
+  return { decision: response.data, chargedCredits }
+}
+
+async function checkKalshiGuard(
+  env: Env,
+  ticker: string,
+  side: 'yes' | 'no',
+  linked: { telegramUserId: number; updateId: number } | undefined,
+  reference: MarketReference | undefined,
+  locale: 'en' | 'zh',
+): Promise<string> {
+  if (!linked && !env.INSIGHT_API_KEY) throw new Error('BOT_CONFIGURATION_INCOMPLETE')
+  const base = insightBase(env)
+  const registryUrl = new URL(env.INSIGHT_KEY_REGISTRY_URL ?? '', base)
+  if (registryUrl.origin !== base.origin || registryUrl.pathname !== '/.well-known/oracle-keys.json') throw new Error('BOT_UPSTREAM_URL_INVALID')
+  const action = side === 'yes' ? 'buy_yes' : 'buy_no'
+  const endpoint = new URL('/api/v1/safety/prediction-guard/kalshi-attestation', base)
+  endpoint.search = new URLSearchParams({ protocolId: 'kalshi-prediction-mainnet', action, marketTicker: ticker }).toString()
+  const [response, registry] = await Promise.all([
+    linked
+      ? assessLinkedKalshi(env, linked.telegramUserId, linked.updateId, ticker, action)
+      : fetchJson(env, endpoint.toString(), { headers: { 'X-API-Key': env.INSIGHT_API_KEY ?? '', accept: 'application/json' } }),
+    fetchJson(env, registryUrl.toString(), { headers: { accept: 'application/json' } }),
+  ])
+  if (!isRecord(registry)) throw new Error('KEY_REGISTRY_INVALID')
+  const decision = isRecord(response) && 'decision' in response ? response.decision : response
+  const verified = await verifyInsightKalshiGuardDecision(decision, { marketTicker: ticker, action }, registry as KeyRegistry)
+  const guard = verified.guard
+  const quotes = isRecord(guard.quotes) ? guard.quotes : {}
+  const market = isRecord(guard.market) ? guard.market : {}
+  const fees = isRecord(guard.fees) ? guard.fees : {}
+  const checks = Array.isArray(guard.checks) ? guard.checks.filter(isRecord) : []
+  const counts = checks.reduce<{ pass: number; caution: number; block: number }>((result, check) => {
+    if (check.status === 'pass') result.pass++
+    else if (check.status === 'caution') result.caution++
+    else if (check.status === 'block') result.block++
+    return result
+  }, { pass: 0, caution: 0, block: 0 })
+  const price = typeof quotes.chosenSidePrice === 'number' && Number.isFinite(quotes.chosenSidePrice)
+    ? Math.round(quotes.chosenSidePrice * 100) + '¢'
+    : 'n/a'
+  if (reference && typeof quotes.chosenSidePrice === 'number' && exceedsOnePriceTick(reference.price, quotes.chosenSidePrice, reference.tickSize)) {
+    throw new Error('KALSHI_PRICE_MOVED')
+  }
+  const verdict = ['ALLOW', 'CAUTION', 'BLOCK'].includes(String(guard.verdict)) ? String(guard.verdict) : 'UNKNOWN'
+  const reasons = Array.isArray(guard.reasons) ? guard.reasons.filter((item): item is string => typeof item === 'string').slice(0, 3).map((item) => safeField(item, 180)) : []
+  const close = typeof market.closeTime === 'string' ? market.closeTime : (locale === 'zh' ? '未提供' : 'not provided')
+  const feeText = typeof fees.feeType === 'string' ? fees.feeType : (locale === 'zh' ? '未提供' : 'not provided')
+  const rulesPresent = market.rulesPresent === true
+  const evaluatedAt = typeof guard.evaluatedAt === 'string' && Number.isFinite(Date.parse(guard.evaluatedAt))
+    ? new Date(guard.evaluatedAt).toISOString()
+    : 'n/a'
+  const report = locale === 'zh'
+    ? [
+      'Kalshi 只读市场评估',
+      '问题：' + safeField(market.title, 220),
+      'Ticker：' + safeField(market.ticker, 256) + ' · 选项：' + side.toUpperCase(),
+      '风险判定：' + verdict + ' · 场所报价：' + price,
+      'YES 买/卖：' + (typeof quotes.yesBid === 'number' ? Math.round(quotes.yesBid * 100) + '¢' : '未知') + ' / ' + (typeof quotes.yesAsk === 'number' ? Math.round(quotes.yesAsk * 100) + '¢' : '未知'),
+      'NO 买/卖：' + (typeof quotes.noBid === 'number' ? Math.round(quotes.noBid * 100) + '¢' : '未知') + ' / ' + (typeof quotes.noAsk === 'number' ? Math.round(quotes.noAsk * 100) + '¢' : '未知'),
+      '市场状态：' + safeField(market.status) + ' · 收盘：' + close,
+      '规则说明：' + (rulesPresent ? '可用' : '缺失') + ' · 费用类型：' + safeField(feeText),
+      '检查：' + counts.pass + ' 通过，' + counts.caution + ' 提示，' + counts.block + ' 阻止 · 评估时间：' + evaluatedAt,
+      ...(reasons.length ? ['注意：' + reasons.join('；')] : []),
+      'Insight 签名和可信密钥已验证 · 交易权限：无',
+      '报价来自 Kalshi。结算信息由其 API 声明，未独立核算；这不是预测或交易建议，也不会下单。',
+    ].join('\n')
+    : [
+      'Kalshi read-only market assessment',
+      'Question: ' + safeField(market.title, 220),
+      'Ticker: ' + safeField(market.ticker, 256) + ' · Side: ' + side.toUpperCase(),
+      'Risk verdict: ' + verdict + ' · venue quote: ' + price,
+      'YES bid/ask: ' + (typeof quotes.yesBid === 'number' ? Math.round(quotes.yesBid * 100) + '¢' : 'n/a') + ' / ' + (typeof quotes.yesAsk === 'number' ? Math.round(quotes.yesAsk * 100) + '¢' : 'n/a'),
+      'NO bid/ask: ' + (typeof quotes.noBid === 'number' ? Math.round(quotes.noBid * 100) + '¢' : 'n/a') + ' / ' + (typeof quotes.noAsk === 'number' ? Math.round(quotes.noAsk * 100) + '¢' : 'n/a'),
+      'Market: ' + safeField(market.status) + ' · close: ' + close,
+      'Rules: ' + (rulesPresent ? 'available' : 'missing') + ' · fee type: ' + safeField(feeText),
+      'Checks: ' + counts.pass + ' pass, ' + counts.caution + ' caution, ' + counts.block + ' block · assessed: ' + evaluatedAt,
+      ...(reasons.length ? ['Notes: ' + reasons.join('; ')] : []),
+      'Insight signature and trusted key verified · transaction authority: none',
+      'Kalshi supplies the quote and API-declared settlement metadata; settlement is not independently verified. No forecast, recommendation, or order is produced.',
+    ].join('\n')
+  const chargedCredits = isRecord(response) && typeof response.chargedCredits === 'number'
+    ? response.chargedCredits
+    : isRecord(response) && isRecord(response.billing) && typeof response.billing.chargedCredits === 'number'
+      ? response.billing.chargedCredits
+      : 0
+  return chargedCredits > 0 ? report + (locale === 'zh' ? '\n扣除积分：' : '\nCredits charged: ') + chargedCredits : report
+}
+
 async function refundUndeliveredAssessment(env: Env, telegramUserId: number, updateId: number, product: 'assessment' | 'source_evidence' = 'assessment'): Promise<void> {
   const endpoint = new URL('/api/telegram/assessment/refund', insightBase(env))
   const response = await signedInsightJson(env, endpoint.toString(), {
@@ -836,7 +1017,7 @@ function guardFromResponse(value: unknown): Record<string, unknown> | null {
 
 function safeOperationalErrorCode(error: unknown): string {
   const message = error instanceof Error ? error.message : ''
-  return /^(?:INSIGHT|TELEGRAM|KEY_REGISTRY|SCENARIO|ATTESTATION|POLYMARKET|MARKET|CREDIT|BOT)_[A-Z0-9_]{1,72}$/.test(message)
+  return /^(?:INSIGHT|TELEGRAM|KEY_REGISTRY|SCENARIO|ATTESTATION|POLYMARKET|KALSHI|MARKET|CREDIT|BOT)_[A-Z0-9_]{1,72}$/.test(message)
     ? message
     : 'UNCLASSIFIED'
 }
@@ -1038,6 +1219,7 @@ export default {
             { command: 'start', description: 'Open the assessment menu' },
             { command: 'menu', description: 'Choose an assessment scenario' },
             { command: 'check', description: 'Assess a Polymarket market or event' },
+            { command: 'kalshi', description: 'Assess a Kalshi market' },
             { command: 'link', description: 'Link your Insight account' },
             { command: 'account', description: 'View credits and account' },
             { command: 'usage', description: 'View recent assessments' },
@@ -1101,13 +1283,14 @@ export default {
     const miniAppPayload = message.web_app_data ? parseScenarioMiniAppData(message.web_app_data.data) : null
     let command = miniAppPayload
       ? { command: miniAppPayload.scenario === 'base_lending' ? 'lending' as const : miniAppPayload.scenario === 'hyperliquid_perps' ? 'perp' as const : 'swap' as const, args: 'mini-app' }
-      : commandOf(messageText) ?? directPolymarketLinkCommand(messageText)
+      : commandOf(messageText) ?? directPolymarketLinkCommand(messageText) ?? directKalshiLinkCommand(messageText)
     let confirmedAssessment: {
       slug: string; side: string; cost: number; referencePrice: number; tickSize: number; expiresAt: number
     } | null = null
     let confirmedReference: MarketReference | null = null
     let confirmedScenario: { scenario: string; request: Record<string, unknown>; cost: number } | null = null
     let confirmedEvidence: { marketId: string; cost: number } | null = null
+    let confirmedKalshi: { ticker: string; side: 'yes' | 'no'; cost: number; referencePrice: number; tickSize: number } | null = null
     let confirmationReceivedAtMs: number | null = null
     const locale = await localeOf(env, update)
     if (message.web_app_data && !miniAppPayload) {
@@ -1143,6 +1326,25 @@ export default {
           ? '直接发送 Polymarket event 或 market 链接；也可用 /check <链接|slug|ID>。Event 会先列出开放的子市场，再选择 Yes/No。报价、费用和余额会先展示，只有你确认后才评估。'
           : 'Send a Polymarket event or market link directly, or use /check <link|slug|ID>. For an event, choose an open market and then Yes/No. The quote, cost, and balance appear before assessment; nothing runs until you confirm.')
         return new Response('ok')
+      }
+      if (callbackData === 'market:kalshi:menu') {
+        await answerTelegramCallback(env, callback.id)
+        await sendTelegramMessage(env, message.chat.id, locale === 'zh'
+          ? '发送 Kalshi 市场链接或 /kalshi <ticker>。机器人只评估 Kalshi 的二元市场；你会先选择 YES/NO，再审核实时报价、费用和余额。确认前不会运行评估。'
+          : 'Send a Kalshi market link or use /kalshi <ticker>. The bot assesses binary markets only. Choose YES/NO, review the live quote, price, and balance, then confirm. No assessment runs before confirmation.')
+        return new Response('ok')
+      }
+      const kalshiSelectMatch = /^kalshi-select:([a-f0-9]{24}):(yes|no)$/.exec(callbackData)
+      if (kalshiSelectMatch) {
+        const selection = await env.STATE.getByName(String(message.chat.id)).consumeKalshiMarketSelection(
+          kalshiSelectMatch[1]!, message.chat.id, kalshiSelectMatch[2] as 'yes' | 'no', Math.floor(Date.now() / 1_000),
+        )
+        if (!selection) {
+          await answerTelegramCallback(env, callback.id, locale === 'zh' ? '市场选项已过期，请重新发送链接。' : 'The market choice expired. Send the link again.')
+          return new Response('ok')
+        }
+        await answerTelegramCallback(env, callback.id, locale === 'zh' ? '正在读取报价和账户信息。' : 'Checking the quote and account.')
+        command = { command: 'kalshi', args: selection.ticker + ' ' + selection.side }
       }
       const eventPageMatch = /^market:event:([a-f0-9]{24}):page:([0-9]{1,2})$/.exec(callbackData)
       const eventMarketMatch = /^market:event:([a-f0-9]{24}):select:([0-9]{1,2}):([0-7])$/.exec(callbackData)
@@ -1249,10 +1451,27 @@ export default {
         confirmationReceivedAtMs = Date.now()
         await answerTelegramCallback(env, callback.id, locale === 'zh' ? '已确认，正在评估。' : 'Confirmed. Assessment is starting.')
         command = { command: 'check', args: `${confirmedAssessment.slug} ${confirmedAssessment.side}` }
+      } else if (callbackData.startsWith('kalshi-confirm:')) {
+        const token = callbackData.slice('kalshi-confirm:'.length)
+        if (!/^[a-f0-9]{24}$/.test(token)) {
+          await answerTelegramCallback(env, callback.id, locale === 'zh' ? '确认按钮无效，请重新开始。' : 'This confirmation is invalid. Please start again.')
+          return new Response('ok')
+        }
+        const quote = await env.STATE.getByName(String(message.chat.id)).consumeAssessmentQuote(token, message.chat.id, Math.floor(Date.now() / 1_000))
+        if (!quote || !['yes', 'no'].includes(quote.side)) {
+          await answerTelegramCallback(env, callback.id, locale === 'zh' ? '此确认已使用或过期，请重新报价。' : 'This confirmation was used or expired. Request a fresh quote.')
+          return new Response('ok')
+        }
+        confirmedKalshi = { ticker: quote.slug, side: quote.side as 'yes' | 'no', cost: quote.cost, referencePrice: quote.referencePrice, tickSize: quote.tickSize }
+        confirmationReceivedAtMs = Date.now()
+        await answerTelegramCallback(env, callback.id, locale === 'zh' ? '已确认，正在评估。' : 'Confirmed. Assessment is starting.')
+        command = { command: 'kalshi', args: quote.slug + ' ' + quote.side }
       } else if (callbackData === 'market:btc:up' || callbackData === 'market:btc:down') {
         const side = callbackData.endsWith(':up') ? 'up' : 'down'
         await answerTelegramCallback(env, callback.id, locale === 'zh' ? '正在获取当前价格和账户信息。' : 'Checking the current price and account.')
         command = { command: 'check', args: `btc ${side}` }
+      } else if (kalshiSelectMatch) {
+        // The selected Kalshi side has already been validated above.
       } else {
         await answerTelegramCallback(env, callback.id, 'This button has expired. Use /start for a fresh menu.')
         return new Response('ok')
@@ -1269,12 +1488,12 @@ export default {
       await sendTelegramMessage(env, message.chat.id, 'Open a private chat with this bot to view your account and request assessments.')
       return new Response('ok')
     }
-    if ((command.command === 'link' || command.command === 'unlink' || command.command === 'account' || command.command === 'lending' || command.command === 'perp' || command.command === 'swap') && message.chat.id <= 0) {
+    if ((command.command === 'link' || command.command === 'unlink' || command.command === 'account' || command.command === 'lending' || command.command === 'perp' || command.command === 'swap' || command.command === 'kalshi') && message.chat.id <= 0) {
       await sendTelegramMessage(env, message.chat.id, 'Account linking, credits, and scenario assessments are available in a private chat with the bot.')
       return new Response('ok')
     }
-    if ((command.command === 'check' || command.command === 'evidence' || command.command === 'evidence-record') && message.chat.id <= 0) {
-      await sendTelegramMessage(env, message.chat.id, 'Polymarket assessments and evidence are available in a private chat with the bot.')
+    if ((command.command === 'check' || command.command === 'kalshi' || command.command === 'evidence' || command.command === 'evidence-record') && message.chat.id <= 0) {
+      await sendTelegramMessage(env, message.chat.id, 'Prediction-market assessments and evidence are available in a private chat with the bot.')
       return new Response('ok')
     }
 
@@ -1286,6 +1505,14 @@ export default {
       ? { kind: 'market' as const, value: assessableBtcPriceContractSlug(), allowEventFallback: false }
       : normalizedMarket
     const requestedSlug = requestedReference?.value ?? null
+    const kalshiArgs = command.command === 'kalshi' ? command.args.split(/\s+/).filter(Boolean) : []
+    const kalshiTicker = kalshiArgs.length >= 1 && kalshiArgs.length <= 2
+      ? (() => { try { return kalshiTickerFromReference(kalshiArgs[0]!) } catch { return null } })()
+      : null
+    const kalshiSide = kalshiArgs.length === 2 && ['yes', 'no'].includes(kalshiArgs[1]!.toLowerCase())
+      ? kalshiArgs[1]!.toLowerCase() as 'yes' | 'no'
+      : null
+    const validKalshiInput = command.command === 'kalshi' && Boolean(kalshiTicker) && (kalshiArgs.length === 1 || kalshiSide !== null)
     const validMarketLookup = command.command === 'check' && Boolean(requestedReference && !requestedSide)
     const validCheck = command.command === 'check' && requestedReference?.kind === 'market' && Boolean(requestedSlug && requestedSide && requestedSide.trim().length <= 100 &&
       !/[\u0000-\u001f\u007f]/.test(requestedSide) && requestedSide.trim())
@@ -1305,7 +1532,7 @@ export default {
     const reservation = await object.reserveUpdate(
       update.update_id,
       Math.floor(Date.now() / 1000),
-      validCheck || validMarketLookup || validEvidence || command.command === 'scenario-run' || Boolean(scenarioCommand) ? 'check' : 'other',
+      validCheck || validMarketLookup || validEvidence || validKalshiInput || command.command === 'scenario-run' || Boolean(scenarioCommand) ? 'check' : 'other',
     )
     if (reservation === 'duplicate') return new Response('ok')
     if (reservation === 'in_progress') return new Response('update is still being processed', { status: 503 })
@@ -1352,6 +1579,98 @@ export default {
           : (locale === 'zh' ? '无法生成或验证可信评估，系统暂时无法确认冲正。请先用 /account 查看余额，再联系支持；不要重复提交。' : 'A trusted assessment could not be produced or verified, and the system could not confirm the reversal. Check /account and contact support before retrying.')
       }
       replyMarkup = localizedMenu(locale, env)
+    } else if (command.command === 'kalshi') {
+      if (!validKalshiInput || !kalshiTicker) {
+        reply = locale === 'zh'
+          ? '用法：/kalshi <Kalshi 市场链接或 ticker> [yes|no]。也可以直接发送 Kalshi 市场链接。'
+          : 'Usage: /kalshi <Kalshi market link or ticker> [yes|no]. You can also send a Kalshi market link directly.'
+        replyMarkup = localizedMenu(locale, env)
+      } else {
+        const selectedSide = confirmedKalshi?.side ?? kalshiSide
+        try {
+          const quoteReference = await fetchKalshiMarketReference(kalshiTicker, selectedSide ?? 'yes')
+          if (!selectedSide) {
+            const token = Array.from(crypto.getRandomValues(new Uint8Array(12)), byte => byte.toString(16).padStart(2, '0')).join('')
+            const now = Math.floor(Date.now() / 1_000)
+            await object.createKalshiMarketSelection(token, message.chat.id, quoteReference.ticker, quoteReference.title, now + 300, now)
+            const yesBid = quoteReference.yesBid === null ? 'n/a' : String(Math.round(quoteReference.yesBid * 100)) + '¢'
+            const yesAsk = quoteReference.yesAsk === null ? 'n/a' : String(Math.round(quoteReference.yesAsk * 100)) + '¢'
+            const noBid = quoteReference.noBid === null ? 'n/a' : String(Math.round(quoteReference.noBid * 100)) + '¢'
+            const noAsk = quoteReference.noAsk === null ? 'n/a' : String(Math.round(quoteReference.noAsk * 100)) + '¢'
+            reply = locale === 'zh'
+              ? 'Kalshi 二元市场\n' + safeField(quoteReference.title, 220) + '\nTicker：' + quoteReference.ticker + '\nYES 买/卖：' + yesBid + ' / ' + yesAsk + ' · NO 买/卖：' + noBid + ' / ' + noAsk + '\n\n请选择要评估的市场一侧。接下来会先显示评估费用并等待你确认。'
+              : 'Kalshi binary market\n' + safeField(quoteReference.title, 220) + '\nTicker: ' + quoteReference.ticker + '\nYES bid/ask: ' + yesBid + ' / ' + yesAsk + ' · NO bid/ask: ' + noBid + ' / ' + noAsk + '\n\nChoose a side to assess. The bot will show the assessment price and wait for your confirmation.'
+            replyMarkup = kalshiSideKeyboard(token, locale)
+          } else {
+            const account = await telegramAccountStatus(env, message.chat.id)
+            const cost = account.assessmentCostCredits
+            const available = Math.max(0, (account.balance ?? 0) - (account.frozen ?? 0))
+            if (!Number.isSafeInteger(cost) || !cost) {
+              reply = locale === 'zh' ? '暂时无法核实评估价格；没有发起评估，请稍后重试。' : 'The assessment price could not be verified. No assessment ran; please retry later.'
+            } else if (!account.linked && env.ALLOWED_CHAT_IDS?.trim() === '*') {
+              reply = locale === 'zh' ? '赞助试用仅在封闭白名单试点中开放。请绑定 Insight 账户后使用自己的积分。' : 'Sponsored assessments are limited to the closed allowlisted pilot. Link your Insight account to use your credits.'
+            } else if (account.linked && available < cost) {
+              reply = locale === 'zh' ? '可用积分不足。本次需要 ' + cost + '，当前可用 ' + available + '。使用 /account 查看余额。' : 'Not enough available credits. This assessment needs ' + cost + '; available: ' + available + '. Use /account to review your balance.'
+            } else if (!confirmedKalshi) {
+              const quote = await issueKalshiQuote(object, message.chat.id, quoteReference, selectedSide, cost, account.linked, available, locale)
+              reply = quote.text
+              replyMarkup = quote.keyboard
+            } else if (confirmedKalshi.ticker !== quoteReference.ticker || confirmedKalshi.cost !== cost) {
+              const quote = await issueKalshiQuote(object, message.chat.id, quoteReference, selectedSide, cost, account.linked, available, locale)
+              reply = locale === 'zh' ? '市场或评估费用已变化，旧确认已作废。请核对新报价：\n\n' + quote.text : 'The market or assessment price changed; the old confirmation is void. Review this updated quote:\n\n' + quote.text
+              replyMarkup = quote.keyboard
+            } else if (exceedsOnePriceTick(confirmedKalshi.referencePrice, quoteReference.chosenSidePrice, Math.min(confirmedKalshi.tickSize, quoteReference.tickSize))) {
+              const quote = await issueKalshiQuote(object, message.chat.id, quoteReference, selectedSide, cost, account.linked, available, locale)
+              reply = locale === 'zh' ? 'Kalshi 报价变化超过 1¢，旧确认已作废。请审核新报价：\n\n' + quote.text : 'The Kalshi quote moved by more than 1¢; the old confirmation is void. Review the new quote:\n\n' + quote.text
+              replyMarkup = quote.keyboard
+            } else if (account.linked) {
+              linkedAssessmentForRefund = { telegramUserId: message.chat.id, updateId: update.update_id }
+              reply = await checkKalshiGuard(env, quoteReference.ticker, selectedSide, { telegramUserId: message.chat.id, updateId: update.update_id }, {
+                price: confirmedKalshi.referencePrice, tickSize: confirmedKalshi.tickSize,
+              }, locale)
+              successfulPolymarketAssessment = true
+            } else {
+              const globalBudget = env.STATE.getByName('sponsored-trial-global-v1')
+              if (!globalBudget.reserveSponsoredTrialBudget(update.update_id, cost, Math.floor(Date.now() / 1000))) {
+                reply = locale === 'zh' ? '本月赞助试点额度已用完或暂不可用。没有发起评估；请绑定 Insight 账户使用自己的积分。' : 'The monthly sponsored pilot budget is exhausted or unavailable. No assessment ran; link your Insight account to use your credits.'
+              } else {
+                reservedSponsoredBudget = true
+                const trial = await object.reservePolymarketTrial(message.chat.id, update.update_id, Math.floor(Date.now() / 1000))
+                if (trial === 'used') reply = locale === 'zh' ? '你的赞助评估已使用。使用 /link 绑定 Insight 账户后，可使用自己的积分继续。' : 'Your sponsored assessment has been used. Link your Insight account with /link to continue using your credits.'
+                else if (trial === 'in_progress') reply = locale === 'zh' ? '赞助评估仍在处理中，请等待结果后重试。' : 'A sponsored assessment is already processing. Wait for its result before trying again.'
+                else {
+                  reservedFreeTrial = true
+                  reply = await checkKalshiGuard(env, quoteReference.ticker, selectedSide, undefined, {
+                    price: confirmedKalshi.referencePrice, tickSize: confirmedKalshi.tickSize,
+                  }, locale)
+                  successfulPolymarketAssessment = true
+                  reply += locale === 'zh' ? '\n赞助试点：未扣除你的积分。' : '\nSponsored pilot: no user credits were charged.'
+                }
+              }
+            }
+          }
+        } catch (error) {
+          const code = safeOperationalErrorCode(error)
+          console.error(JSON.stringify({ event: 'telegram_kalshi_assessment_failed', code }))
+          if (linkedAssessmentForRefund) {
+            try {
+              await refundUndeliveredAssessment(env, message.chat.id, update.update_id)
+              linkedAssessmentForRefund = null
+            } catch (refundError) {
+              console.error(JSON.stringify({ event: 'telegram_kalshi_refund_failed', code: safeOperationalErrorCode(refundError) }))
+            }
+          }
+          if (reservedSponsoredBudget) env.STATE.getByName('sponsored-trial-global-v1').releaseSponsoredTrialBudget(update.update_id, Math.floor(Date.now() / 1000))
+          if (reservedFreeTrial) {
+            object.releasePolymarketTrial(message.chat.id, update.update_id)
+            reservedFreeTrial = false
+          }
+          reply = code === 'KALSHI_PRICE_MOVED' && confirmedKalshi
+            ? (locale === 'zh' ? '评估期间 Kalshi 报价发生变化，本次没有扣费。请重新发送 /kalshi 查看当前报价并再次确认。' : 'The Kalshi quote moved during assessment. Nothing was charged; send /kalshi again to review and confirm the current quote.')
+            : (locale === 'zh' ? '无法生成或验证可信的 Kalshi 评估；没有接受订单或发起交易。若积分冲正未确认，请先使用 /account 查看余额。' : 'A trusted Kalshi assessment could not be produced or verified. No order or transaction was submitted. If a credit reversal is unconfirmed, check /account before retrying.')
+        }
+        if (!replyMarkup) replyMarkup = localizedMenu(locale, env)
+      }
     } else if (command.command === 'lending' || command.command === 'perp' || command.command === 'swap') {
       if (!command.args) {
         reply = locale === 'zh' ? '请按上方场景提示发送参数。报价和余额会先展示；点击确认后才读取实时数据并评估。' : 'Send the values shown in the scenario instructions. The cost and balance are shown first; live data is read only after you confirm.'
@@ -1489,8 +1808,8 @@ export default {
       }
       if (command.command === 'help') {
         reply = locale === 'zh'
-          ? '使用 /menu 选择场景。Polymarket 可直接发送 event/market 链接；多市场 event 会先选择子市场，再选择 Yes/No。也可用 /check <链接|slug|ID>。/account 查看余额，/usage 查看记录，/link 或 /unlink 管理账户绑定，/privacy 查看隐私说明，/cancel 取消。只读评估不会代表你交易。'
-          : 'Use /menu to choose a scene. Send a Polymarket event or market link directly; for multi-market events, choose a market and then Yes/No. You can also use /check <link|slug|ID>. /account shows your balance; /usage shows recent assessments; /link and /unlink manage account linking; /privacy explains data use; /cancel exits. Read-only assessments never trade for you.'
+          ? '使用 /menu 选择场景。Polymarket 可直接发送 event/market 链接；Kalshi 可发送市场链接或用 /kalshi <ticker>，再选择 YES/NO。两者都会先显示场所报价和账户费用，确认后才评估。/account 查看余额，/usage 查看记录，/link 或 /unlink 管理账户绑定，/privacy 查看隐私说明，/cancel 取消。只读评估不会预测结果、推荐交易或下单。'
+          : 'Use /menu to choose a scene. Send Polymarket event/market links; for Kalshi, send a market link or use /kalshi <ticker>, then choose YES/NO. Both show venue quotes and account cost before confirmation. /account shows your balance; /usage shows recent assessments; /link and /unlink manage account linking; /privacy explains data use; /cancel exits. Read-only assessments do not forecast outcomes, recommend trades, or place orders.'
         replyMarkup = localizedMenu(locale, env)
       } else {
         const cost = linkedAccount?.assessmentCostCredits
@@ -1500,8 +1819,8 @@ export default {
             ? (locale === 'zh' ? `可体验一次试点赞助评估；每个账户一次，试点每月上限 ${SPONSORED_TRIAL_MONTHLY_CREDIT_CAP} 积分。` : `You can try one sponsored pilot assessment per Telegram account, within a global monthly ceiling of ${SPONSORED_TRIAL_MONTHLY_CREDIT_CAP} credits.`)
             : (locale === 'zh' ? '暂时无法确认账户状态和评估价格，评估功能暂不可用；请稍后重试。' : 'Account status and assessment pricing are temporarily unavailable. Assessments stay disabled; please retry later.')
         reply = locale === 'zh'
-          ? `欢迎使用 Insight × PriorSeal。选择下方四个只读评估场景。\nPolymarket：直接发送开放 event 或 market 链接；多选项 event 会先选具体市场，再选结果。\n借贷：填写 Aave 或 Compound（Base）假设仓位；永续：填写 Hyperliquid BTC/ETH 仓位；DEX：从 Base、BNB Chain、Monad 的已审核兑换池中选择路线。\n先核对参数、费用和可用余额，再确认评估。Polymarket 报价最长有效 2 分钟；其他场景确认按钮 7 天后过期。无需 JSON 或时间戳。\n机器人不会连接钱包、读取真实仓位、签名、授权或提交交易。`
-          : `Welcome to Insight × PriorSeal. Choose one of the four read-only scenes below.\nPolymarket: send an open event or market link. For multi-market events, choose a specific market and then an outcome.\nLending: enter a what-if Aave or Compound position on Base. Perps: enter a Hyperliquid BTC/ETH position. DEX: choose a reviewed route on Base, BNB Chain, or Monad.\nReview your inputs, cost, and available balance before confirming. Polymarket quotes last up to 2 minutes; other confirmation buttons expire after 7 days. No JSON or timestamps needed.\nThe bot never connects a wallet, reads live positions, signs, authorizes, or submits transactions.`
+          ? `欢迎使用 Insight × PriorSeal。选择下方只读评估场景。\nPolymarket：发送开放 event/market 链接；Kalshi：发送市场链接或用 /kalshi <ticker>。先选择具体市场和 YES/NO，再审核场所报价、费用和余额。\n借贷：填写 Aave 或 Compound 假设仓位；永续：填写 Hyperliquid BTC/ETH 仓位；DEX：选择已审核路线。\n确认后才读取评估数据。机器人不会连接钱包、读取真实仓位、预测市场结果、推荐交易、签名、授权或下单。`
+          : `Welcome to Insight × PriorSeal. Choose a read-only assessment scene.\nPolymarket: send an open event/market link. Kalshi: send a market link or use /kalshi <ticker>, then choose YES/NO. Review the venue quote, cost, and balance before confirming.\nLending: enter an Aave or Compound what-if position. Perps: enter a Hyperliquid BTC/ETH position. DEX: choose a reviewed route.\nAssessment data is read only after confirmation. The bot never connects a wallet, reads live positions, forecasts outcomes, recommends trades, signs, authorizes, or places orders.`
         replyMarkup = localizedMenu(locale, env)
       }
     } else if (command.command === 'privacy') {
@@ -1540,8 +1859,8 @@ export default {
           const scenarioCost = account.scenarioAssessmentCostCredits
           reply = typeof cost === 'number' && Number.isSafeInteger(cost) && cost > 0
             ? (locale === 'zh'
-              ? `已绑定 Insight 账户。总积分：${balance}；冻结：${account.frozen ?? 0}；可用：${available}。Polymarket 每次 ${cost} 积分${typeof scenarioCost === 'number' ? `；借贷、永续和 DEX 场景每次 ${scenarioCost} 积分` : ''}。只有成功生成可信评估后才扣费。`
-              : `Insight account linked. Credits: ${balance}; frozen: ${account.frozen ?? 0}; available: ${available}. Polymarket assessments cost ${cost} credits${typeof scenarioCost === 'number' ? `; other scene assessments cost ${scenarioCost}` : ''}. Credits are charged only after a trusted assessment is produced.`)
+              ? `已绑定 Insight 账户。总积分：${balance}；冻结：${account.frozen ?? 0}；可用：${available}。Polymarket 和 Kalshi 市场评估每次 ${cost} 积分${typeof scenarioCost === 'number' ? `；借贷、永续和 DEX 场景每次 ${scenarioCost} 积分` : ''}。只有成功生成可信评估后才扣费。`
+              : `Insight account linked. Credits: ${balance}; frozen: ${account.frozen ?? 0}; available: ${available}. Polymarket and Kalshi market assessments cost ${cost} credits${typeof scenarioCost === 'number' ? `; other scene assessments cost ${scenarioCost}` : ''}. Credits are charged only after a trusted assessment is produced.`)
             : (locale === 'zh' ? '已绑定 Insight 账户，但暂时无法确认当前价格；评估暂不可用。' : 'Insight account linked, but current pricing is unavailable; assessments are temporarily disabled.')
         }
       } catch {

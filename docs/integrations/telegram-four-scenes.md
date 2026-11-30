@@ -7,6 +7,7 @@ The product does not create PriorSeal authorizations, connect to wallets, or act
 | Scenario | User entry | Insight role | PriorSeal role | Current state |
 | --- | --- | --- | --- | --- |
 | Polymarket | `/start` → **Assess Polymarket**; send an event/market link or use `/check <link|slug|ID> [outcome]` | Assess an open binary market and selected outcome | Verify signed decisions and evidence | Event links list open child markets; market outcomes and quote/balance are shown before confirmation |
+| Kalshi | `/start` → **Assess Kalshi**; send a Kalshi market link or use `/kalshi <ticker>` | Assess open binary markets and the selected YES/NO side | Verify the signed Kalshi Guard decision | Shows YES/NO quotes, cost, and balance before confirmation; rejects non-binary markets; no forecasts or orders |
 | Multichain lending | Menu → guided Mini App | Assess reviewed deployments on Base, Polygon, Arbitrum, BNB Chain, Monad, and HyperEVM using caller-declared post-action collateral and debt | Verify signed assessment evidence | Assessment-only; linked Insight account required; no wallet reads; exact market references required where the guard needs them |
 | Perpetuals | Menu → guided Mini App | Assess reviewed markets on Hyperliquid, Synthetix/Base, Aster/BNB Chain, Perpl/Monad, and Drift/Solana | Verify signed assessment evidence | Caller-declared size and margin; live venue/oracle evidence; no order signing or submission |
 | DEX swap | Menu → guided Mini App | Nine reviewed route options across Base, BNB Chain, and Monad; six support exact pre-signing Guard | Verify signed assessment evidence | Exact amount, recipient, quote freshness, slippage, price impact, TWAP/reference checks; returns unsigned approval/swap calls only |
@@ -29,6 +30,13 @@ PriorSeal's separate authorization and execution-verification products remain ou
 - One successful sponsored sample is available before linking, limited to one per Telegram account and a global ceiling of 200 Insight credits per UTC calendar month (currently at most ten samples at 20 credits each). This pilot subsidy is available only to the configured private beta allowlist; it fails closed if current pricing or the shared budget is unavailable. `/link` opens a 15-minute one-time confirmation on the authenticated Insight website. `/account` reports linked status and credits; `/usage` lists the last ten billed assessments; `/privacy` opens the privacy notice; `/help` and `/cancel` explain or exit the flow; `/unlink` removes the association. Linked successful assessments consume the user's Insight credits idempotently; failed assessments and undelivered trials release their reservations.
 - `/evidence <market-id>` requires a linked Insight account, explicit confirmation, and a reviewed BLS macro-market binding. It charges only after signed evidence is verified, retains only the signed artifact for up to 30 days, and compensates failed delivery. `/evidence-record <record-id>` rechecks the commitment; retrieval is not a fresh assessment.
 - This bot does not create or manage CLOB orders.
+
+## Kalshi
+
+- Send a `kalshi.com/markets/...` link directly, or use `/kalshi <ticker>`. The bot validates the ticker with Kalshi's public market API and only accepts an open binary market. Scalar markets and malformed or stale market responses fail closed.
+- The bot displays the market title and YES/NO bid and ask, then asks the user to select one side. It shows the selected-side reference price, assessment price, available balance, and close time before requesting explicit confirmation. The confirmation expires after two minutes; before assessment, the bot refreshes the Kalshi quote and requires a new confirmation if it moves by more than one cent.
+- After confirmation, Insight evaluates the selected Kalshi market using the `kalshi-prediction-mainnet` Guard. Telegram accepts only a signed decision whose hash, trusted key, ticker, action, and short validity window verify. Linked assessments use the existing Telegram billing flow; eligible allowlisted users may use the one-time sponsored sample.
+- The report labels the probability as a Kalshi venue quote. Kalshi's official API-declared settlement metadata is not independently recomputed. The bot does not forecast, recommend a side, connect a wallet, create an order, or submit a transaction.
 
 ## Multichain lending
 

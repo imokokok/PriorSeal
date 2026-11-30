@@ -76,6 +76,11 @@ export class TelegramBotState extends DurableObject<Env> {
         expires_at INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0
       )`)
       ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS market_selections_expiry ON market_selections(expires_at)')
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS kalshi_market_selections (
+        token TEXT PRIMARY KEY, telegram_user_id TEXT NOT NULL, market_ticker TEXT NOT NULL,
+        title TEXT NOT NULL, expires_at INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0
+      )`)
+      ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS kalshi_market_selections_expiry ON kalshi_market_selections(expires_at)')
       ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS event_market_selections (
         token TEXT PRIMARY KEY, telegram_user_id TEXT NOT NULL, event_slug TEXT NOT NULL,
         event_title TEXT NOT NULL, markets_json TEXT NOT NULL, expires_at INTEGER NOT NULL,
@@ -385,6 +390,31 @@ export class TelegramBotState extends DurableObject<Env> {
     if (!Array.isArray(outcomes) || outcomes.length !== 2 || outcomes.some((value) => typeof value !== 'string')) return null
     sql.exec('UPDATE market_selections SET consumed = 1 WHERE token = ? AND consumed = 0', token)
     return { marketId: row.market_id, marketSlug: row.market_slug, question: row.question, outcome: outcomes[outcomeIndex] as string }
+  }
+
+  createKalshiMarketSelection(token: string, telegramUserId: number, marketTicker: string, title: string, expiresAt: number, now: number): void {
+    if (!/^[a-f0-9]{24}$/.test(token) || !Number.isSafeInteger(telegramUserId) || telegramUserId <= 0 ||
+        !/^[A-Z0-9][A-Z0-9._:-]{0,255}$/.test(marketTicker) || !title.trim() || title.length > 2_048 ||
+        !Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt > now + 300) {
+      throw new TypeError('Invalid Kalshi selection')
+    }
+    const sql = this.ctx.storage.sql
+    sql.exec('DELETE FROM kalshi_market_selections WHERE expires_at <= ?', now)
+    sql.exec('INSERT INTO kalshi_market_selections(token, telegram_user_id, market_ticker, title, expires_at) VALUES (?, ?, ?, ?, ?)',
+      token, String(telegramUserId), marketTicker, title, expiresAt)
+  }
+
+  consumeKalshiMarketSelection(token: string, telegramUserId: number, side: 'yes' | 'no', now: number): { ticker: string; title: string; side: 'yes' | 'no' } | null {
+    if (!/^[a-f0-9]{24}$/.test(token) || !Number.isSafeInteger(telegramUserId) || telegramUserId <= 0 ||
+        !['yes', 'no'].includes(side) || !Number.isSafeInteger(now) || now < 0) return null
+    const sql = this.ctx.storage.sql
+    const row = sql.exec<{ market_ticker: string; title: string; expires_at: number; consumed: number }>(
+      'SELECT market_ticker, title, expires_at, consumed FROM kalshi_market_selections WHERE token = ? AND telegram_user_id = ? LIMIT 1',
+      token, String(telegramUserId),
+    ).toArray()[0]
+    if (!row || row.expires_at <= now || row.consumed !== 0 || !/^[A-Z0-9][A-Z0-9._:-]{0,255}$/.test(row.market_ticker) || !row.title.trim()) return null
+    sql.exec('UPDATE kalshi_market_selections SET consumed = 1 WHERE token = ? AND consumed = 0', token)
+    return { ticker: row.market_ticker, title: row.title, side }
   }
 
   createEventMarketSelection(
