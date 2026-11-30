@@ -39,6 +39,13 @@ jobs:
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
 
+      - name: Install maintenance example dependencies
+        run: |
+          npm ci --prefix examples/aps-priorseal-decision-binding-v1 \
+            --ignore-scripts \
+            --no-audit \
+            --no-fund
+
       - name: Regenerate SDK and core artifacts
         run: |
           npm run sdk:build
