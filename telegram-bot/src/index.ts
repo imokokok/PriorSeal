@@ -674,8 +674,10 @@ async function assessLinkedScenario(env: Env, telegramUserId: number, updateId: 
   const scenarioLabel = decision.scenario === 'base_lending'
     ? (locale === 'zh' ? '多链借贷' : 'Multichain lending')
     : decision.scenario === 'hyperliquid_perps'
-      ? (locale === 'zh' ? 'Hyperliquid 永续' : 'Hyperliquid perps')
-      : (locale === 'zh' ? 'DEX 报价' : 'DEX quote')
+      ? (locale === 'zh' ? '永续合约风险评估' : 'Perpetual market risk check')
+      : decision.assessment.schema === 'insight.telegram-dex-exact-guard-assessment.v1'
+        ? (locale === 'zh' ? 'DEX 精确兑换 Guard' : 'DEX exact swap Guard')
+        : (locale === 'zh' ? 'DEX 报价' : 'DEX quote')
   const verdictLabel = riskVerdict === 'ALLOW'
     ? (locale === 'zh' ? '低风险信号' : 'ALLOW')
     : riskVerdict === 'CAUTION'
@@ -686,17 +688,36 @@ async function assessLinkedScenario(env: Env, telegramUserId: number, updateId: 
     : []
   const notes = detail(decision.assessment.reasons, 3)
   const limitations = detail(decision.assessment.limitations, 3)
+  const scope = isRecord(decision.assessment.scope) ? decision.assessment.scope : null
+  const market = isRecord(decision.assessment.market) ? decision.assessment.market : null
+  const projected = isRecord(decision.assessment.projected) ? decision.assessment.projected : null
+  const exactInput = market && isRecord(market.exactInput) ? market.exactInput : null
+  const routeLabel = market && typeof market.market === 'string' ? market.market : null
+  const assetPair = market && typeof market.sourceAsset === 'string' && typeof market.destinationAsset === 'string'
+    ? `${market.sourceAsset} → ${market.destinationAsset}`
+    : null
   const summary = [
     `${locale === 'zh' ? '场景' : 'Scenario'}: ${scenarioLabel}`,
+    ...(typeof scope?.protocolId === 'string' ? [`${locale === 'zh' ? '交易场所' : 'Venue'}: ${safeField(scope.protocolId, 100)}`] : []),
+    ...(routeLabel ? [`${locale === 'zh' ? '兑换路线' : 'Route'}: ${safeField(routeLabel, 120)}${assetPair ? ` · ${assetPair}` : ''}`] : []),
+    ...(typeof projected?.effectiveLeverage === 'number' && Number.isFinite(projected.effectiveLeverage)
+      ? [`${locale === 'zh' ? '预估杠杆' : 'Estimated leverage'}: ${projected.effectiveLeverage.toFixed(2)}×`] : []),
+    ...(typeof exactInput?.priceImpactBps === 'number' && Number.isFinite(exactInput.priceImpactBps)
+      ? [`${locale === 'zh' ? '价格影响' : 'Price impact'}: ${(exactInput.priceImpactBps / 100).toFixed(2)}%`] : []),
+    ...(typeof exactInput?.effectiveDestinationPerSource === 'number' && Number.isFinite(exactInput.effectiveDestinationPerSource) && assetPair
+      ? [`${locale === 'zh' ? '报价比例' : 'Quote rate'}: 1 ${assetPair.split(' → ')[0]} ≈ ${exactInput.effectiveDestinationPerSource.toPrecision(6)} ${assetPair.split(' → ')[1]}`] : []),
     `${locale === 'zh' ? '评估' : 'Verdict'}: ${verdictLabel}`,
     `${locale === 'zh' ? '评估时间' : 'Assessment time'}: ${String(decision.assessment.evaluatedAt ?? 'n/a')}`,
     ...(notes.length ? [`${locale === 'zh' ? '判断依据' : 'Review notes'}: ${notes.join('; ')}`] : []),
     ...(limitations.length ? [`${locale === 'zh' ? '范围限制' : 'Scope limits'}: ${limitations.join('; ')}`] : []),
-    `${locale === 'zh' ? '签名有效至' : 'Attestation valid through'}: ${new Date(Number(data.validUntil) * 1000).toISOString()}`,
+    ...(typeof decision.assessment.validUntil === 'number' ? [`${locale === 'zh' ? '待签调用有效至' : 'Prepared calls valid through'}: ${new Date(decision.assessment.validUntil * 1000).toISOString()}`] : []),
+    `${locale === 'zh' ? '评估签名有效至' : 'Assessment attestation valid through'}: ${new Date(Number(data.validUntil) * 1000).toISOString()}`,
     `${locale === 'zh' ? '签名评估摘要' : 'Signed assessment'}: ${committed}`,
     `${locale === 'zh' ? '交易权限' : 'Transaction authority'}: none`,
     `${locale === 'zh' ? 'Insight 扣除积分' : 'Insight credits charged'}: ${String(isRecord(response.billing) ? response.billing.chargedCredits : 'confirmed')}`,
-    locale === 'zh' ? '这是只读评估，不是交易指令或结果保证。' : 'This is a read-only assessment, not a trade instruction or guarantee.',
+    decision.assessment.schema === 'insight.telegram-dex-exact-guard-assessment.v1'
+      ? (locale === 'zh' ? '这是待你复核的未签名调用；不要签署已过期或 BLOCK 的结果。机器人不代签、不广播。' : 'These calls are unsigned and require your review. Never sign expired or BLOCK results. The bot does not sign or broadcast.')
+      : (locale === 'zh' ? '这是只读风险评估，不是交易指令或结果保证；机器人不代签、不广播。' : 'This is a read-only risk assessment, not a trade instruction or guarantee. The bot does not sign or broadcast.'),
   ].join('\n')
   return { text: summary, evidence: decision }
 }
@@ -1026,8 +1047,8 @@ export default {
             { command: 'cancel', description: 'Cancel the current step' },
             { command: 'unlink', description: 'Unlink your Insight account' },
             { command: 'lending', description: 'Assess a lending scenario' },
-            { command: 'perp', description: 'Assess a Hyperliquid perp scenario' },
-            { command: 'swap', description: 'Review a Base DEX swap quote' },
+            { command: 'perp', description: 'Assess a supported perpetual market' },
+            { command: 'swap', description: 'Assess a reviewed DEX route' },
           ],
         }
         const commandsResponse = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/setMyCommands`, {

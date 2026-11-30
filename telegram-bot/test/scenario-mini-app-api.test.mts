@@ -18,6 +18,16 @@ test('Telegram Mini App accepts reviewed lending, perp, and DEX inputs', () => {
     }))?.scenario,
     'hyperliquid_perps',
   )
+  for (const [protocolId, assetSymbol, marginAssetSymbol] of [
+    ['synthetix-perps-v3-base', 'SOL', 'USDC'],
+    ['aster-perps-bnb-mainnet', 'BTC', 'USDT'],
+    ['perpl-perps-monad-mainnet', 'MON', 'AUSD'],
+    ['drift-v2-mainnet', 'SOL', 'USDC'],
+  ]) {
+    assert.equal(parseScenarioMiniAppData(envelope('hyperliquid_perps', {
+      protocolId, action: 'open_long', assetSymbol, marginAssetSymbol, sizeUsd: 600, marginValueUsd: 300,
+    }))?.scenario, 'hyperliquid_perps')
+  }
   for (const profileId of [
     'base-aerodrome-slipstream-weth-usdc-cl100',
     'base-aerodrome-slipstream-usdc-usdt-cl1',
@@ -27,6 +37,7 @@ test('Telegram Mini App accepts reviewed lending, perp, and DEX inputs', () => {
     'bnb-pancakeswap-v3-usdt-usdc',
     'bnb-pancakeswap-v3-usdt-wbnb',
     'monad-wmon-usdc',
+    'monad-pancakeswap-v3-wmon-usdc-500',
   ]) {
     const payload = parseScenarioMiniAppData(envelope('dex_swap', {
       profileId, direction: 'token0-to-token1', amountIn: '0.01',
@@ -55,9 +66,24 @@ test('Telegram Mini App rejects unknown fields, profiles, values, and oversized 
   assert.equal(parseScenarioMiniAppData('{'), null)
   assert.equal(parseScenarioMiniAppData('x'.repeat(4_097)), null)
   assert.equal(parseScenarioMiniAppData(envelope('dex_swap', { ...validInput, recipient: '0x1111111111111111111111111111111111111111' })), null)
+  assert.equal(parseScenarioMiniAppData(envelope('dex_swap', {
+    profileId: 'monad-pancakeswap-v3-wmon-usdc-500', direction: 'token0-to-token1', amountIn: '0.01',
+    recipient: '0x1111111111111111111111111111111111111111', maxSlippageBps: 50,
+  }))?.scenario, 'dex_swap')
+  assert.equal(parseScenarioMiniAppData(envelope('dex_swap', {
+    profileId: 'monad-wmon-usdc', direction: 'token0-to-token1', amountIn: '0.01',
+    recipient: '0x1111111111111111111111111111111111111111',
+  })), null)
+  assert.equal(parseScenarioMiniAppData(envelope('dex_swap', {
+    profileId: 'monad-pancakeswap-v3-wmon-usdc-500', direction: 'token0-to-token1', amountIn: '0.01',
+    recipient: '0x1111111111111111111111111111111111111111', maxSlippageBps: 500,
+  })), null)
   assert.equal(parseScenarioMiniAppData(envelope('dex_swap', { ...validInput, profileId: 'ethereum-unreviewed-pool' })), null)
   assert.equal(parseScenarioMiniAppData(envelope('dex_swap', { ...validInput, amountIn: '0' })), null)
   assert.equal(parseScenarioMiniAppData(envelope('hyperliquid_perps', {
     protocolId: 'hyperliquid-perps-mainnet', action: 'open_long', assetSymbol: 'HYPE', marginAssetSymbol: 'USDC', sizeUsd: 600, marginValueUsd: 300,
+  })), null)
+  assert.equal(parseScenarioMiniAppData(envelope('hyperliquid_perps', {
+    protocolId: 'aster-perps-bnb-mainnet', action: 'open_long', assetSymbol: 'BTC', marginAssetSymbol: 'USDC', sizeUsd: 600, marginValueUsd: 300,
   })), null)
 })
