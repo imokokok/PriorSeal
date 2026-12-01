@@ -24,6 +24,7 @@ import {
   type KalshiMarketReference,
   type PolymarketEventChoice,
   type PolymarketEventMarketChoice,
+  type PolymarketMarketChoice,
 } from './market-data.js'
 import { verifyInsightKalshiGuardDecision } from './kalshi-assessment.js'
 import { createInsightFetcher } from './insight-fetch.js'
@@ -475,12 +476,13 @@ async function issueAssessmentQuote(
   linked: boolean,
   available: number,
   locale: 'en' | 'zh',
+  marketChoice: PolymarketMarketChoice | null = null,
 ): Promise<{ text: string; keyboard: Record<string, unknown> } | null> {
   const reserve = await marketLatencyObject(env).getPolymarketLatencyReserve(Math.floor(Date.now() / 1_000))
   const priceContractEndMs = priceContractEndTimeMs(slug)
   if (priceContractEndMs !== undefined && !reserve) return null
   if (reserve) console.log(JSON.stringify({ event: 'polymarket_latency_reserve_applied', reserveMs: reserve.reserveMs, source: reserve.source }))
-  const reference = await fetchMarketReference(slug, side)
+  const reference = await fetchMarketReference(slug, side, marketChoice)
   // Start the user's quote window only after the market reference has loaded.
   // The market lookup is service latency, not time the user should have to spend.
   const nowMs = Date.now()
@@ -1919,7 +1921,8 @@ export default {
           }
         }
         if (eventChoice && eventChoice.markets.length === 1) {
-          choice = await fetchPolymarketMarketChoice(eventChoice.markets[0]!.id)
+          if (!eventChoice.singleMarketChoice) throw new Error('POLYMARKET_EVENT_INVALID')
+          choice = eventChoice.singleMarketChoice
           eventChoice = null
         }
         if (eventChoice) {
@@ -1985,7 +1988,7 @@ export default {
             ? null
             : await issueAssessmentQuote(
                 env, object, message.chat.id, quoteReference, selectedOutcome, cost,
-                account?.linked === true, available, locale,
+                account?.linked === true, available, locale, marketChoice,
               )
           if (!quote) {
             reply = localizedQuoteUnavailable(locale)
