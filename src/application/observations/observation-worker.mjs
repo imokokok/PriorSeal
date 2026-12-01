@@ -108,7 +108,7 @@ function createObservationWorker({ observe, saveObservation, observerManagesEvid
     async getStatus(jobId) {
       if (store?.getJobStatus) return store.getJobStatus(jobId);
       const job = store?.getJob ? await store.getJob(jobId) : jobs.get(jobId);
-      return job ? { jobId: job.jobId, state: job.state, attempts: job.attempts, nextAttemptAt: job.nextAttemptAt } : void 0;
+      return job ? { jobId: job.jobId, state: job.state, attempts: job.attempts, nextAttemptAt: job.nextAttemptAt, input: { txHash: job.input.txHash, ...typeof job.input.authorizationId === "string" ? { authorizationId: job.input.authorizationId } : {} } } : void 0;
     },
     list() {
       return store?.listJobs ? store.listJobs() : [...jobs.values()];

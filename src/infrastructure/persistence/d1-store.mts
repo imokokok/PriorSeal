@@ -22,7 +22,7 @@ type D1Value = string | number | boolean | null;
 type LogRow = { sequence: number; authorization_hash: string; accepted_at: number; previous_entry_hash: string | null; entry_hash: string };
 type AuthorizationRow = { authorization_json: string; acceptance_json: string; policy_json: string; timestamp_evidence_json: string | null; witness_evidence_json: string | null; status: string; bound_tx_hash: string | null; uses: number };
 type JobRow = { job_id: string; idempotency_key: string; coalesce_key: string | null; input_json: string; state: ObservationJob['state']; attempts: number; next_attempt_at: number; observation_json: string | null; result_json: string | null; error_json: string | null; created_at: number; lease_token: string | null; lease_expires_at: number | null };
-type JobStatusRow = Pick<JobRow, 'job_id' | 'state' | 'attempts' | 'next_attempt_at'>;
+type JobStatusRow = Pick<JobRow, 'job_id' | 'state' | 'attempts' | 'next_attempt_at'> & { authorization_id: unknown; tx_hash: unknown };
 type AgentUsageRow = { usage_id: string; account_id: string; route_id: string; request_key: string; credits: number; reserved_at: number; state: AgentUsageReservation['state'] };
 type AgentMeterAccountRow = { account_id: string; credential_hash: string; provisioned_credits: number; remaining_credits: number; status: AgentMeterAccount['status'] };
 type AgentCreditOperationRow = { operation_id: string; account_id: string; request_key: string; credits: number; reference: string | null; credited_at: number };
@@ -526,8 +526,8 @@ export function createD1Store(database: D1Database, options: { evidenceBucket?: 
     },
     async getJob(jobId: string) { const row = await first<JobRow>('SELECT * FROM observation_jobs WHERE job_id=?', jobId); return row ? restoreJob(row) : undefined; },
     async getJobStatus(jobId: string): Promise<ObservationJobStatus | undefined> {
-      const row = await first<JobStatusRow>('SELECT job_id,state,attempts,next_attempt_at FROM observation_jobs WHERE job_id=?', jobId);
-      return row ? { jobId: persistedStatus(row.job_id, 'job.jobId'), state: persistedStatus(row.state, 'job.state'), attempts: persistedCount(row.attempts, 'job.attempts'), nextAttemptAt: persistedCount(row.next_attempt_at, 'job.nextAttemptAt') } : undefined;
+      const row = await first<JobStatusRow>("SELECT job_id,state,attempts,next_attempt_at,JSON_EXTRACT(input_json,'$.authorizationId') AS authorization_id,JSON_EXTRACT(input_json,'$.txHash') AS tx_hash FROM observation_jobs WHERE job_id=?", jobId);
+      return row ? { jobId: persistedStatus(row.job_id, 'job.jobId'), state: persistedStatus(row.state, 'job.state'), attempts: persistedCount(row.attempts, 'job.attempts'), nextAttemptAt: persistedCount(row.next_attempt_at, 'job.nextAttemptAt'), input: { txHash: persistedStatus(row.tx_hash, 'job.input.txHash'), ...(row.authorization_id == null ? {} : { authorizationId: persistedStatus(row.authorization_id, 'job.input.authorizationId') }) } } : undefined;
     },
     async health() { await first('SELECT 1'); return 'd1'; },
   };

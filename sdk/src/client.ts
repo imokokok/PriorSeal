@@ -191,7 +191,7 @@ export class PriorSealClient {
     let previousState: string | undefined
     let nextPollIntervalMs = pollIntervalMs
     const maxPollIntervalMs = Math.max(pollIntervalMs, 5_000)
-    const timedOut = () => new PriorSealApiError(`Observation job did not finish within ${timeoutMs}ms; resume this job instead of submitting a new transaction`, { code: 'OBSERVATION_WAIT_TIMEOUT', details: { jobId, job: lastStatus, retryAfterMs: nextPollIntervalMs } })
+    const timedOut = () => new PriorSealApiError(`Observation job did not finish within ${timeoutMs}ms; resume this job instead of submitting a new transaction`, { code: 'OBSERVATION_WAIT_TIMEOUT', details: { jobId, ...(lastStatus?.input.authorizationId ? { authorizationId: lastStatus.input.authorizationId } : {}), ...(lastStatus?.input.txHash ? { txHash: lastStatus.input.txHash } : {}), job: lastStatus, retryAfterMs: nextPollIntervalMs } })
     const controller = new AbortController()
     const onAbort = () => controller.abort(options.signal?.reason)
     if (options.signal?.aborted) onAbort()
