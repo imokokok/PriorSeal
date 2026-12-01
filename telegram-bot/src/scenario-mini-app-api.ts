@@ -1,6 +1,12 @@
 type ScenarioPayload = {
   scenario: 'base_lending' | 'hyperliquid_perps' | 'dex_swap'
   request: Record<string, unknown>
+  accountReadRequested: boolean
+}
+
+type ScenarioAccountAddressPayload = {
+  token: string
+  accountAddress: string
 }
 
 const DEX_PROFILES = new Set([
@@ -48,8 +54,11 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
   } catch {
     return null
   }
-  if (!isObject(parsed) || parsed.type !== 'insight_telegram_scenario_v1' || !isObject(parsed.input)) return null
+  if (!isObject(parsed) || parsed.type !== 'insight_telegram_scenario_v1' || !isObject(parsed.input) ||
+      (parsed.accountReadRequested !== undefined && typeof parsed.accountReadRequested !== 'boolean')) return null
   const input = parsed.input
+  const accountReadRequested = parsed.accountReadRequested === true
+  const envelopeKeys = ['type', 'scenario', 'input', ...(parsed.accountReadRequested !== undefined ? ['accountReadRequested'] : [])]
 
   if (parsed.scenario === 'base_lending') {
     const protocolId = typeof input.protocolId === 'string' ? input.protocolId : ''
@@ -60,9 +69,8 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       ...(requiresMarketId ? ['marketId'] : []), ...(requiresMarketAddress ? ['marketAddress'] : []),
       ...(protocolId.startsWith('euler-v2-') && input.action === 'borrow' ? ['collateralVaultAddress'] : []),
       ...(requiresDolomite ? ['collateralMarketId', 'loanMarketId', 'accountNumber'] : [])]
-    if (typeof input.accountAddress === 'string') expectedKeys.push('accountAddress')
     if (
-      !hasOnlyKeys(parsed, ['type', 'scenario', 'input']) ||
+      !hasOnlyKeys(parsed, envelopeKeys) ||
       !hasOnlyKeys(input, expectedKeys) ||
       typeof input.protocolId !== 'string' ||
       !(protocolId in LENDING_PROTOCOL_CHAIN) ||
@@ -75,23 +83,22 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       !/^[A-Za-z][A-Za-z0-9.-]{0,15}$/.test(input.loanSymbol) ||
       !boundedAmount(input.collateralValueUsd) ||
       !boundedAmount(input.debtValueUsd, true) ||
-      (input.accountAddress !== undefined && (typeof input.accountAddress !== 'string' || !EVM_ADDRESS.test(input.accountAddress))) ||
+      (accountReadRequested && !['aave-v3-', 'compound-v3-', 'morpho-blue-'].some((prefix) => protocolId.startsWith(prefix))) ||
       (requiresMarketId && (typeof input.marketId !== 'string' || !MORPHO_MARKET_ID.test(input.marketId))) ||
       (requiresMarketAddress && (typeof input.marketAddress !== 'string' || !EVM_ADDRESS.test(input.marketAddress))) ||
       (protocolId.startsWith('euler-v2-') && input.action === 'borrow' && (typeof input.collateralVaultAddress !== 'string' || !EVM_ADDRESS.test(input.collateralVaultAddress))) ||
       (requiresDolomite && (![input.collateralMarketId, input.loanMarketId, input.accountNumber].every((value) => typeof value === 'string' && UINT.test(value))))
     )
       return null
-    return { scenario: 'base_lending', request: { scenario: 'base_lending', input } }
+    return { scenario: 'base_lending', request: { scenario: 'base_lending', input }, accountReadRequested }
   }
 
   if (parsed.scenario === 'hyperliquid_perps') {
-    const expectedPerpKeys = ['protocolId', 'action', 'assetSymbol', 'marginAssetSymbol', 'sizeUsd', 'marginValueUsd',
-      ...(typeof input.accountAddress === 'string' ? ['accountAddress'] : [])]
+    const expectedPerpKeys = ['protocolId', 'action', 'assetSymbol', 'marginAssetSymbol', 'sizeUsd', 'marginValueUsd']
     if (
-      !hasOnlyKeys(parsed, ['type', 'scenario', 'input']) ||
+      !hasOnlyKeys(parsed, envelopeKeys) ||
       !hasOnlyKeys(input, expectedPerpKeys) ||
-      (input.accountAddress !== undefined && (input.protocolId !== 'hyperliquid-perps-mainnet' || typeof input.accountAddress !== 'string' || !EVM_ADDRESS.test(input.accountAddress))) ||
+      (accountReadRequested && input.protocolId !== 'hyperliquid-perps-mainnet') ||
       !['hyperliquid-perps-mainnet', 'synthetix-perps-v3-base', 'aster-perps-bnb-mainnet', 'perpl-perps-monad-mainnet', 'drift-v2-mainnet'].includes(String(input.protocolId)) ||
       !['open_long', 'open_short'].includes(String(input.action)) ||
       !/^[A-Z][A-Z0-9.-]{0,15}$/.test(String(input.assetSymbol)) ||
@@ -105,12 +112,13 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       !boundedAmount(input.marginValueUsd)
     )
       return null
-    return { scenario: 'hyperliquid_perps', request: { scenario: 'hyperliquid_perps', input } }
+    return { scenario: 'hyperliquid_perps', request: { scenario: 'hyperliquid_perps', input }, accountReadRequested }
   }
 
   if (parsed.scenario === 'dex_swap') {
     if (
-      !hasOnlyKeys(parsed, ['type', 'scenario', 'input']) ||
+      !hasOnlyKeys(parsed, envelopeKeys) ||
+      accountReadRequested ||
       !hasOnlyKeys(input, ['profileId', 'direction', 'amountIn']) ||
       !['profileId', 'direction', 'amountIn'].every((key) => key in input) ||
       typeof input.profileId !== 'string' ||
@@ -121,8 +129,24 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       !/^(?:0\.(?:0*[1-9][0-9]*)|[1-9][0-9]*(?:\.[0-9]+)?)$/.test(input.amountIn)
     )
       return null
-    return { scenario: 'dex_swap', request: { scenario: 'dex_swap', input } }
+    return { scenario: 'dex_swap', request: { scenario: 'dex_swap', input }, accountReadRequested: false }
   }
 
   return null
+}
+
+/** Parse the address form opened only after the user confirmed an assessment. */
+export function parseScenarioAccountAddressData(raw: unknown): ScenarioAccountAddressPayload | null {
+  if (typeof raw !== 'string' || raw.length > 256) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  if (!isObject(parsed) || !hasOnlyKeys(parsed, ['type', 'token', 'accountAddress']) ||
+      parsed.type !== 'insight_telegram_scenario_account_address_v1' ||
+      typeof parsed.token !== 'string' || !/^[a-f0-9]{24}$/.test(parsed.token) ||
+      typeof parsed.accountAddress !== 'string' || !EVM_ADDRESS.test(parsed.accountAddress)) return null
+  return { token: parsed.token, accountAddress: parsed.accountAddress }
 }
