@@ -7,8 +7,8 @@ import { assertX402PaymentLedgerEvent, type X402PaymentLedgerEvent } from '../..
 import { hyperliquidCloidReservation } from '../../domain/hyperliquid.mjs';
 import type { AgentCreditOperation, AgentMeterAccount, AgentUsageReservation, X402CreditPurchase } from '../../application/commerce/agent-meter.mjs';
 import type { createMemoryStore } from './memory-store.mjs';
-import type { ObservationJob } from '../../application/observations/observation-worker.mjs';
-import { persistedAcceptance, persistedArchiveEntry, persistedAuthorization, persistedCount, persistedIntent, persistedJobError, persistedJobInput, persistedJobResult, persistedJson, persistedObservation, persistedPolicy, persistedReceipt, persistedStatus, persistedWorkerObservation } from './persisted-records.mjs';
+import type { ObservationJob, ObservationJobStatus } from '../../application/observations/observation-worker.mjs';
+import { compactJobResult, persistedAcceptance, persistedArchiveEntry, persistedAuthorization, persistedCount, persistedIntent, persistedJobError, persistedJobInput, persistedJobResult, persistedJson, persistedObservation, persistedPolicy, persistedReceipt, persistedStatus, persistedWorkerObservation, restoreJobReceipt } from './persisted-records.mjs';
 import { ARCHIVE_CONTENT_TYPE, encodeEvidenceArtifact, evidenceObjectKey, putVerifiedEvidenceObject, readVerifiedEvidenceObject } from './evidence-r2.mjs';
 
 type MemoryStore = ReturnType<typeof createMemoryStore>;
@@ -22,6 +22,7 @@ type D1Value = string | number | boolean | null;
 type LogRow = { sequence: number; authorization_hash: string; accepted_at: number; previous_entry_hash: string | null; entry_hash: string };
 type AuthorizationRow = { authorization_json: string; acceptance_json: string; policy_json: string; timestamp_evidence_json: string | null; witness_evidence_json: string | null; status: string; bound_tx_hash: string | null; uses: number };
 type JobRow = { job_id: string; idempotency_key: string; coalesce_key: string | null; input_json: string; state: ObservationJob['state']; attempts: number; next_attempt_at: number; observation_json: string | null; result_json: string | null; error_json: string | null; created_at: number; lease_token: string | null; lease_expires_at: number | null };
+type JobStatusRow = Pick<JobRow, 'job_id' | 'state' | 'attempts' | 'next_attempt_at'>;
 type AgentUsageRow = { usage_id: string; account_id: string; route_id: string; request_key: string; credits: number; reserved_at: number; state: AgentUsageReservation['state'] };
 type AgentMeterAccountRow = { account_id: string; credential_hash: string; provisioned_credits: number; remaining_credits: number; status: AgentMeterAccount['status'] };
 type AgentCreditOperationRow = { operation_id: string; account_id: string; request_key: string; credits: number; reference: string | null; credited_at: number };
@@ -53,11 +54,12 @@ function authorizationRecord(row: AuthorizationRow): AuthorizationRecord {
   };
 }
 function jobRecord(row: JobRow, includeLease = false): ObservationJob {
+  const observation = row.observation_json == null ? null : persistedWorkerObservation(row.observation_json);
   return {
     jobId: persistedStatus(row.job_id, 'job.jobId'), idempotencyKey: row.idempotency_key, ...(row.coalesce_key ? { coalesceKey: row.coalesce_key } : {}), input: persistedJobInput(row.input_json),
     state: persistedStatus(row.state, 'job.state'), attempts: persistedCount(row.attempts, 'job.attempts'), nextAttemptAt: persistedCount(row.next_attempt_at, 'job.nextAttemptAt'),
-    observation: row.observation_json == null ? null : persistedWorkerObservation(row.observation_json),
-    result: persistedJobResult(row.result_json), error: persistedJobError(row.error_json),
+    observation,
+    result: persistedJobResult(row.result_json, observation), error: persistedJobError(row.error_json),
     createdAt: persistedCount(row.created_at, 'job.createdAt'),
     ...(includeLease && row.lease_token ? { leaseToken: row.lease_token } : {}),
   };
@@ -78,6 +80,7 @@ export function createD1Store(database: D1Database, options: { evidenceBucket?: 
   const all = async <T,>(sql: string, ...values: D1Value[]) => (await statement(sql, ...values).all<T>()).results;
   const run = (sql: string, ...values: D1Value[]) => statement(sql, ...values).run();
   const batch = (statements: D1PreparedStatement[]) => database.batch(statements);
+  const restoreJob = (row: JobRow) => restoreJobReceipt(jobRecord(row), async (receiptId) => (await first<{ receipt_json: string }>('SELECT receipt_json FROM receipts WHERE receipt_id=?', receiptId))?.receipt_json);
   const evidenceBucket = options.evidenceBucket ?? null;
   const archiveColumns = 'sequence,project_id,environment,entry_id,artifact_hash,kind,created_at,tx_hash,authorization_id,status,supersedes_id,entry_json,storage,r2_key,content_type,size,written_at,object_version';
   const archiveMetadata = (row: ArchiveIndexRow | Omit<ArchiveIndexRow, 'entry_json' | 'storage' | 'r2_key' | 'content_type' | 'size' | 'written_at' | 'object_version'>) => ({
@@ -504,7 +507,7 @@ export function createD1Store(database: D1Database, options: { evidenceBucket?: 
         const inserted = await first<JobRow>(`INSERT INTO observation_jobs (job_id,idempotency_key,coalesce_key,input_json,state,attempts,next_attempt_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING *`, job.jobId, idempotencyKey, coalesceKey, json(job.input), job.state, job.attempts, job.nextAttemptAt);
         if (inserted) return jobRecord(inserted);
         const existing = await first<JobRow>(`SELECT * FROM observation_jobs WHERE idempotency_key=? OR (coalesce_key=? AND state IN ('QUEUED','RUNNING','RETRY_WAIT')) ORDER BY CASE WHEN idempotency_key=? THEN 0 ELSE 1 END LIMIT 1`, idempotencyKey, coalesceKey, idempotencyKey);
-        if (existing) return jobRecord(existing);
+        if (existing) return restoreJob(existing);
       }
       throw failed('JOB_ENQUEUE_CONFLICT', 'Observation job enqueue conflict could not be resolved');
     },
@@ -518,10 +521,14 @@ export function createD1Store(database: D1Database, options: { evidenceBucket?: 
       return row ? jobRecord(row, true) : undefined;
     },
     async saveJob(job: ObservationJob) {
-      const row = await first<JobRow>(`UPDATE observation_jobs SET state=?,attempts=?,next_attempt_at=?,observation_json=?,result_json=?,error_json=?,lease_token=NULL,lease_expires_at=NULL,updated_at=? WHERE job_id=? AND lease_token=? RETURNING *`, job.state, job.attempts, job.nextAttemptAt, json(job.observation), json(job.result), json(job.error), Date.now(), job.jobId, job.leaseToken ?? null);
-      return row ? jobRecord(row) : undefined;
+      const row = await first<{ job_id: string }>(`UPDATE observation_jobs SET state=?,attempts=?,next_attempt_at=?,observation_json=?,result_json=?,error_json=?,lease_token=NULL,lease_expires_at=NULL,updated_at=? WHERE job_id=? AND lease_token=? RETURNING job_id`, job.state, job.attempts, job.nextAttemptAt, json(job.observation), json(compactJobResult(job.result)), json(job.error), Date.now(), job.jobId, job.leaseToken ?? null);
+      return row ? job : undefined;
     },
-    async getJob(jobId: string) { const row = await first<JobRow>('SELECT * FROM observation_jobs WHERE job_id=?', jobId); return row ? jobRecord(row) : undefined; },
+    async getJob(jobId: string) { const row = await first<JobRow>('SELECT * FROM observation_jobs WHERE job_id=?', jobId); return row ? restoreJob(row) : undefined; },
+    async getJobStatus(jobId: string): Promise<ObservationJobStatus | undefined> {
+      const row = await first<JobStatusRow>('SELECT job_id,state,attempts,next_attempt_at FROM observation_jobs WHERE job_id=?', jobId);
+      return row ? { jobId: persistedStatus(row.job_id, 'job.jobId'), state: persistedStatus(row.state, 'job.state'), attempts: persistedCount(row.attempts, 'job.attempts'), nextAttemptAt: persistedCount(row.next_attempt_at, 'job.nextAttemptAt') } : undefined;
+    },
     async health() { await first('SELECT 1'); return 'd1'; },
   };
   return store;

@@ -97,11 +97,37 @@ export function persistedJobInput(value: unknown): ObservationJob['input'] {
   return item as ObservationJob['input'];
 }
 
-export function persistedJobResult(value: unknown): ObservationJob['result'] {
+export function persistedJobResult(value: unknown, observation: ObservationJob['observation'] = null): ObservationJob['result'] {
   if (value == null) return null;
   const item = record(persistedJson(value, 'job result'), 'job result');
-  persistedWorkerObservation(item.observation);
-  return item as ObservationJob['result'];
+  const resultObservation = persistedWorkerObservation(item.observation ?? observation);
+  return { ...item, observation: resultObservation } as ObservationJob['result'];
+}
+
+export function compactJobResult(value: ObservationJob['result']): Record<string, unknown> | null {
+  if (value == null) return null;
+  const result: Record<string, unknown> = { ...value };
+  delete result.observation;
+  const receipt = result.receipt;
+  delete result.receipt;
+  const receiptId = receipt && typeof receipt === 'object' && !Array.isArray(receipt)
+    ? (receipt as Record<string, unknown>).receiptId
+    : undefined;
+  return typeof receiptId === 'string' ? { ...result, receiptRef: receiptId } : { ...result, receipt: receipt ?? null };
+}
+
+export async function restoreJobReceipt(job: ObservationJob, findReceipt: (receiptId: string) => Promise<unknown>): Promise<ObservationJob> {
+  const result = job.result;
+  const receiptRef = result?.receiptRef;
+  if (!result || typeof receiptRef !== 'string') return job;
+  const storedReceipt = await findReceipt(receiptRef);
+  if (storedReceipt == null) throw new TypeError('Persisted observation job references a missing canonical receipt');
+  const receipt = persistedReceipt(storedReceipt);
+  if (receipt.receiptId !== receiptRef) throw new TypeError('Persisted observation job receipt reference does not match its canonical receipt');
+  const restoredResult: Record<string, unknown> = { ...result };
+  delete restoredResult.receiptRef;
+  job.result = { ...restoredResult, observation: result.observation, receipt };
+  return job;
 }
 
 export function persistedJobError(value: unknown): ObservationJob['error'] {

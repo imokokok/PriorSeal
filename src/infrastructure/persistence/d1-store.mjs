@@ -6,7 +6,7 @@ import { createMerkleProof, merkleAppendNodes, merkleNodeKey, requiredMerkleNode
 import { assertReceiptIdentity } from "./receipt-identity.mjs";
 import { assertX402PaymentLedgerEvent } from "../../domain/x402-payment-ledger.mjs";
 import { hyperliquidCloidReservation } from "../../domain/hyperliquid.mjs";
-import { persistedAcceptance, persistedArchiveEntry, persistedAuthorization, persistedCount, persistedIntent, persistedJobError, persistedJobInput, persistedJobResult, persistedJson, persistedObservation, persistedPolicy, persistedReceipt, persistedStatus, persistedWorkerObservation } from "./persisted-records.mjs";
+import { compactJobResult, persistedAcceptance, persistedArchiveEntry, persistedAuthorization, persistedCount, persistedIntent, persistedJobError, persistedJobInput, persistedJobResult, persistedJson, persistedObservation, persistedPolicy, persistedReceipt, persistedStatus, persistedWorkerObservation, restoreJobReceipt } from "./persisted-records.mjs";
 import { ARCHIVE_CONTENT_TYPE, encodeEvidenceArtifact, evidenceObjectKey, putVerifiedEvidenceObject, readVerifiedEvidenceObject } from "./evidence-r2.mjs";
 const json = (value) => value == null ? null : JSON.stringify(value);
 const parsed = (value, label) => value == null ? null : persistedJson(value, label);
@@ -28,6 +28,7 @@ function authorizationRecord(row) {
   };
 }
 function jobRecord(row, includeLease = false) {
+  const observation = row.observation_json == null ? null : persistedWorkerObservation(row.observation_json);
   return {
     jobId: persistedStatus(row.job_id, "job.jobId"),
     idempotencyKey: row.idempotency_key,
@@ -36,8 +37,8 @@ function jobRecord(row, includeLease = false) {
     state: persistedStatus(row.state, "job.state"),
     attempts: persistedCount(row.attempts, "job.attempts"),
     nextAttemptAt: persistedCount(row.next_attempt_at, "job.nextAttemptAt"),
-    observation: row.observation_json == null ? null : persistedWorkerObservation(row.observation_json),
-    result: persistedJobResult(row.result_json),
+    observation,
+    result: persistedJobResult(row.result_json, observation),
     error: persistedJobError(row.error_json),
     createdAt: persistedCount(row.created_at, "job.createdAt"),
     ...includeLease && row.lease_token ? { leaseToken: row.lease_token } : {}
@@ -69,6 +70,7 @@ function createD1Store(database, options = {}) {
   const all = async (sql, ...values) => (await statement(sql, ...values).all()).results;
   const run = (sql, ...values) => statement(sql, ...values).run();
   const batch = (statements) => database.batch(statements);
+  const restoreJob = (row) => restoreJobReceipt(jobRecord(row), async (receiptId) => (await first("SELECT receipt_json FROM receipts WHERE receipt_id=?", receiptId))?.receipt_json);
   const evidenceBucket = options.evidenceBucket ?? null;
   const archiveColumns = "sequence,project_id,environment,entry_id,artifact_hash,kind,created_at,tx_hash,authorization_id,status,supersedes_id,entry_json,storage,r2_key,content_type,size,written_at,object_version";
   const archiveMetadata = (row) => ({
@@ -570,7 +572,7 @@ function createD1Store(database, options = {}) {
         const inserted = await first(`INSERT INTO observation_jobs (job_id,idempotency_key,coalesce_key,input_json,state,attempts,next_attempt_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING *`, job.jobId, idempotencyKey, coalesceKey, json(job.input), job.state, job.attempts, job.nextAttemptAt);
         if (inserted) return jobRecord(inserted);
         const existing = await first(`SELECT * FROM observation_jobs WHERE idempotency_key=? OR (coalesce_key=? AND state IN ('QUEUED','RUNNING','RETRY_WAIT')) ORDER BY CASE WHEN idempotency_key=? THEN 0 ELSE 1 END LIMIT 1`, idempotencyKey, coalesceKey, idempotencyKey);
-        if (existing) return jobRecord(existing);
+        if (existing) return restoreJob(existing);
       }
       throw failed("JOB_ENQUEUE_CONFLICT", "Observation job enqueue conflict could not be resolved");
     },
@@ -584,12 +586,16 @@ function createD1Store(database, options = {}) {
       return row ? jobRecord(row, true) : void 0;
     },
     async saveJob(job) {
-      const row = await first(`UPDATE observation_jobs SET state=?,attempts=?,next_attempt_at=?,observation_json=?,result_json=?,error_json=?,lease_token=NULL,lease_expires_at=NULL,updated_at=? WHERE job_id=? AND lease_token=? RETURNING *`, job.state, job.attempts, job.nextAttemptAt, json(job.observation), json(job.result), json(job.error), Date.now(), job.jobId, job.leaseToken ?? null);
-      return row ? jobRecord(row) : void 0;
+      const row = await first(`UPDATE observation_jobs SET state=?,attempts=?,next_attempt_at=?,observation_json=?,result_json=?,error_json=?,lease_token=NULL,lease_expires_at=NULL,updated_at=? WHERE job_id=? AND lease_token=? RETURNING job_id`, job.state, job.attempts, job.nextAttemptAt, json(job.observation), json(compactJobResult(job.result)), json(job.error), Date.now(), job.jobId, job.leaseToken ?? null);
+      return row ? job : void 0;
     },
     async getJob(jobId) {
       const row = await first("SELECT * FROM observation_jobs WHERE job_id=?", jobId);
-      return row ? jobRecord(row) : void 0;
+      return row ? restoreJob(row) : void 0;
+    },
+    async getJobStatus(jobId) {
+      const row = await first("SELECT job_id,state,attempts,next_attempt_at FROM observation_jobs WHERE job_id=?", jobId);
+      return row ? { jobId: persistedStatus(row.job_id, "job.jobId"), state: persistedStatus(row.state, "job.state"), attempts: persistedCount(row.attempts, "job.attempts"), nextAttemptAt: persistedCount(row.next_attempt_at, "job.nextAttemptAt") } : void 0;
     },
     async health() {
       await first("SELECT 1");

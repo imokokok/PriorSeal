@@ -422,6 +422,7 @@ export type ObservationJob = {
   result?: ObservationResult | null
   error: { code: string; message: string } | null
 }
+export type ObservationJobStatus = Pick<ObservationJob, 'jobId' | 'state' | 'attempts' | 'nextAttemptAt'>
 export type WaitForObservationOptions = RequestOptions & { pollIntervalMs?: number; timeoutMs?: number }
 
 /** Contains signed public artifacts, never private keys. Store only with user consent. */

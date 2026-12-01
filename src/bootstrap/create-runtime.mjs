@@ -60,8 +60,9 @@ async function composeRuntime({ config, environment = process.env, database, d1,
     const witnessProvider = config.preExecutionProofMode === "witness-quorum" ? createHttpWitnessProvider({ policy: policy?.witnessQuorum, endpoints: witnessEndpoints, requester: config.issuer }) : null;
     const timestampProvider = config.preExecutionProofMode === "rfc3161" ? createDigiCertTimestampProvider() : null;
     const rpcMetrics = logger ? {
-      count: (metric, tags) => logger.info?.({ event: "rpc_metric", metric, ...tags }),
-      timing: (metric, durationMs, tags) => logger.info?.({ event: "rpc_metric", metric, durationMs, ...tags }),
+      count: (metric, tags) => {
+        if (metric === "hyperliquid_observation" || metric === "hyperliquid_info_request" && tags.outcome === "error") logger.info?.({ event: "rpc_metric", metric, ...tags });
+      },
       increment: (metric, tags) => logger.info?.({ event: "rpc_metric", metric, ...tags })
     } : null;
     const rpcClient = createRpcClient({ metrics: rpcMetrics });

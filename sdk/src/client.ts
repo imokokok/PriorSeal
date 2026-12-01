@@ -7,6 +7,7 @@ import type {
   Intent,
   KeyRegistry,
   ObservationJob,
+  ObservationJobStatus,
   ObservationResult,
   ObserveExecutionInput,
   PrepareAuthorizationInput,
@@ -172,14 +173,25 @@ export class PriorSealClient {
     return this.observationJob(jobId, options)
   }
 
+  observationJobStatus(jobId: string, options?: RequestOptions) {
+    return this.request<ObservationJobStatus>(`/v1/observation-jobs/${encodeURIComponent(jobId)}/status`, {}, options)
+  }
+
+  getObservationJobStatus(jobId: string, options?: RequestOptions) {
+    return this.observationJobStatus(jobId, options)
+  }
+
   async waitForObservationJob(jobId: string, options: WaitForObservationOptions = {}) {
     const pollIntervalMs = options.pollIntervalMs ?? 1_000
     const timeoutMs = options.timeoutMs ?? 120_000
     if (!Number.isSafeInteger(pollIntervalMs) || pollIntervalMs < 10) throw new TypeError('pollIntervalMs must be an integer of at least 10')
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) throw new TypeError('timeoutMs must be a positive integer')
     const startedAt = Date.now()
-    let lastJob: ObservationJob | undefined
-    const timedOut = () => new PriorSealApiError(`Observation job did not finish within ${timeoutMs}ms; resume this job instead of submitting a new transaction`, { code: 'OBSERVATION_WAIT_TIMEOUT', details: { jobId, authorizationId: lastJob?.input?.authorizationId, txHash: lastJob?.input?.txHash, job: lastJob, retryAfterMs: pollIntervalMs } })
+    let lastStatus: ObservationJobStatus | undefined
+    let previousState: string | undefined
+    let nextPollIntervalMs = pollIntervalMs
+    const maxPollIntervalMs = Math.max(pollIntervalMs, 5_000)
+    const timedOut = () => new PriorSealApiError(`Observation job did not finish within ${timeoutMs}ms; resume this job instead of submitting a new transaction`, { code: 'OBSERVATION_WAIT_TIMEOUT', details: { jobId, job: lastStatus, retryAfterMs: nextPollIntervalMs } })
     const controller = new AbortController()
     const onAbort = () => controller.abort(options.signal?.reason)
     if (options.signal?.aborted) onAbort()
@@ -198,11 +210,13 @@ export class PriorSealClient {
     })
     try {
       while (true) {
-        lastJob = await Promise.race([this.observationJob(jobId, { ...options, signal: controller.signal }), deadline])
+        lastStatus = await Promise.race([this.observationJobStatus(jobId, { ...options, signal: controller.signal }), deadline])
         if (Date.now() - startedAt >= timeoutMs) throw timedOut()
-        if (['COMPLETED', 'UNDETERMINED', 'FAILED'].includes(lastJob.state)) return lastJob
-        const retryWaitMs = lastJob.state === 'RETRY_WAIT' && Number.isFinite(lastJob.nextAttemptAt) ? Math.max(0, lastJob.nextAttemptAt - Date.now()) : 0
-        await Promise.race([abortableDelay(Math.min(Math.max(pollIntervalMs, retryWaitMs), Math.max(1, timeoutMs - (Date.now() - startedAt))), controller.signal), deadline])
+        if (['COMPLETED', 'UNDETERMINED', 'FAILED'].includes(lastStatus.state)) return await Promise.race([this.observationJob(jobId, { ...options, signal: controller.signal }), deadline])
+        if (lastStatus.state !== previousState) { previousState = lastStatus.state; nextPollIntervalMs = pollIntervalMs }
+        const retryWaitMs = lastStatus.state === 'RETRY_WAIT' && Number.isFinite(lastStatus.nextAttemptAt) ? Math.max(0, lastStatus.nextAttemptAt - Date.now()) : 0
+        await Promise.race([abortableDelay(Math.min(Math.max(nextPollIntervalMs, retryWaitMs), Math.max(1, timeoutMs - (Date.now() - startedAt))), controller.signal), deadline])
+        nextPollIntervalMs = Math.min(nextPollIntervalMs * 2, maxPollIntervalMs)
       }
     } catch (error) {
       if (timeoutFailure) throw timeoutFailure
