@@ -69,11 +69,13 @@ async function composeRuntime({ config, environment = process.env, database, d1,
     const witnessEndpoints = config.witnessEndpointsJson ? parseWitnessEndpoints(config.witnessEndpointsJson, { requireHttps: config.environment === 'production' }) : readWitnessEndpoints(config.witnessEndpointsFile, { requireHttps: config.environment === 'production' });
     const witnessProvider = config.preExecutionProofMode === 'witness-quorum' ? createHttpWitnessProvider({ policy: policy?.witnessQuorum, endpoints: witnessEndpoints, requester: config.issuer }) : null;
     const timestampProvider = config.preExecutionProofMode === 'rfc3161' ? createDigiCertTimestampProvider() : null;
-    // RPC metric tags deliberately contain only method, chain family, operation,
-    // configured endpoint ordinal, and outcome—never provider URLs or payloads.
+    // Keep request-level success metrics out of console logs: Workers logs are
+    // sampled per request, so one observation can otherwise emit many events.
+    // Retain terminal observation counts and failed-request signals.
     const rpcMetrics = logger ? {
-      count: (metric: string, tags: Record<string, string>) => logger.info?.({ event: 'rpc_metric', metric, ...tags }),
-      timing: (metric: string, durationMs: number, tags: Record<string, string>) => logger.info?.({ event: 'rpc_metric', metric, durationMs, ...tags }),
+      count: (metric: string, tags: Record<string, string>) => {
+        if (metric === 'hyperliquid_observation' || (metric === 'hyperliquid_info_request' && tags.outcome === 'error')) logger.info?.({ event: 'rpc_metric', metric, ...tags });
+      },
       increment: (metric: string, tags: Record<string, string>) => logger.info?.({ event: 'rpc_metric', metric, ...tags }),
     } : null;
     const rpcClient = createRpcClient({ metrics: rpcMetrics });

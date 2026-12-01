@@ -89,6 +89,8 @@ export function validatePriorSealResponse(path: string, value: unknown): void {
     } else if (!record(value.authorization) || !record(value.acceptance)) invalid(path)
   } else if (route === '/v1/executions/observe') {
     if (!observation(value.observation) || (value.receipt != null && !receipt(value.receipt)) || (value.observationJob != null && !job(value.observationJob))) invalid(path)
+  } else if (route.startsWith('/v1/observation-jobs/') && route.endsWith('/status')) {
+    if (!hasString(value, 'jobId') || !hasString(value, 'state') || !Number.isSafeInteger(value.attempts) || !Number.isSafeInteger(value.nextAttemptAt)) invalid(path)
   } else if (route.startsWith('/v1/observation-jobs/')) {
     if (!job(value)) invalid(path)
   } else if (route === '/v1/receipts/verify') {

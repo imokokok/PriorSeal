@@ -99,18 +99,31 @@ function createObservationWorker({ observe, saveObservation, observerManagesEvid
     if (!Number.isSafeInteger(delay) || delay < 0) throw new TypeError("Observation retry policy must return a non-negative integer delay");
     return clock() + Math.floor(delay * (0.75 + jitter() * 0.5));
   }
-  return { enqueue, enqueuePersistent, get(jobId) {
-    return store?.getJob ? store.getJob(jobId) : jobs.get(jobId);
-  }, list() {
-    return store?.listJobs ? store.listJobs() : [...jobs.values()];
-  }, runOnce, runJob, start(intervalMs = retryDelayMs) {
-    const timer = setInterval(() => {
-      runOnce().catch(() => {
-      });
-    }, intervalMs);
-    timer.unref?.();
-    return () => clearInterval(timer);
-  } };
+  return {
+    enqueue,
+    enqueuePersistent,
+    get(jobId) {
+      return store?.getJob ? store.getJob(jobId) : jobs.get(jobId);
+    },
+    async getStatus(jobId) {
+      if (store?.getJobStatus) return store.getJobStatus(jobId);
+      const job = store?.getJob ? await store.getJob(jobId) : jobs.get(jobId);
+      return job ? { jobId: job.jobId, state: job.state, attempts: job.attempts, nextAttemptAt: job.nextAttemptAt } : void 0;
+    },
+    list() {
+      return store?.listJobs ? store.listJobs() : [...jobs.values()];
+    },
+    runOnce,
+    runJob,
+    start(intervalMs = retryDelayMs) {
+      const timer = setInterval(() => {
+        runOnce().catch(() => {
+        });
+      }, intervalMs);
+      timer.unref?.();
+      return () => clearInterval(timer);
+    }
+  };
 }
 function isWorkerObservation(value) {
   return value !== null && typeof value === "object" && typeof value.status === "string" && typeof value.txHash === "string";

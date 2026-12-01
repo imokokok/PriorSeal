@@ -7,6 +7,7 @@ type ObservationWork = { chainId?: number | string; txHash: string; confirmation
 export type ObservationWorkInput = ObservationWork & { idempotencyKey?: string; coalesceKey?: string };
 export type WorkerObservation = { status: string; txHash: string; blockHash?: string | null; finalityState?: string; previousBlockHash?: string | null; [field: string]: unknown };
 export type ObservationJob = { jobId: string; key?: string; idempotencyKey?: string; coalesceKey?: string; input: ObservationWork; state: string; attempts: number; createdAt: number; nextAttemptAt: number; updatedAt?: number; observation: WorkerObservation | null; result: ({ observation: WorkerObservation } & Record<string, unknown>) | null; error: { code: string; message: string } | null; leaseToken?: string };
+export type ObservationJobStatus = Pick<ObservationJob, 'jobId' | 'state' | 'attempts' | 'nextAttemptAt'>;
 export type ObservationRetryPlan = { maxAttempts: number; retryDelayMs: (attempt: number) => number };
 
 const SOLANA_RETRY_DELAYS_MS = [5_000, 15_000, 45_000, 90_000, 180_000];
@@ -27,6 +28,7 @@ type ObservationJobStore = {
   claimJob?: (jobId: string, now: number, leaseMs: number) => Promise<ObservationJob | undefined>;
   saveJob?: (job: ObservationJob) => Promise<unknown>;
   getJob?: (jobId: string) => Promise<ObservationJob | undefined>;
+  getJobStatus?: (jobId: string) => Promise<ObservationJobStatus | undefined>;
   listJobs?: () => Promise<ObservationJob[]>;
   getObservation?: (chainId: number | string | undefined, txHash: string) => Promise<WorkerObservation | null | undefined>;
 };
@@ -105,7 +107,20 @@ export function createObservationWorker({ observe, saveObservation, observerMana
     if (!Number.isSafeInteger(delay) || delay < 0) throw new TypeError('Observation retry policy must return a non-negative integer delay');
     return clock() + Math.floor(delay * (0.75 + jitter() * 0.5));
   }
-  return { enqueue, enqueuePersistent, get(jobId: string) { return store?.getJob ? store.getJob(jobId) : jobs.get(jobId); }, list() { return store?.listJobs ? store.listJobs() : [...jobs.values()]; }, runOnce, runJob, start(intervalMs = retryDelayMs) { const timer = setInterval(() => { runOnce().catch(() => {}); }, intervalMs); timer.unref?.(); return () => clearInterval(timer); } };
+  return {
+    enqueue,
+    enqueuePersistent,
+    get(jobId: string) { return store?.getJob ? store.getJob(jobId) : jobs.get(jobId); },
+    async getStatus(jobId: string) {
+      if (store?.getJobStatus) return store.getJobStatus(jobId);
+      const job = store?.getJob ? await store.getJob(jobId) : jobs.get(jobId);
+      return job ? { jobId: job.jobId, state: job.state, attempts: job.attempts, nextAttemptAt: job.nextAttemptAt } : undefined;
+    },
+    list() { return store?.listJobs ? store.listJobs() : [...jobs.values()]; },
+    runOnce,
+    runJob,
+    start(intervalMs = retryDelayMs) { const timer = setInterval(() => { runOnce().catch(() => {}); }, intervalMs); timer.unref?.(); return () => clearInterval(timer); },
+  };
 }
 
 function isWorkerObservation(value: unknown): value is WorkerObservation {
