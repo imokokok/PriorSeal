@@ -34,6 +34,23 @@ type ArchiveIndexRow = {
   written_at: number | null; object_version: number | null;
 };
 
+const MAX_IDEMPOTENCY_CLEANUP_BATCH = 500;
+
+/** Deletes only expired replay records, in a bounded indexed batch. */
+export async function pruneExpiredIdempotencyRecords(database: D1Database, now: number, limit = MAX_IDEMPOTENCY_CLEANUP_BATCH) {
+  const batchSize = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, MAX_IDEMPOTENCY_CLEANUP_BATCH) : MAX_IDEMPOTENCY_CLEANUP_BATCH;
+  const result = await database.prepare(
+    `DELETE FROM idempotency_records
+     WHERE rowid IN (
+       SELECT rowid FROM idempotency_records
+        WHERE expires_at <= ?
+        ORDER BY expires_at
+        LIMIT ?
+     )`,
+  ).bind(now, batchSize).run();
+  return result.meta.changes;
+}
+
 const json = (value: unknown): string | null => value == null ? null : JSON.stringify(value);
 const parsed = (value: string | null | undefined, label: string): unknown => value == null ? null : persistedJson(value, label);
 const numeric = (value: unknown): number | null => value == null ? null : typeof value === 'number' && Number.isFinite(value) ? value : null;

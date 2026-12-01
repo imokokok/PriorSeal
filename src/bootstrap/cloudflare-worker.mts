@@ -9,6 +9,8 @@ import { errorMessage } from '../shared/error-code.mjs';
 import { createSchemaCapabilityGuard } from './cloudflare-schema.mjs';
 import { corsHeaders } from '../interfaces/http/cors-headers.mjs';
 import { versionPayload } from '../interfaces/http/http-metadata.mjs';
+import { AGENT8004_REGISTRATION, agentIntegrationManifest, openApiSpec } from '../interfaces/http/create-http-server.mjs';
+import { pruneExpiredIdempotencyRecords } from '../infrastructure/persistence/d1-store.mjs';
 import type { ObservationJob } from '../application/observations/observation-worker.mjs';
 
 type Runtime = Awaited<ReturnType<typeof createPriorSealRuntime>>;
@@ -105,6 +107,11 @@ function workerCorsOrigins(environment: Env) {
   return loadRuntimeConfig(cloudflareRuntimeEnvironment(environment)).corsOrigins;
 }
 
+function workerCorsHeadersForRequest(request: Request, environment: Env) {
+  const origin = request.headers.get('origin');
+  return origin ? corsHeaders(origin, workerCorsOrigins(environment)) : {};
+}
+
 export default {
   async fetch(request: Request, environment: Env, context: ExecutionContext): Promise<Response> {
     const telegramMiniAppPath = new URL(request.url).pathname;
@@ -143,16 +150,67 @@ export default {
         return unavailable(error);
       }
     }
-    if (pathname === '/health/live' && request.method === 'GET' && !request.headers.has('origin')) {
-      const id = requestId(request);
-      return withSecurityHeaders(new Response(JSON.stringify({ status: 'ok', requestId: id }), {
-        status: 200,
-        headers: {
-          'content-type': 'application/json; charset=utf-8',
-          'cache-control': 'no-store',
-          'x-request-id': id,
-        },
-      }));
+    if (pathname === '/health/live' && ['GET', 'HEAD'].includes(request.method)) {
+      try {
+        const id = requestId(request);
+        return withSecurityHeaders(new Response(request.method === 'HEAD' ? null : JSON.stringify({ status: 'ok', requestId: id }), {
+          status: 200,
+          headers: {
+            ...workerCorsHeadersForRequest(request, environment),
+            'content-type': 'application/json; charset=utf-8',
+            'cache-control': 'no-store',
+            'x-request-id': id,
+          },
+        }));
+      } catch (error) {
+        return unavailable(error);
+      }
+    }
+    if (request.method === 'GET' && (pathname === '/openapi/v1.json' || pathname === '/openapi.json')) {
+      try {
+        return withSecurityHeaders(new Response(JSON.stringify(openApiSpec()), {
+          status: 200,
+          headers: {
+            ...workerCorsHeadersForRequest(request, environment),
+            'content-type': 'application/json; charset=utf-8',
+            'cache-control': 'public, max-age=300',
+            'x-request-id': requestId(request),
+          },
+        }));
+      } catch (error) {
+        return unavailable(error);
+      }
+    }
+    if (request.method === 'GET' && pathname === '/.well-known/agent8004.json') {
+      try {
+        return withSecurityHeaders(new Response(JSON.stringify(AGENT8004_REGISTRATION), {
+          status: 200,
+          headers: {
+            ...workerCorsHeadersForRequest(request, environment),
+            'content-type': 'application/json; charset=utf-8',
+            'cache-control': 'public, max-age=300',
+            'x-request-id': requestId(request),
+          },
+        }));
+      } catch (error) {
+        return unavailable(error);
+      }
+    }
+    if (request.method === 'GET' && pathname === '/.well-known/priorseal-agent.json') {
+      try {
+        const config = loadRuntimeConfig(cloudflareRuntimeEnvironment(environment));
+        return withSecurityHeaders(new Response(JSON.stringify(agentIntegrationManifest({ version: config.buildVersion })), {
+          status: 200,
+          headers: {
+            ...corsHeaders(request.headers.get('origin') ?? undefined, config.corsOrigins),
+            'content-type': 'application/json; charset=utf-8',
+            'cache-control': 'public, max-age=300',
+            'x-request-id': requestId(request),
+          },
+        }));
+      } catch (error) {
+        return unavailable(error);
+      }
     }
     try {
       const response = await withRuntime(environment, context, createPriorSealRuntime, async (runtime) => {
@@ -182,13 +240,19 @@ export default {
 
   async scheduled(_controller: ScheduledController, environment: Env, context: ExecutionContext) {
     context.waitUntil(withRuntime(environment, context, createPriorSealBackgroundRuntime, async (runtime) => {
+      const now = Date.now();
       const bucket = evidenceBucketBinding(environment);
       if (bucket) {
         try {
-          await reconcileEvidenceArchiveOutbox({ database: environment.DB, bucket, now: Date.now() });
+          await reconcileEvidenceArchiveOutbox({ database: environment.DB, bucket, now });
         } catch (error) {
           console.error(JSON.stringify({ level: 'error', event: 'evidence.reconcile_failed', message: errorMessage(error) }));
         }
+      }
+      try {
+        await pruneExpiredIdempotencyRecords(environment.DB, now);
+      } catch (error) {
+        console.error(JSON.stringify({ level: 'error', event: 'idempotency.expiry_cleanup_failed', message: errorMessage(error) }));
       }
       const jobs = await runtime.baseObservationWorker?.runOnce() ?? [];
       for (const job of jobs.filter((candidate) => candidate.state === 'RETRY_WAIT')) {

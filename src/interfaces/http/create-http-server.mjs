@@ -938,5 +938,8 @@ function mcpOriginAllowed(origin, corsOrigins) {
   return corsOrigins.includes(origin) || origin === "https://priorseal.xyz" || origin === "https://www.priorseal.xyz";
 }
 export {
-  createHttpServer
+  AGENT8004_REGISTRATION,
+  agentIntegrationManifest,
+  createHttpServer,
+  openApiSpec
 };
