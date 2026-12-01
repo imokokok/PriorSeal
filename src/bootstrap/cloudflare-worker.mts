@@ -7,6 +7,8 @@ import { cloudflareRuntimeEnvironment, createCloudflareRateLimiter, evidenceBuck
 import { reconcileEvidenceArchiveOutbox } from '../infrastructure/persistence/evidence-r2.mjs';
 import { errorMessage } from '../shared/error-code.mjs';
 import { createSchemaCapabilityGuard } from './cloudflare-schema.mjs';
+import { corsHeaders } from '../interfaces/http/cors-headers.mjs';
+import { versionPayload } from '../interfaces/http/http-metadata.mjs';
 import type { ObservationJob } from '../application/observations/observation-worker.mjs';
 
 type Runtime = Awaited<ReturnType<typeof createPriorSealRuntime>>;
@@ -94,6 +96,15 @@ function unavailable(error: unknown) {
   return withSecurityHeaders(Response.json({ error: { code: 'SERVICE_UNAVAILABLE', message: 'Service initialization failed', requestId } }, { status: 503, headers: { 'cache-control': 'no-store', 'x-request-id': requestId } }));
 }
 
+function requestId(request: Request) {
+  const suppliedRequestId = request.headers.get('x-request-id');
+  return suppliedRequestId && /^[A-Za-z0-9._-]{1,128}$/.test(suppliedRequestId) ? suppliedRequestId : crypto.randomUUID();
+}
+
+function workerCorsOrigins(environment: Env) {
+  return loadRuntimeConfig(cloudflareRuntimeEnvironment(environment)).corsOrigins;
+}
+
 export default {
   async fetch(request: Request, environment: Env, context: ExecutionContext): Promise<Response> {
     const telegramMiniAppPath = new URL(request.url).pathname;
@@ -104,15 +115,42 @@ export default {
     if (redirect) return redirect;
     const pathname = new URL(request.url).pathname;
     if (!isWorkerRoute(pathname)) return withSecurityHeaders(await environment.ASSETS.fetch(request));
+    if (pathname === '/i' && ['GET', 'HEAD'].includes(request.method)) {
+      console.log(JSON.stringify({ level: 'info', event: 'experience.measurement', name: 'flagship_workflow' }));
+      return withSecurityHeaders(new Response(null, { status: 302, headers: { 'cache-control': 'no-store', location: 'https://www.oracleinsight.xyz/' } }));
+    }
+    if (request.method === 'OPTIONS' && pathname !== '/mcp') {
+      try {
+        return withSecurityHeaders(new Response(null, { status: 204, headers: corsHeaders(request.headers.get('origin') ?? undefined, workerCorsOrigins(environment)) }));
+      } catch (error) {
+        return unavailable(error);
+      }
+    }
+    if (pathname === '/v1/version' && request.method === 'GET') {
+      try {
+        const config = loadRuntimeConfig(cloudflareRuntimeEnvironment(environment));
+        const id = requestId(request);
+        return withSecurityHeaders(new Response(JSON.stringify(versionPayload(config.buildVersion, id)), {
+          status: 200,
+          headers: {
+            ...corsHeaders(request.headers.get('origin') ?? undefined, config.corsOrigins),
+            'content-type': 'application/json; charset=utf-8',
+            'cache-control': 'no-store',
+            'x-request-id': id,
+          },
+        }));
+      } catch (error) {
+        return unavailable(error);
+      }
+    }
     if (pathname === '/health/live' && request.method === 'GET' && !request.headers.has('origin')) {
-      const suppliedRequestId = request.headers.get('x-request-id');
-      const requestId = suppliedRequestId && /^[A-Za-z0-9._-]{1,128}$/.test(suppliedRequestId) ? suppliedRequestId : crypto.randomUUID();
-      return withSecurityHeaders(new Response(JSON.stringify({ status: 'ok', requestId }), {
+      const id = requestId(request);
+      return withSecurityHeaders(new Response(JSON.stringify({ status: 'ok', requestId: id }), {
         status: 200,
         headers: {
           'content-type': 'application/json; charset=utf-8',
           'cache-control': 'no-store',
-          'x-request-id': requestId,
+          'x-request-id': id,
         },
       }));
     }
