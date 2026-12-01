@@ -5,6 +5,7 @@ export type PolymarketMarketChoice = {
   slug: string
   question: string
   outcomes: string[]
+  tokens: MarketToken[]
 }
 
 export type PolymarketEventMarketChoice = {
@@ -18,6 +19,7 @@ export type PolymarketEventChoice = {
   slug: string
   title: string
   markets: PolymarketEventMarketChoice[]
+  singleMarketChoice?: PolymarketMarketChoice
 }
 
 export type MarketReference = { price: number; tickSize: number }
@@ -192,7 +194,13 @@ function marketChoiceFromRecord(market: Record<string, unknown>): PolymarketMark
   const question = typeof market.question === 'string' ? market.question : ''
   if (!/^[0-9]{1,100}$/.test(id) || !/^[a-z0-9][a-z0-9_-]{1,199}$/i.test(slug) ||
       !question.trim() || question.length > 2_000) return null
-  return { id, slug, question, outcomes: tokens.map((token) => token.outcome.trim()) }
+  return {
+    id,
+    slug,
+    question,
+    outcomes: tokens.map((token) => token.outcome.trim()),
+    tokens: tokens.map((token) => ({ token_id: token.token_id, outcome: token.outcome.trim() })),
+  }
 }
 
 async function fetchGammaMarket(reference: string): Promise<Record<string, unknown>> {
@@ -229,6 +237,7 @@ export async function fetchPolymarketEventChoice(reference: string): Promise<Pol
     throw new Error('POLYMARKET_EVENT_INVALID')
   }
   const unique = new Map<string, PolymarketEventMarketChoice>()
+  let singleMarketChoice: PolymarketMarketChoice | undefined
   for (const value of rawEvent.markets) {
     if (!record(value) || value.active !== true || value.closed !== false || value.acceptingOrders === false) continue
     const market = marketChoiceFromRecord(value)
@@ -240,17 +249,28 @@ export async function fetchPolymarketEventChoice(reference: string): Promise<Pol
       question: market.question,
       label: (groupTitle || market.question).slice(0, 240),
     })
+    singleMarketChoice = unique.size === 1 ? market : undefined
     if (unique.size > 500) throw new Error('POLYMARKET_EVENT_TOO_MANY_MARKETS')
   }
   const markets = [...unique.values()]
   if (markets.length === 0) throw new Error('POLYMARKET_EVENT_NO_OPEN_MARKETS')
-  return { slug: eventSlug, title, markets }
+  return {
+    slug: eventSlug,
+    title,
+    markets,
+    ...(markets.length === 1 && singleMarketChoice ? { singleMarketChoice } : {}),
+  }
 }
 
-export async function fetchMarketReference(reference: string, outcome: string): Promise<MarketReference> {
+export async function fetchMarketReference(
+  reference: string,
+  outcome: string,
+  marketChoice?: PolymarketMarketChoice | null,
+): Promise<MarketReference> {
   if (typeof outcome !== 'string' || !outcome.trim() || outcome.length > 100) throw new Error('POLYMARKET_MARKET_INVALID')
-  const market = await fetchGammaMarket(reference)
-  const token = tokensOf(market)?.find((item) => item.outcome.trim().toLowerCase() === outcome.trim().toLowerCase())
+  if (marketChoice && reference !== marketChoice.id && reference !== marketChoice.slug) throw new Error('POLYMARKET_MARKET_INVALID')
+  const tokens = marketChoice?.tokens ?? tokensOf(await fetchGammaMarket(reference))
+  const token = tokens?.find((item) => item.outcome.trim().toLowerCase() === outcome.trim().toLowerCase())
   if (!token) throw new Error('POLYMARKET_OUTCOME_INVALID')
 
   const midpointUrl = new URL('https://clob.polymarket.com/midpoint')
