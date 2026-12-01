@@ -54,7 +54,7 @@ The Telegram menu opens the standalone `/telegram/scenarios?scenario=hyperliquid
 
 ## DEX swap
 
-The Telegram menu opens the standalone `/telegram/scenarios?scenario=dex_swap` Mini App. Users choose a reviewed route, direction, input amount, maximum slippage, and ten-minute deadline. EVM profiles use fresh pool quote and spot/TWAP evidence on Base, BNB Chain, and Monad. Solana currently supports exact-input SOL/USDC through Jupiter and binds its route quote to a verified finalized slot; Jupiter access may be rate limited when keyless. A Jupiter quote is aggregator route evidence, not a single-pool state simulation. HyperEVM has no DEX profile until a pool and its contract identities are independently reviewed. The bot repeats the inputs with price and available balance before confirmation. The signed assessment binds these values and validates the expiry window. It does not bind a recipient, claim that slippage is enforced in executable calldata, or contain wallet calls. The swap itself remains outside the Bot. The legacy `/swap` text command remains available for its two Base Aerodrome routes.
+The Telegram menu opens the standalone `/telegram/scenarios?scenario=dex_swap` Mini App. Users choose a reviewed route, direction, input amount, maximum slippage, and ten-minute deadline. EVM profiles use fresh pool quote and spot/TWAP evidence on Base, BNB Chain, Monad, and HyperEVM. HyperEVM currently admits only the code-pinned HyperSwap V3 WHYPE/USDC 0.05% pool. Solana supports exact-input SOL/USDC through Jupiter and binds its route quote to a verified finalized slot; Jupiter access may be rate limited when keyless. A Jupiter quote is aggregator route evidence, not a single-pool state simulation. The bot repeats the inputs with price and available balance before confirmation. The signed assessment binds these values and validates the expiry window. It does not bind a recipient, claim that slippage is enforced in executable calldata, or contain wallet calls. The swap itself remains outside the Bot. The legacy `/swap` text command remains available for its two Base Aerodrome routes.
 
 The Mini App enables these reviewed profiles:
 
@@ -66,6 +66,7 @@ The Mini App enables these reviewed profiles:
 - `bnb-pancakeswap-v3-usdt-usdc`
 - `bnb-pancakeswap-v3-usdt-wbnb`
 - `monad-wmon-usdc`
+- `hyperevm-hyperswap-v3-whype-usdc-500`
 - `solana-jupiter-sol-usdc`
 
 The full signed assessment is attached as evidence. Settlement verification of a user-performed trade remains outside this Telegram product and must not be offered by the bot.

@@ -18,6 +18,7 @@ const DEX_PROFILES = new Set([
   'bnb-pancakeswap-v3-usdt-usdc',
   'bnb-pancakeswap-v3-usdt-wbnb',
   'monad-wmon-usdc',
+  'hyperevm-hyperswap-v3-whype-usdc-500',
   'solana-jupiter-sol-usdc',
 ])
 const PUBLIC_LENDING_POSITION_READS = new Set([

@@ -64,6 +64,7 @@ const DEX_ROUTES = [
   ['bnb-pancakeswap-v3-usdt-usdc', 'BNB Chain · PancakeSwap · USDT / USDC'],
   ['bnb-pancakeswap-v3-usdt-wbnb', 'BNB Chain · PancakeSwap · USDT / WBNB'],
   ['monad-wmon-usdc', 'Monad · Uniswap · WMON / USDC'],
+  ['hyperevm-hyperswap-v3-whype-usdc-500', 'HyperEVM · HyperSwap · WHYPE / USDC · 0.05%'],
   ['solana-jupiter-sol-usdc', 'Solana · Jupiter · SOL / USDC'],
 ] as const
 const PERP_VENUES = [
@@ -81,6 +82,7 @@ const DEX_ASSETS: Record<(typeof DEX_ROUTES)[number][0], [string, string]> = {
   'bnb-pancakeswap-v3-usdt-usdc': ['USDT', 'USDC'],
   'bnb-pancakeswap-v3-usdt-wbnb': ['USDT', 'WBNB'],
   'monad-wmon-usdc': ['WMON', 'USDC'],
+  'hyperevm-hyperswap-v3-whype-usdc-500': ['WHYPE', 'USDC'],
   'solana-jupiter-sol-usdc': ['SOL', 'USDC'],
 }
 
