@@ -140,8 +140,9 @@ const copy = {
     marketRefHintZh: '该协议需要指定具体市场。粘贴市场标识，机器人会读取链上数据校验。',
     marketRefRequired: 'Enter the required market reference before continuing.',
     assetHint: 'Type an asset symbol or choose a common example. Availability is checked against the selected protocol live.',
-    perpHint: 'The assessment checks size and margin against venue and oracle evidence. Hyperliquid can optionally read a public account; other venues use your entered estimates. No order is submitted.',
-    swapHint: 'The quote and risk evidence are for review only. This check does not model transaction-specific slippage or execution and does not prepare wallet calls.',
+    perpHint: 'The assessment checks size and margin against venue and oracle evidence. Hyperliquid and Aster can optionally read a public account; other venues use your entered estimates. No order is submitted.',
+    swapHint: 'The signed review binds the route, amount, maximum slippage, and 10-minute expiry. It does not bind a recipient, prepare wallet calls, authorize, sign, or submit a swap.',
+    slippage: 'Maximum slippage (basis points)',
     disclaimer: 'The result is a read-only risk assessment, not a prediction, financial advice, or permission to trade.',
   },
   zh: {
@@ -200,8 +201,9 @@ const copy = {
     marketRefHintZh: '该协议需要指定具体市场。粘贴市场标识，机器人会读取链上数据校验。',
     marketRefRequired: '请先填写该协议要求的市场标识。',
     assetHint: '输入资产代码，或从常见示例中选择。评估时会按所选协议实时校验资产是否可用。',
-    perpHint: '评估会结合交易场所和预言机数据检查仓位与保证金。Hyperliquid 可选读取公开账户；其他场所使用你填写的估值，不会提交订单。',
-    swapHint: '报价和风险证据仅供审核。本评估不模拟具体交易的滑点或执行，也不会准备钱包调用。',
+    perpHint: '评估会结合交易场所和预言机数据检查仓位与保证金。Hyperliquid 和 Aster 可选读取公开账户；其他场所使用你填写的估值，不会提交订单。',
+    swapHint: '签名评估绑定兑换路线、数量、最大滑点和 10 分钟有效期；不绑定收款地址、不生成钱包调用、不授权、不签名、不提交兑换。',
+    slippage: '最大滑点（基点）',
     disclaimer: '结果是只读风险评估，不是预测、投资建议或交易许可。',
   },
 } as const
@@ -249,12 +251,17 @@ export function TelegramScenarioMiniAppPage() {
   const [profileId, setProfileId] = useState<(typeof DEX_ROUTES)[number][0]>(DEX_ROUTES[0][0])
   const [direction, setDirection] = useState<'token0-to-token1' | 'token1-to-token0'>('token0-to-token1')
   const [amountIn, setAmountIn] = useState('0.01')
+  const [maxSlippageBps, setMaxSlippageBps] = useState('50')
   const [notice, setNotice] = useState('')
   const t = copy[language]
   const [token0, token1] = DEX_ASSETS[profileId]
   const selectedProtocol = LENDING_PROTOCOLS.find((protocol) => protocol.id === protocolId) ?? LENDING_PROTOCOLS[0]
   const selectedPerpVenue = PERP_VENUES.find((venue) => venue.id === perpVenueId) ?? PERP_VENUES[0]
-  const canReadLendingAccount = /^(aave-v3-|compound-v3-|morpho-blue-)/.test(protocolId)
+  const canReadLendingAccount = new Set([
+    'aave-v3-base', 'aave-v3-polygon', 'aave-v3-arbitrum',
+    'compound-v3-base', 'compound-v3-arbitrum',
+    'morpho-blue-base', 'venus-core-bnb',
+  ]).has(protocolId)
   const protocolsForChain = LENDING_PROTOCOLS.filter((protocol) => protocol.chainId === chainId)
   const miniApp = typeof window !== 'undefined' ? window.Telegram?.WebApp : undefined
   const isTelegram = Boolean(miniApp?.sendData)
@@ -317,15 +324,16 @@ export function TelegramScenarioMiniAppPage() {
         input: { protocolId: perpVenueId, action: perpAction, assetSymbol, marginAssetSymbol: selectedPerpVenue.margin, sizeUsd: size, marginValueUsd: margin },
       }
     } else {
-      if (positive(amountIn) === null) {
+      const slippage = Number(maxSlippageBps)
+      if (positive(amountIn) === null || !Number.isInteger(slippage) || slippage < 0 || slippage > 1000) {
         setNotice(t.amountHint)
         return
       }
-      payload = { scenario, input: { profileId, direction, amountIn } }
+      payload = { scenario, input: { profileId, direction, amountIn, maxSlippageBps: slippage, deadlineUnixSeconds: Math.floor(Date.now() / 1000) + 10 * 60 } }
     }
     const accountReadRequested = scenario === 'base_lending'
       ? includeAccountRead && canReadLendingAccount
-      : scenario === 'hyperliquid_perps' && includeAccountRead && perpVenueId === 'hyperliquid-perps-mainnet'
+      : scenario === 'hyperliquid_perps' && includeAccountRead && ['hyperliquid-perps-mainnet', 'aster-perps-bnb-mainnet'].includes(perpVenueId)
     if (accountReadRequested) payload.accountReadRequested = true
     miniApp.sendData(JSON.stringify({ type: 'insight_telegram_scenario_v1', ...payload }))
     setNotice(t.sent)
@@ -494,7 +502,7 @@ export function TelegramScenarioMiniAppPage() {
                   {t.margin} ({selectedPerpVenue.margin})
                   <input inputMode="decimal" value={marginValueUsd} onChange={(event) => setMarginValueUsd(event.target.value)} />
                 </label>
-                {perpVenueId === 'hyperliquid-perps-mainnet' && <label className="telegram-account-read-opt-in">
+                {['hyperliquid-perps-mainnet', 'aster-perps-bnb-mainnet'].includes(perpVenueId) && <label className="telegram-account-read-opt-in">
                   <input type="checkbox" checked={includeAccountRead} onChange={(event) => setIncludeAccountRead(event.target.checked)} />
                   {t.accountReadOptIn}
                 </label>}
@@ -530,6 +538,10 @@ export function TelegramScenarioMiniAppPage() {
                 <label>
                   {t.amount} ({direction === 'token0-to-token1' ? token0 : token1})
                   <input inputMode="decimal" value={amountIn} onChange={(event) => setAmountIn(event.target.value)} />
+                </label>
+                <label>
+                  {t.slippage}
+                  <input inputMode="numeric" min="0" max="1000" value={maxSlippageBps} onChange={(event) => setMaxSlippageBps(event.target.value)} />
                 </label>
               </div>
             </>

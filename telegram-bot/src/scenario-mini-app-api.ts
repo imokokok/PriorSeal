@@ -19,6 +19,11 @@ const DEX_PROFILES = new Set([
   'bnb-pancakeswap-v3-usdt-wbnb',
   'monad-wmon-usdc',
 ])
+const PUBLIC_LENDING_POSITION_READS = new Set([
+  'aave-v3-base', 'aave-v3-polygon', 'aave-v3-arbitrum',
+  'compound-v3-base', 'compound-v3-arbitrum',
+  'morpho-blue-base', 'venus-core-bnb',
+])
 const LENDING_PROTOCOL_CHAIN: Record<string, number> = {
   'aave-v3-base': 8453, 'morpho-blue-base': 8453, 'compound-v3-base': 8453, 'moonwell-base': 8453,
   'aave-v3-polygon': 137, 'morpho-blue-polygon': 137,
@@ -83,7 +88,7 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       !/^[A-Za-z][A-Za-z0-9.-]{0,15}$/.test(input.loanSymbol) ||
       !boundedAmount(input.collateralValueUsd) ||
       !boundedAmount(input.debtValueUsd, true) ||
-      (accountReadRequested && !['aave-v3-', 'compound-v3-', 'morpho-blue-'].some((prefix) => protocolId.startsWith(prefix))) ||
+      (accountReadRequested && !PUBLIC_LENDING_POSITION_READS.has(protocolId)) ||
       (requiresMarketId && (typeof input.marketId !== 'string' || !MORPHO_MARKET_ID.test(input.marketId))) ||
       (requiresMarketAddress && (typeof input.marketAddress !== 'string' || !EVM_ADDRESS.test(input.marketAddress))) ||
       (protocolId.startsWith('euler-v2-') && input.action === 'borrow' && (typeof input.collateralVaultAddress !== 'string' || !EVM_ADDRESS.test(input.collateralVaultAddress))) ||
@@ -98,7 +103,7 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
     if (
       !hasOnlyKeys(parsed, envelopeKeys) ||
       !hasOnlyKeys(input, expectedPerpKeys) ||
-      (accountReadRequested && input.protocolId !== 'hyperliquid-perps-mainnet') ||
+      (accountReadRequested && !['hyperliquid-perps-mainnet', 'aster-perps-bnb-mainnet'].includes(String(input.protocolId))) ||
       !['hyperliquid-perps-mainnet', 'synthetix-perps-v3-base', 'aster-perps-bnb-mainnet', 'perpl-perps-monad-mainnet', 'drift-v2-mainnet'].includes(String(input.protocolId)) ||
       !['open_long', 'open_short'].includes(String(input.action)) ||
       !/^[A-Z][A-Z0-9.-]{0,15}$/.test(String(input.assetSymbol)) ||
@@ -119,14 +124,17 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
     if (
       !hasOnlyKeys(parsed, envelopeKeys) ||
       accountReadRequested ||
-      !hasOnlyKeys(input, ['profileId', 'direction', 'amountIn']) ||
-      !['profileId', 'direction', 'amountIn'].every((key) => key in input) ||
+      !hasOnlyKeys(input, ['profileId', 'direction', 'amountIn', 'maxSlippageBps', 'deadlineUnixSeconds']) ||
+      !['profileId', 'direction', 'amountIn', 'maxSlippageBps', 'deadlineUnixSeconds'].every((key) => key in input) ||
       typeof input.profileId !== 'string' ||
       !DEX_PROFILES.has(input.profileId) ||
       !['token0-to-token1', 'token1-to-token0'].includes(String(input.direction)) ||
       typeof input.amountIn !== 'string' ||
       input.amountIn.length > 32 ||
-      !/^(?:0\.(?:0*[1-9][0-9]*)|[1-9][0-9]*(?:\.[0-9]+)?)$/.test(input.amountIn)
+      !/^(?:0\.(?:0*[1-9][0-9]*)|[1-9][0-9]*(?:\.[0-9]+)?)$/.test(input.amountIn) ||
+      !Number.isSafeInteger(input.maxSlippageBps) || input.maxSlippageBps < 0 || input.maxSlippageBps > 1000 ||
+      !Number.isSafeInteger(input.deadlineUnixSeconds) || input.deadlineUnixSeconds <= Math.floor(Date.now() / 1000) ||
+      input.deadlineUnixSeconds > Math.floor(Date.now() / 1000) + 30 * 60
     )
       return null
     return { scenario: 'dex_swap', request: { scenario: 'dex_swap', input }, accountReadRequested: false }

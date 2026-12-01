@@ -39,7 +39,7 @@ test('Telegram Mini App accepts reviewed lending, perp, and DEX inputs', () => {
     'monad-wmon-usdc',
   ]) {
     const payload = parseScenarioMiniAppData(envelope('dex_swap', {
-      profileId, direction: 'token0-to-token1', amountIn: '0.01',
+      profileId, direction: 'token0-to-token1', amountIn: '0.01', maxSlippageBps: 50, deadlineUnixSeconds: Math.floor(Date.now() / 1000) + 600,
     }))
     assert.equal(payload?.scenario, 'dex_swap', profileId)
   }
@@ -60,7 +60,7 @@ test('Telegram Mini App accepts supported multichain lending and market referenc
   assert.equal(parseScenarioMiniAppData(envelope('base_lending', { ...base, chainId: 8453, protocolId: 'fluid-vault-t1-base', marketAddress: `0x${'1'.repeat(40)}`, action: 'borrow' })), null)
 })
 
-test('Telegram Mini App accepts public address reads only on the supported lending and Hyperliquid lanes', () => {
+test('Telegram Mini App accepts public address reads only on supported lending, Hyperliquid, and Aster lanes', () => {
   const address = `0x${'1'.repeat(40)}`
   const lending = parseScenarioMiniAppData(JSON.stringify({ type: 'insight_telegram_scenario_v1', scenario: 'base_lending', accountReadRequested: true, input: {
     chainId: 8453, protocolId: 'aave-v3-base', action: 'borrow', collateralSymbol: 'WETH', loanSymbol: 'USDC',
@@ -75,6 +75,11 @@ test('Telegram Mini App accepts public address reads only on the supported lendi
   } }))
   assert.equal(perps?.scenario, 'hyperliquid_perps')
   assert.equal(perps?.accountReadRequested, true)
+  const aster = parseScenarioMiniAppData(JSON.stringify({ type: 'insight_telegram_scenario_v1', scenario: 'hyperliquid_perps', accountReadRequested: true, input: {
+    protocolId: 'aster-perps-bnb-mainnet', action: 'open_long', assetSymbol: 'BTC', marginAssetSymbol: 'USDT',
+    sizeUsd: 600, marginValueUsd: 300,
+  } }))
+  assert.equal(aster?.accountReadRequested, true)
   assert.equal(parseScenarioMiniAppData(JSON.stringify({ type: 'insight_telegram_scenario_v1', scenario: 'hyperliquid_perps', accountReadRequested: true, input: {
     protocolId: 'drift-v2-mainnet', action: 'open_long', assetSymbol: 'BTC', marginAssetSymbol: 'USDC',
     sizeUsd: 600, marginValueUsd: 300, accountAddress: address,
@@ -94,8 +99,8 @@ test('Telegram Mini App accepts public address reads only on the supported lendi
   })), null)
 })
 
-test('Telegram Mini App rejects unknown and transaction-specific fields, profiles, invalid values, and oversized payloads', () => {
-  const validInput = { profileId: 'base-weth-usdc', direction: 'token0-to-token1', amountIn: '0.01' }
+test('Telegram Mini App rejects unknown transaction fields, profiles, invalid values, and oversized payloads', () => {
+  const validInput = { profileId: 'base-weth-usdc', direction: 'token0-to-token1', amountIn: '0.01', maxSlippageBps: 50, deadlineUnixSeconds: Math.floor(Date.now() / 1000) + 600 }
   assert.equal(parseScenarioMiniAppData('{'), null)
   assert.equal(parseScenarioMiniAppData('x'.repeat(4_097)), null)
   assert.equal(parseScenarioMiniAppData(envelope('dex_swap', { ...validInput, recipient: '0x1111111111111111111111111111111111111111' })), null)
