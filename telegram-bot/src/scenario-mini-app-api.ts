@@ -18,6 +18,7 @@ const DEX_PROFILES = new Set([
   'bnb-pancakeswap-v3-usdt-usdc',
   'bnb-pancakeswap-v3-usdt-wbnb',
   'monad-wmon-usdc',
+  'solana-jupiter-sol-usdc',
 ])
 const PUBLIC_LENDING_POSITION_READS = new Set([
   'aave-v3-base', 'aave-v3-polygon', 'aave-v3-arbitrum',
@@ -104,7 +105,7 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       !hasOnlyKeys(parsed, envelopeKeys) ||
       !hasOnlyKeys(input, expectedPerpKeys) ||
       (accountReadRequested && !['hyperliquid-perps-mainnet', 'aster-perps-bnb-mainnet'].includes(String(input.protocolId))) ||
-      !['hyperliquid-perps-mainnet', 'synthetix-perps-v3-base', 'aster-perps-bnb-mainnet', 'perpl-perps-monad-mainnet', 'drift-v2-mainnet'].includes(String(input.protocolId)) ||
+      !['hyperliquid-perps-mainnet', 'synthetix-perps-v3-base', 'aster-perps-bnb-mainnet', 'perpl-perps-monad-mainnet'].includes(String(input.protocolId)) ||
       !['open_long', 'open_short'].includes(String(input.action)) ||
       !/^[A-Z][A-Z0-9.-]{0,15}$/.test(String(input.assetSymbol)) ||
       !['USDC', 'USDT', 'AUSD'].includes(String(input.marginAssetSymbol)) ||
@@ -112,7 +113,6 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       (input.protocolId === 'synthetix-perps-v3-base' && (!['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'PEPE'].includes(String(input.assetSymbol)) || input.marginAssetSymbol !== 'USDC')) ||
       (input.protocolId === 'aster-perps-bnb-mainnet' && (!['BTC', 'ETH'].includes(String(input.assetSymbol)) || input.marginAssetSymbol !== 'USDT')) ||
       (input.protocolId === 'perpl-perps-monad-mainnet' && (!['BTC', 'ETH', 'SOL', 'MON'].includes(String(input.assetSymbol)) || input.marginAssetSymbol !== 'AUSD')) ||
-      (input.protocolId === 'drift-v2-mainnet' && (!['BTC', 'ETH', 'SOL'].includes(String(input.assetSymbol)) || input.marginAssetSymbol !== 'USDC')) ||
       !boundedAmount(input.sizeUsd) ||
       !boundedAmount(input.marginValueUsd)
     )
@@ -132,7 +132,10 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       typeof input.amountIn !== 'string' ||
       input.amountIn.length > 32 ||
       !/^(?:0\.(?:0*[1-9][0-9]*)|[1-9][0-9]*(?:\.[0-9]+)?)$/.test(input.amountIn) ||
+      typeof input.maxSlippageBps !== 'number' ||
       !Number.isSafeInteger(input.maxSlippageBps) || input.maxSlippageBps < 0 || input.maxSlippageBps > 1000 ||
+      (input.profileId === 'solana-jupiter-sol-usdc' && input.maxSlippageBps < 1) ||
+      typeof input.deadlineUnixSeconds !== 'number' ||
       !Number.isSafeInteger(input.deadlineUnixSeconds) || input.deadlineUnixSeconds <= Math.floor(Date.now() / 1000) ||
       input.deadlineUnixSeconds > Math.floor(Date.now() / 1000) + 30 * 60
     )
