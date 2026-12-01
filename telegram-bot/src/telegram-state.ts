@@ -92,6 +92,7 @@ export class TelegramBotState extends DurableObject<Env> {
         request_json TEXT NOT NULL, quoted_cost INTEGER NOT NULL, expires_at INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0
       )`)
       ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS scenario_quotes_expiry ON scenario_quotes(expires_at)')
+      ctx.storage.sql.exec(`DELETE FROM scenario_quotes WHERE request_json LIKE '%"accountAddress"%'`)
       ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS evidence_quotes (
         token TEXT PRIMARY KEY, telegram_user_id TEXT NOT NULL, market_id TEXT NOT NULL,
         quoted_cost INTEGER NOT NULL, expires_at INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0
@@ -502,6 +503,14 @@ export class TelegramBotState extends DurableObject<Env> {
         expiresAt <= now || expiresAt > now + 7 * 86_400) throw new TypeError('Invalid Telegram scenario quote')
     const parsed: unknown = JSON.parse(requestJson)
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new TypeError('Invalid Telegram scenario request')
+    const quote = parsed as Record<string, unknown>
+    const input = quote.input
+    if (!input || typeof input !== 'object' || Array.isArray(input) || 'accountAddress' in input ||
+        (quote.accountReadRequested !== undefined && quote.accountReadRequested !== true) ||
+        (quote.accountReadRequested === true && expiresAt > now + 10 * 60) ||
+        (quote.accountReadRequested === true && (!['base_lending', 'hyperliquid_perps'].includes(scenario) || quote.scenario !== scenario))) {
+      throw new TypeError('Telegram scenario quotes must not persist a public account address')
+    }
     const sql = this.ctx.storage.sql
     sql.exec('DELETE FROM scenario_quotes WHERE expires_at <= ?', now)
     sql.exec('INSERT INTO scenario_quotes(token, telegram_user_id, scenario, request_json, quoted_cost, expires_at) VALUES (?, ?, ?, ?, ?, ?)', token, String(telegramUserId), scenario, requestJson, cost, expiresAt)
@@ -518,6 +527,50 @@ export class TelegramBotState extends DurableObject<Env> {
     try { request = JSON.parse(row.request_json) } catch { return null }
     if (!request || typeof request !== 'object' || Array.isArray(request)) return null
     sql.exec('DELETE FROM scenario_quotes WHERE token = ? AND consumed = 0', token)
+    return { scenario: row.scenario, request: request as Record<string, unknown>, cost: row.quoted_cost }
+  }
+
+  confirmScenarioAccountRead(token: string, telegramUserId: number, now: number): { scenario: string } | null {
+    const sql = this.ctx.storage.sql
+    const row = sql.exec<{ scenario: string; request_json: string; expires_at: number; consumed: number }>(
+      'SELECT scenario, request_json, expires_at, consumed FROM scenario_quotes WHERE token = ? AND telegram_user_id = ? LIMIT 1', token, String(telegramUserId),
+    ).toArray()[0]
+    if (!row || ![0, 2].includes(row.consumed) || row.expires_at <= now || !['base_lending', 'hyperliquid_perps'].includes(row.scenario)) return null
+    let request: unknown
+    try { request = JSON.parse(row.request_json) } catch { return null }
+    if (!request || typeof request !== 'object' || Array.isArray(request) ||
+        (request as Record<string, unknown>).scenario !== row.scenario ||
+        (request as Record<string, unknown>).accountReadRequested !== true) return null
+    const input = (request as Record<string, unknown>).input
+    if (!input || typeof input !== 'object' || Array.isArray(input) || 'accountAddress' in input) return null
+    if (row.consumed === 0) {
+      sql.exec('UPDATE scenario_quotes SET consumed = 2 WHERE token = ? AND telegram_user_id = ? AND consumed = 0', token, String(telegramUserId))
+    }
+    return { scenario: row.scenario }
+  }
+
+  releaseScenarioAccountRead(token: string, telegramUserId: number, now: number): void {
+    this.ctx.storage.sql.exec(
+      'UPDATE scenario_quotes SET consumed = 0 WHERE token = ? AND telegram_user_id = ? AND expires_at > ? AND consumed = 2',
+      token, String(telegramUserId), now,
+    )
+  }
+
+  consumeScenarioAccountAddress(token: string, telegramUserId: number, now: number): { scenario: string; request: Record<string, unknown>; cost: number } | null {
+    const sql = this.ctx.storage.sql
+    const row = sql.exec<{ scenario: string; request_json: string; quoted_cost: number; expires_at: number; consumed: number }>(
+      'SELECT scenario, request_json, quoted_cost, expires_at, consumed FROM scenario_quotes WHERE token = ? AND telegram_user_id = ? LIMIT 1', token, String(telegramUserId),
+    ).toArray()[0]
+    if (!row || row.consumed !== 2 || row.expires_at <= now || !['base_lending', 'hyperliquid_perps'].includes(row.scenario)) return null
+    let request: unknown
+    try { request = JSON.parse(row.request_json) } catch { return null }
+    if (!request || typeof request !== 'object' || Array.isArray(request) ||
+        (request as Record<string, unknown>).scenario !== row.scenario ||
+        (request as Record<string, unknown>).accountReadRequested !== true) return null
+    const input = (request as Record<string, unknown>).input
+    if (!input || typeof input !== 'object' || Array.isArray(input) || 'accountAddress' in input) return null
+    sql.exec('DELETE FROM scenario_quotes WHERE token = ? AND telegram_user_id = ? AND consumed = 2', token, String(telegramUserId))
+    delete (request as Record<string, unknown>).accountReadRequested
     return { scenario: row.scenario, request: request as Record<string, unknown>, cost: row.quoted_cost }
   }
 

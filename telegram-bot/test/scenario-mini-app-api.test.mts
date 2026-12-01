@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { parseScenarioMiniAppData } from '../src/scenario-mini-app-api.ts'
+import { parseScenarioAccountAddressData, parseScenarioMiniAppData } from '../src/scenario-mini-app-api.ts'
 
 const envelope = (scenario: string, input: Record<string, unknown>) =>
   JSON.stringify({ type: 'insight_telegram_scenario_v1', scenario, input })
@@ -62,21 +62,35 @@ test('Telegram Mini App accepts supported multichain lending and market referenc
 
 test('Telegram Mini App accepts public address reads only on the supported lending and Hyperliquid lanes', () => {
   const address = `0x${'1'.repeat(40)}`
-  assert.equal(parseScenarioMiniAppData(envelope('base_lending', {
+  const lending = parseScenarioMiniAppData(JSON.stringify({ type: 'insight_telegram_scenario_v1', scenario: 'base_lending', accountReadRequested: true, input: {
     chainId: 8453, protocolId: 'aave-v3-base', action: 'borrow', collateralSymbol: 'WETH', loanSymbol: 'USDC',
-    collateralValueUsd: 5_000, debtValueUsd: 1_200, accountAddress: address,
-  }))?.scenario, 'base_lending')
-  assert.equal(parseScenarioMiniAppData(envelope('hyperliquid_perps', {
+    collateralValueUsd: 5_000, debtValueUsd: 1_200,
+  } }))
+  assert.equal(lending?.scenario, 'base_lending')
+  assert.equal(lending?.accountReadRequested, true)
+  assert.equal(JSON.stringify(lending?.request).includes(address), false)
+  const perps = parseScenarioMiniAppData(JSON.stringify({ type: 'insight_telegram_scenario_v1', scenario: 'hyperliquid_perps', accountReadRequested: true, input: {
     protocolId: 'hyperliquid-perps-mainnet', action: 'open_long', assetSymbol: 'BTC', marginAssetSymbol: 'USDC',
-    sizeUsd: 600, marginValueUsd: 300, accountAddress: address,
-  }))?.scenario, 'hyperliquid_perps')
-  assert.equal(parseScenarioMiniAppData(envelope('hyperliquid_perps', {
+    sizeUsd: 600, marginValueUsd: 300,
+  } }))
+  assert.equal(perps?.scenario, 'hyperliquid_perps')
+  assert.equal(perps?.accountReadRequested, true)
+  assert.equal(parseScenarioMiniAppData(JSON.stringify({ type: 'insight_telegram_scenario_v1', scenario: 'hyperliquid_perps', accountReadRequested: true, input: {
     protocolId: 'drift-v2-mainnet', action: 'open_long', assetSymbol: 'BTC', marginAssetSymbol: 'USDC',
     sizeUsd: 600, marginValueUsd: 300, accountAddress: address,
-  })), null)
+  } })), null)
   assert.equal(parseScenarioMiniAppData(envelope('base_lending', {
     chainId: 8453, protocolId: 'aave-v3-base', action: 'borrow', collateralSymbol: 'WETH', loanSymbol: 'USDC',
     collateralValueUsd: 5_000, debtValueUsd: 1_200, accountAddress: '0x1234',
+  })), null)
+  assert.equal(parseScenarioMiniAppData(JSON.stringify({ type: 'insight_telegram_scenario_v1', scenario: 'dex_swap', accountReadRequested: true, input: {
+    profileId: 'base-weth-usdc', direction: 'token0-to-token1', amountIn: '0.01',
+  } })), null)
+  assert.deepEqual(parseScenarioAccountAddressData(JSON.stringify({
+    type: 'insight_telegram_scenario_account_address_v1', token: 'a'.repeat(24), accountAddress: address,
+  })), { token: 'a'.repeat(24), accountAddress: address })
+  assert.equal(parseScenarioAccountAddressData(JSON.stringify({
+    type: 'insight_telegram_scenario_account_address_v1', token: 'a'.repeat(24), accountAddress: address, amount: 1,
   })), null)
 })
 
