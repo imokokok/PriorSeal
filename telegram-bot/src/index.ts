@@ -326,6 +326,7 @@ function scenarioInputSummary(scenario: string, request: Record<string, unknown>
     'bnb-pancakeswap-v3-usdt-usdc': 'BNB Chain · PancakeSwap · USDT / USDC',
     'bnb-pancakeswap-v3-usdt-wbnb': 'BNB Chain · PancakeSwap · USDT / WBNB',
     'monad-wmon-usdc': 'Monad · WMON / USDC',
+    'solana-jupiter-sol-usdc': 'Solana · Jupiter · SOL / USDC',
   }
   const routeName = typeof input.profileId === 'string' ? routeNames[input.profileId] ?? 'Reviewed DEX route' : 'Reviewed DEX route'
   return locale === 'zh'
@@ -477,9 +478,14 @@ async function issueAssessmentQuote(
   available: number,
   locale: 'en' | 'zh',
   marketChoice: PolymarketMarketChoice | null = null,
+  reserveOverride?: { reserveMs: number; source: 'cold-start-cap' | 'measured-p999' } | null,
 ): Promise<{ text: string; keyboard: Record<string, unknown> } | null> {
-  const reserve = await marketLatencyObject(env).getPolymarketLatencyReserve(Math.floor(Date.now() / 1_000))
   const priceContractEndMs = priceContractEndTimeMs(slug)
+  const reserve = priceContractEndMs === undefined
+    ? null
+    : reserveOverride === undefined
+      ? await marketLatencyObject(env).getPolymarketLatencyReserve(Math.floor(Date.now() / 1_000))
+      : reserveOverride
   if (priceContractEndMs !== undefined && !reserve) return null
   if (reserve) console.log(JSON.stringify({ event: 'polymarket_latency_reserve_applied', reserveMs: reserve.reserveMs, source: reserve.source }))
   const reference = await fetchMarketReference(slug, side, marketChoice)
@@ -840,6 +846,7 @@ async function assessLinkedScenario(env: Env, telegramUserId: number, updateId: 
   const market = isRecord(decision.assessment.market) ? decision.assessment.market : null
   const projected = isRecord(decision.assessment.projected) ? decision.assessment.projected : null
   const evidenceContract = isRecord(decision.assessment.evidenceContract) ? decision.assessment.evidenceContract : null
+  const quote = isRecord(decision.assessment.quote) ? decision.assessment.quote : null
   const accountRead = isRecord(decision.assessment.accountRead) ? decision.assessment.accountRead : null
   const expectedAddressHash = isRecord(request.input) && typeof request.input.accountAddress === 'string'
     ? keccak256(toBytes(request.input.accountAddress.toLowerCase())).toLowerCase()
@@ -891,6 +898,15 @@ async function assessLinkedScenario(env: Env, telegramUserId: number, updateId: 
     ...(decision.scenario === 'dex_swap' && requestInput
       ? [
           `${locale === 'zh' ? '输入数量' : 'Input amount'}: ${safeField(requestInput.amountIn, 48)}`,
+          ...(typeof quote?.estimatedAmountOut === 'number' && Number.isFinite(quote.estimatedAmountOut)
+            ? [`${locale === 'zh' ? '预估输出' : 'Estimated output'}: ${quote.estimatedAmountOut.toPrecision(8)}${typeof market?.market === 'string' && market.market.includes('/') ? ` ${market.market.split('/')[requestInput.direction === 'token1-to-token0' ? 0 : 1]}` : ''}`]
+            : []),
+          ...(typeof quote?.minimumAmountOut === 'string' && typeof market?.market === 'string' && market.market.includes('/')
+            ? [`${locale === 'zh' ? '报价最小输出参考' : 'Quoted minimum output reference'}: ${safeField(quote.minimumAmountOut, 48)} ${market.market.split('/')[1]}`]
+            : []),
+          ...(typeof quote?.priceImpactPct === 'number' && Number.isFinite(quote.priceImpactPct)
+            ? [`${locale === 'zh' ? '路线价格影响' : 'Route price impact'}: ${quote.priceImpactPct.toFixed(4)}%`]
+            : []),
           `${locale === 'zh' ? '最大滑点约束' : 'Maximum slippage constraint'}: ${safeField(requestInput.maxSlippageBps, 16)} bps`,
           `${locale === 'zh' ? '参数有效期至' : 'Parameter expiry'}: ${new Date(Number(requestInput.deadlineUnixSeconds) * 1000).toISOString()}`,
           locale === 'zh' ? '收款地址未绑定；此滑点约束没有转化为可执行交易参数。' : 'Recipient is not bound; this slippage constraint is not encoded into an executable transaction.',
@@ -1978,7 +1994,9 @@ export default {
           replyMarkup = localizedMenu(locale, env)
         } else {
           const available = account?.linked ? Math.max(0, (account.balance ?? 0) - (account.frozen ?? 0)) : 0
-          const reserve = await marketLatencyObject(env).getPolymarketLatencyReserve(Math.floor(Date.now() / 1_000))
+          const reserve = priceMarket
+            ? await marketLatencyObject(env).getPolymarketLatencyReserve(Math.floor(Date.now() / 1_000))
+            : null
           const quoteReference = priceMarket
             ? /^(btc|bitcoin)$/i.test(requestedMarket ?? '')
               ? assessableBtcPriceContractSlug(Date.now(), reserve?.reserveMs ?? COLD_START_MARKET_RESERVE_MS)
@@ -1988,7 +2006,7 @@ export default {
             ? null
             : await issueAssessmentQuote(
                 env, object, message.chat.id, quoteReference, selectedOutcome, cost,
-                account?.linked === true, available, locale, marketChoice,
+                account?.linked === true, available, locale, marketChoice, reserve,
               )
           if (!quote) {
             reply = localizedQuoteUnavailable(locale)
@@ -2183,8 +2201,10 @@ export default {
           try {
             const nowMs = Date.now()
             const nowSeconds = Math.floor(nowMs / 1_000)
-            const reserve = await marketLatencyObject(env).getPolymarketLatencyReserve(nowSeconds)
             const priceMarket = isSupportedPriceContractSlug(requestedSlug) && ['up', 'down'].includes(requestedSide.toLowerCase())
+            const reserve = priceMarket
+              ? await marketLatencyObject(env).getPolymarketLatencyReserve(nowSeconds)
+              : null
             if (priceMarket && !reserve) {
               reply = localizedQuoteUnavailable(locale)
             } else {
@@ -2199,7 +2219,7 @@ export default {
                   (linkedAccount?.linked === true && available < freshCost)) {
                 const quote = await issueAssessmentQuote(
                   env, object, message.chat.id, currentSlug, confirmedAssessment.side, freshCost,
-                  linkedAccount?.linked === true, available, locale,
+                  linkedAccount?.linked === true, available, locale, null, reserve,
                 )
                 reply = quote?.text ?? localizedQuoteUnavailable(locale)
                 if (quote) replyMarkup = quote.keyboard
@@ -2209,7 +2229,7 @@ export default {
                     Math.min(confirmedAssessment.tickSize, freshReference.tickSize))) {
                   const quote = await issueAssessmentQuote(
                     env, object, message.chat.id, requestedSlug, confirmedAssessment.side, freshCost,
-                    linkedAccount?.linked === true, available, locale,
+                    linkedAccount?.linked === true, available, locale, null, reserve,
                   )
                   reply = quote?.text ?? localizedQuoteUnavailable(locale)
                   if (quote) replyMarkup = quote.keyboard
@@ -2263,14 +2283,16 @@ export default {
                     const cost = linkedAccount?.assessmentCostCredits
                     if (typeof cost !== 'number' || !Number.isSafeInteger(cost) || cost <= 0) return localizedQuoteUnavailable(locale)
                     try {
-                      const reserve = await marketLatencyObject(env).getPolymarketLatencyReserve(Math.floor(Date.now() / 1_000))
-                      const priceMarket = isSupportedPriceContractSlug(requestedSlug)
+                      const priceMarket = isSupportedPriceContractSlug(requestedSlug) && ['up', 'down'].includes((requestedSide ?? '').toLowerCase())
+                      const reserve = priceMarket
+                        ? await marketLatencyObject(env).getPolymarketLatencyReserve(Math.floor(Date.now() / 1_000))
+                        : null
                       const currentSlug = priceMarket
                         ? assessableBtcPriceContractSlug(Date.now(), reserve?.reserveMs ?? COLD_START_MARKET_RESERVE_MS)
                         : requestedSlug
                       const available = linkedAccount?.linked ? Math.max(0, (linkedAccount.balance ?? 0) - (linkedAccount.frozen ?? 0)) : 0
                       const quote = await issueAssessmentQuote(env, object, message.chat.id, currentSlug,
-                        confirmedAssessment.side, cost, linkedAccount?.linked === true, available, locale)
+                        confirmedAssessment.side, cost, linkedAccount?.linked === true, available, locale, null, reserve)
                       if (quote) {
                         replyMarkup = quote.keyboard
                         return `${locale === 'zh' ? '评估期间参考价格变化，旧报价已作废。请审核新报价：\n\n' : 'The reference price moved during assessment, so the old quote was discarded. Review this new quote:\n\n'}${quote.text}`
@@ -2325,15 +2347,17 @@ export default {
             if (reservedSponsoredBudget) env.STATE.getByName('sponsored-trial-global-v1').releaseSponsoredTrialBudget(update.update_id, Math.floor(Date.now() / 1000))
             if (reason === 'POLYMARKET_PRICE_MOVED' && confirmedAssessment && linkedAccount) {
               try {
-                const reserve = await marketLatencyObject(env).getPolymarketLatencyReserve(Math.floor(Date.now() / 1_000))
-                const priceMarket = isSupportedPriceContractSlug(requestedSlug)
+                const priceMarket = isSupportedPriceContractSlug(requestedSlug) && ['up', 'down'].includes((requestedSide ?? '').toLowerCase())
+                const reserve = priceMarket
+                  ? await marketLatencyObject(env).getPolymarketLatencyReserve(Math.floor(Date.now() / 1_000))
+                  : null
                 const currentSlug = priceMarket
                   ? assessableBtcPriceContractSlug(Date.now(), reserve?.reserveMs ?? COLD_START_MARKET_RESERVE_MS)
                   : requestedSlug
                 const freshCost = linkedAccount.assessmentCostCredits
                 if (typeof freshCost !== 'number' || !Number.isSafeInteger(freshCost) || freshCost <= 0) throw new Error('PRICE_UNAVAILABLE')
                 const quote = await issueAssessmentQuote(env, object, message.chat.id, currentSlug,
-                  confirmedAssessment.side, freshCost, false, 0, locale)
+                  confirmedAssessment.side, freshCost, false, 0, locale, null, reserve)
                 if (quote) {
                   reply = `${locale === 'zh' ? '评估期间参考价格变化，旧报价已作废。请审核新报价：\n\n' : 'The reference price moved during assessment, so the old quote was discarded. Review this new quote:\n\n'}${quote.text}`
                   replyMarkup = quote.keyboard
