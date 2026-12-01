@@ -20,7 +20,7 @@ type AuthorizationRecord = Parameters<MemoryStore['saveAuthorization']>[0];
 type LogEntry = Awaited<ReturnType<MemoryStore['appendAuthorizationLog']>>;
 type Receipt = Parameters<MemoryStore['saveReceipt']>[0] & { intentHash: string; execution: { txHash: string }; schema: string; issuer: string; keyId: string; outcome: string; signature?: string };
 type PgJobRow = { job_id: string; idempotency_key: string; coalesce_key: string | null; input_json: unknown; state: string; attempts: number; next_attempt_at: string | Date; observation_json: unknown; result_json: unknown; error_json: unknown; created_at: string | Date; lease_token: string; lease_expires_at: string | Date };
-type PgJobStatusRow = Pick<PgJobRow, 'job_id' | 'state' | 'attempts' | 'next_attempt_at'>;
+type PgJobStatusRow = Pick<PgJobRow, 'job_id' | 'state' | 'attempts' | 'next_attempt_at'> & { authorization_id: unknown; tx_hash: unknown };
 type PgAuthorizationRow = { authorization_json: unknown; acceptance_json: unknown; policy_json: unknown; timestamp_evidence_json: unknown; witness_evidence_json: unknown; status: string; bound_tx_hash: string | null; uses: number };
 type PgAgentUsageRow = { usage_id: string; account_id: string; route_id: string; request_key: string; credits: string | number; reserved_at: string | Date; state: AgentUsageReservation['state'] };
 type PgAgentMeterAccountRow = { account_id: string; credential_hash: string; provisioned_credits: string | number; remaining_credits: string | number; status: AgentMeterAccount['status'] };
@@ -347,9 +347,9 @@ export function createPostgresStore(pool: Pool) {
     async saveJob(job: ObservationJob) { const result = await pool.query<{ job_id: string }>(`UPDATE observation_jobs SET state=$2,attempts=$3,next_attempt_at=to_timestamp($4 / 1000.0),observation_json=$5,result_json=$6,error_json=$7,lease_token=NULL,lease_expires_at=NULL,updated_at=now() WHERE job_id=$1 AND lease_token=$8 RETURNING job_id`, [job.jobId, job.state, job.attempts, job.nextAttemptAt, job.observation, compactJobResult(job.result), job.error, job.leaseToken]); return result.rows[0] && job; },
     async getJob(jobId: string) { const result = await pool.query<PgJobRow>('SELECT * FROM observation_jobs WHERE job_id = $1', [jobId]); return result.rows[0] && restoreJob(result.rows[0]); },
     async getJobStatus(jobId: string): Promise<ObservationJobStatus | undefined> {
-      const result = await pool.query<PgJobStatusRow>('SELECT job_id,state,attempts,next_attempt_at FROM observation_jobs WHERE job_id=$1', [jobId]);
+      const result = await pool.query<PgJobStatusRow>("SELECT job_id,state,attempts,next_attempt_at,input_json->>'authorizationId' AS authorization_id,input_json->>'txHash' AS tx_hash FROM observation_jobs WHERE job_id=$1", [jobId]);
       const row = result.rows[0];
-      return row ? { jobId: persistedStatus(row.job_id, 'job.jobId'), state: persistedStatus(row.state, 'job.state'), attempts: persistedCount(row.attempts, 'job.attempts'), nextAttemptAt: persistedTimestamp(row.next_attempt_at, 'job.nextAttemptAt') } : undefined;
+      return row ? { jobId: persistedStatus(row.job_id, 'job.jobId'), state: persistedStatus(row.state, 'job.state'), attempts: persistedCount(row.attempts, 'job.attempts'), nextAttemptAt: persistedTimestamp(row.next_attempt_at, 'job.nextAttemptAt'), input: { txHash: persistedStatus(row.tx_hash, 'job.input.txHash'), ...(row.authorization_id == null ? {} : { authorizationId: persistedStatus(row.authorization_id, 'job.input.authorizationId') }) } } : undefined;
     },
     async health() { await pool.query('SELECT 1'); return 'postgresql'; },
   };

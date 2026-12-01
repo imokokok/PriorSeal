@@ -287,6 +287,7 @@ test('persists and resumes a pending observation until a receipt is issued', asy
 
   let complete = false
   await page.route('**/v1/executions/observe', async (route) => route.fulfill({ json: { observation: execution, receipt: null, observationJob: { jobId: 'job-pending-test', input: { authorizationId, chainId: 8453, txHash, confirmations: 12 }, state: 'QUEUED', attempts: 0, createdAt: 1_700_000_000_000, nextAttemptAt: 1_700_000_001_000, observation: execution, result: null, error: null } } }))
+  await page.route('**/v1/observation-jobs/job-pending-test/status', async (route) => route.fulfill({ json: { jobId: 'job-pending-test', input: { authorizationId, txHash }, state: complete ? 'COMPLETED' : 'RETRY_WAIT', attempts: complete ? 2 : 1, nextAttemptAt: complete ? Date.now() : Date.now() + 1_000 } }))
   await page.route('**/v1/observation-jobs/job-pending-test', async (route) => route.fulfill({ json: complete
     ? { jobId: 'job-pending-test', input: { authorizationId, chainId: 8453, txHash, confirmations: 12 }, state: 'COMPLETED', attempts: 2, createdAt: 1_700_000_000_000, nextAttemptAt: 1_700_000_002_000, observation: receipt.execution, result: { observation: receipt.execution, receipt }, error: null }
     : { jobId: 'job-pending-test', input: { authorizationId, chainId: 8453, txHash, confirmations: 12 }, state: 'RETRY_WAIT', attempts: 1, createdAt: 1_700_000_000_000, nextAttemptAt: Date.now() + 1_000, observation: execution, result: null, error: null } }))

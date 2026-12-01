@@ -594,8 +594,8 @@ function createD1Store(database, options = {}) {
       return row ? restoreJob(row) : void 0;
     },
     async getJobStatus(jobId) {
-      const row = await first("SELECT job_id,state,attempts,next_attempt_at FROM observation_jobs WHERE job_id=?", jobId);
-      return row ? { jobId: persistedStatus(row.job_id, "job.jobId"), state: persistedStatus(row.state, "job.state"), attempts: persistedCount(row.attempts, "job.attempts"), nextAttemptAt: persistedCount(row.next_attempt_at, "job.nextAttemptAt") } : void 0;
+      const row = await first("SELECT job_id,state,attempts,next_attempt_at,JSON_EXTRACT(input_json,'$.authorizationId') AS authorization_id,JSON_EXTRACT(input_json,'$.txHash') AS tx_hash FROM observation_jobs WHERE job_id=?", jobId);
+      return row ? { jobId: persistedStatus(row.job_id, "job.jobId"), state: persistedStatus(row.state, "job.state"), attempts: persistedCount(row.attempts, "job.attempts"), nextAttemptAt: persistedCount(row.next_attempt_at, "job.nextAttemptAt"), input: { txHash: persistedStatus(row.tx_hash, "job.input.txHash"), ...row.authorization_id == null ? {} : { authorizationId: persistedStatus(row.authorization_id, "job.input.authorizationId") } } } : void 0;
     },
     async health() {
       await first("SELECT 1");
