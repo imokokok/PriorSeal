@@ -326,6 +326,7 @@ function scenarioInputSummary(scenario: string, request: Record<string, unknown>
     'bnb-pancakeswap-v3-usdt-usdc': 'BNB Chain · PancakeSwap · USDT / USDC',
     'bnb-pancakeswap-v3-usdt-wbnb': 'BNB Chain · PancakeSwap · USDT / WBNB',
     'monad-wmon-usdc': 'Monad · WMON / USDC',
+    'hyperevm-hyperswap-v3-whype-usdc-500': 'HyperEVM · HyperSwap · WHYPE / USDC · 0.05%',
     'solana-jupiter-sol-usdc': 'Solana · Jupiter · SOL / USDC',
   }
   const routeName = typeof input.profileId === 'string' ? routeNames[input.profileId] ?? 'Reviewed DEX route' : 'Reviewed DEX route'
