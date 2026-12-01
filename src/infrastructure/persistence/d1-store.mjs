@@ -8,6 +8,20 @@ import { assertX402PaymentLedgerEvent } from "../../domain/x402-payment-ledger.m
 import { hyperliquidCloidReservation } from "../../domain/hyperliquid.mjs";
 import { compactJobResult, persistedAcceptance, persistedArchiveEntry, persistedAuthorization, persistedCount, persistedIntent, persistedJobError, persistedJobInput, persistedJobResult, persistedJson, persistedObservation, persistedPolicy, persistedReceipt, persistedStatus, persistedWorkerObservation, restoreJobReceipt } from "./persisted-records.mjs";
 import { ARCHIVE_CONTENT_TYPE, encodeEvidenceArtifact, evidenceObjectKey, putVerifiedEvidenceObject, readVerifiedEvidenceObject } from "./evidence-r2.mjs";
+const MAX_IDEMPOTENCY_CLEANUP_BATCH = 500;
+async function pruneExpiredIdempotencyRecords(database, now, limit = MAX_IDEMPOTENCY_CLEANUP_BATCH) {
+  const batchSize = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, MAX_IDEMPOTENCY_CLEANUP_BATCH) : MAX_IDEMPOTENCY_CLEANUP_BATCH;
+  const result = await database.prepare(
+    `DELETE FROM idempotency_records
+     WHERE rowid IN (
+       SELECT rowid FROM idempotency_records
+        WHERE expires_at <= ?
+        ORDER BY expires_at
+        LIMIT ?
+     )`
+  ).bind(now, batchSize).run();
+  return result.meta.changes;
+}
 const json = (value) => value == null ? null : JSON.stringify(value);
 const parsed = (value, label) => value == null ? null : persistedJson(value, label);
 const numeric = (value) => value == null ? null : typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -605,5 +619,6 @@ function createD1Store(database, options = {}) {
   return store;
 }
 export {
-  createD1Store
+  createD1Store,
+  pruneExpiredIdempotencyRecords
 };
