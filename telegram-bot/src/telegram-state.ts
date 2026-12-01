@@ -617,7 +617,6 @@ export class TelegramBotState extends DurableObject<Env> {
   getPolymarketLatencyReserve(now: number): { reserveMs: number; source: 'cold-start-cap' | 'measured-p999' } | null {
     if (!Number.isSafeInteger(now) || now < 0) throw new TypeError('Invalid latency sample cutoff')
     const sql = this.ctx.storage.sql
-    sql.exec('DELETE FROM polymarket_latency_samples WHERE recorded_at < ?', now - 30 * 86_400)
     const count = sql.exec<{ total: number }>(
       'SELECT COUNT(*) AS total FROM polymarket_latency_samples WHERE recorded_at >= ?', now - 30 * 86_400,
     ).toArray()[0]?.total ?? 0

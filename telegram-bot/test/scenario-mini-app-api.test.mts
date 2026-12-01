@@ -22,7 +22,6 @@ test('Telegram Mini App accepts reviewed lending, perp, and DEX inputs', () => {
     ['synthetix-perps-v3-base', 'SOL', 'USDC'],
     ['aster-perps-bnb-mainnet', 'BTC', 'USDT'],
     ['perpl-perps-monad-mainnet', 'MON', 'AUSD'],
-    ['drift-v2-mainnet', 'SOL', 'USDC'],
   ]) {
     assert.equal(parseScenarioMiniAppData(envelope('hyperliquid_perps', {
       protocolId, action: 'open_long', assetSymbol, marginAssetSymbol, sizeUsd: 600, marginValueUsd: 300,
@@ -37,12 +36,16 @@ test('Telegram Mini App accepts reviewed lending, perp, and DEX inputs', () => {
     'bnb-pancakeswap-v3-usdt-usdc',
     'bnb-pancakeswap-v3-usdt-wbnb',
     'monad-wmon-usdc',
+    'solana-jupiter-sol-usdc',
   ]) {
     const payload = parseScenarioMiniAppData(envelope('dex_swap', {
       profileId, direction: 'token0-to-token1', amountIn: '0.01', maxSlippageBps: 50, deadlineUnixSeconds: Math.floor(Date.now() / 1000) + 600,
     }))
     assert.equal(payload?.scenario, 'dex_swap', profileId)
   }
+  assert.equal(parseScenarioMiniAppData(envelope('hyperliquid_perps', {
+    protocolId: 'drift-v2-mainnet', action: 'open_long', assetSymbol: 'SOL', marginAssetSymbol: 'USDC', sizeUsd: 600, marginValueUsd: 300,
+  })), null)
 })
 
 test('Telegram Mini App accepts supported multichain lending and market references', () => {

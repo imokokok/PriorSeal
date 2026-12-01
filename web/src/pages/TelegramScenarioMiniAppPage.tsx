@@ -64,13 +64,13 @@ const DEX_ROUTES = [
   ['bnb-pancakeswap-v3-usdt-usdc', 'BNB Chain · PancakeSwap · USDT / USDC'],
   ['bnb-pancakeswap-v3-usdt-wbnb', 'BNB Chain · PancakeSwap · USDT / WBNB'],
   ['monad-wmon-usdc', 'Monad · Uniswap · WMON / USDC'],
+  ['solana-jupiter-sol-usdc', 'Solana · Jupiter · SOL / USDC'],
 ] as const
 const PERP_VENUES = [
   { id: 'hyperliquid-perps-mainnet', label: 'Hyperliquid · Mainnet', margin: 'USDC', assets: ['BTC', 'ETH'] },
   { id: 'synthetix-perps-v3-base', label: 'Synthetix · Base', margin: 'USDC', assets: ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'PEPE'] },
   { id: 'aster-perps-bnb-mainnet', label: 'Aster · BNB Chain', margin: 'USDT', assets: ['BTC', 'ETH'] },
   { id: 'perpl-perps-monad-mainnet', label: 'Perpl · Monad', margin: 'AUSD', assets: ['BTC', 'ETH', 'SOL', 'MON'] },
-  { id: 'drift-v2-mainnet', label: 'Drift · Solana', margin: 'USDC', assets: ['BTC', 'ETH', 'SOL'] },
 ] as const
 const DEX_ASSETS: Record<(typeof DEX_ROUTES)[number][0], [string, string]> = {
   'base-aerodrome-slipstream-weth-usdc-cl100': ['WETH', 'USDC'],
@@ -81,6 +81,7 @@ const DEX_ASSETS: Record<(typeof DEX_ROUTES)[number][0], [string, string]> = {
   'bnb-pancakeswap-v3-usdt-usdc': ['USDT', 'USDC'],
   'bnb-pancakeswap-v3-usdt-wbnb': ['USDT', 'WBNB'],
   'monad-wmon-usdc': ['WMON', 'USDC'],
+  'solana-jupiter-sol-usdc': ['SOL', 'USDC'],
 }
 
 const copy = {
@@ -95,7 +96,7 @@ const copy = {
     perp: 'Perpetuals',
     perpSub: 'Compare supported venues, leverage, oracle prices, funding, and market evidence.',
     swap: 'DEX swap',
-    swapSub: 'Review a current quote and pool-price deviation for a reviewed route.',
+    swapSub: 'Review a current quote and route price impact for a reviewed market.',
     scenario: 'Scenario',
     protocol: 'Protocol',
     network: 'Network',
@@ -142,6 +143,7 @@ const copy = {
     assetHint: 'Type an asset symbol or choose a common example. Availability is checked against the selected protocol live.',
     perpHint: 'The assessment checks size and margin against venue and oracle evidence. Hyperliquid and Aster can optionally read a public account; other venues use your entered estimates. No order is submitted.',
     swapHint: 'The signed review binds the route, amount, maximum slippage, and 10-minute expiry. It does not bind a recipient, prepare wallet calls, authorize, sign, or submit a swap.',
+    solanaQuoteLimit: 'Solana uses a live Jupiter aggregator quote, not a single-pool state simulation; keyless quote access is rate limited.',
     slippage: 'Maximum slippage (basis points)',
     disclaimer: 'The result is a read-only risk assessment, not a prediction, financial advice, or permission to trade.',
   },
@@ -156,7 +158,7 @@ const copy = {
     perp: '永续合约',
     perpSub: '比较支持的交易场所、杠杆、预言机价格、资金费率和市场数据。',
     swap: 'DEX 兑换',
-    swapSub: '查看已审核路线的实时报价和池价偏差。',
+    swapSub: '查看已审核市场的实时报价和路线价格影响。',
     scenario: '场景',
     protocol: '协议',
     network: '网络',
@@ -203,13 +205,14 @@ const copy = {
     assetHint: '输入资产代码，或从常见示例中选择。评估时会按所选协议实时校验资产是否可用。',
     perpHint: '评估会结合交易场所和预言机数据检查仓位与保证金。Hyperliquid 和 Aster 可选读取公开账户；其他场所使用你填写的估值，不会提交订单。',
     swapHint: '签名评估绑定兑换路线、数量、最大滑点和 10 分钟有效期；不绑定收款地址、不生成钱包调用、不授权、不签名、不提交兑换。',
+    solanaQuoteLimit: 'Solana 报价来自 Jupiter 聚合器，不是对单个池状态的模拟；无 API key 的报价访问有速率限制。',
     slippage: '最大滑点（基点）',
     disclaimer: '结果是只读风险评估，不是预测、投资建议或交易许可。',
   },
 } as const
 
 function positive(value: string): number | null {
-  if (!/^(?:0|[1-9]\d*)(?:\.\d{1,8})?$/.test(value)) return null
+  if (!/^(?:0|[1-9]\d*)(?:\.\d{1,9})?$/.test(value)) return null
   const parsed = Number(value)
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null
 }
@@ -325,7 +328,7 @@ export function TelegramScenarioMiniAppPage() {
       }
     } else {
       const slippage = Number(maxSlippageBps)
-      if (positive(amountIn) === null || !Number.isInteger(slippage) || slippage < 0 || slippage > 1000) {
+      if (positive(amountIn) === null || !Number.isInteger(slippage) || slippage < (profileId === 'solana-jupiter-sol-usdc' ? 1 : 0) || slippage > 1000) {
         setNotice(t.amountHint)
         return
       }
@@ -512,7 +515,7 @@ export function TelegramScenarioMiniAppPage() {
           {scenario === 'dex_swap' && (
             <>
               <h2>{t.swap}</h2>
-              <p className="telegram-field-help">{t.swapHint}</p>
+              <p className="telegram-field-help">{t.swapHint} {profileId === 'solana-jupiter-sol-usdc' ? t.solanaQuoteLimit : ''}</p>
               <div className="lending-form-grid">
                 <label>
                   {t.route}
@@ -541,7 +544,7 @@ export function TelegramScenarioMiniAppPage() {
                 </label>
                 <label>
                   {t.slippage}
-                  <input inputMode="numeric" min="0" max="1000" value={maxSlippageBps} onChange={(event) => setMaxSlippageBps(event.target.value)} />
+                  <input inputMode="numeric" min={profileId === 'solana-jupiter-sol-usdc' ? '1' : '0'} max="1000" value={maxSlippageBps} onChange={(event) => setMaxSlippageBps(event.target.value)} />
                 </label>
               </div>
             </>
