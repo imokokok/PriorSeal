@@ -36,6 +36,7 @@ test('Telegram Mini App accepts reviewed lending, perp, and DEX inputs', () => {
     'bnb-pancakeswap-v3-usdt-usdc',
     'bnb-pancakeswap-v3-usdt-wbnb',
     'monad-wmon-usdc',
+    'hyperevm-hyperswap-v3-whype-usdc-500',
     'solana-jupiter-sol-usdc',
   ]) {
     const payload = parseScenarioMiniAppData(envelope('dex_swap', {
