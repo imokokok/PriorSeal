@@ -84,6 +84,18 @@ var stdin_default = {
     if (redirect) return redirect;
     const pathname = new URL(request.url).pathname;
     if (!isWorkerRoute(pathname)) return withSecurityHeaders(await environment.ASSETS.fetch(request));
+    if (pathname === "/health/live" && request.method === "GET" && !request.headers.has("origin")) {
+      const suppliedRequestId = request.headers.get("x-request-id");
+      const requestId = suppliedRequestId && /^[A-Za-z0-9._-]{1,128}$/.test(suppliedRequestId) ? suppliedRequestId : crypto.randomUUID();
+      return withSecurityHeaders(new Response(JSON.stringify({ status: "ok", requestId }), {
+        status: 200,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store",
+          "x-request-id": requestId
+        }
+      }));
+    }
     try {
       const response = await withRuntime(environment, context, createPriorSealRuntime, async (runtime) => {
         const handler = httpServerHandler(runtime.server);
