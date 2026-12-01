@@ -1,3 +1,5 @@
+import { INSIGHT_DEX_PROFILE_IDS } from '../../src/domain/insight-scenario-context.mjs'
+
 type ScenarioPayload = {
   scenario: 'base_lending' | 'hyperliquid_perps' | 'dex_swap'
   request: Record<string, unknown>
@@ -9,18 +11,7 @@ type ScenarioAccountAddressPayload = {
   accountAddress: string
 }
 
-const DEX_PROFILES = new Set([
-  'base-aerodrome-slipstream-weth-usdc-cl100',
-  'base-aerodrome-slipstream-usdc-usdt-cl1',
-  'base-weth-usdc',
-  'base-uniswap-v3-weth-usdc-500',
-  'base-pancakeswap-v3-usdc-usdt',
-  'bnb-pancakeswap-v3-usdt-usdc',
-  'bnb-pancakeswap-v3-usdt-wbnb',
-  'monad-wmon-usdc',
-  'hyperevm-hyperswap-v3-whype-usdc-500',
-  'solana-jupiter-sol-usdc',
-])
+const DEX_PROFILES = new Set<string>(INSIGHT_DEX_PROFILE_IDS)
 const PUBLIC_LENDING_POSITION_READS = new Set([
   'aave-v3-base', 'aave-v3-polygon', 'aave-v3-arbitrum',
   'compound-v3-base', 'compound-v3-arbitrum',

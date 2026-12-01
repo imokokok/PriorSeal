@@ -1,6 +1,6 @@
 import { verifyInsightPolymarketGuardDecision } from '../../sdk/src/insight-polymarket-guard.js'
 import { verifyInsightPolymarketMarketAssessmentAttestation } from '../../sdk/src/insight-polymarket-market-assessment.js'
-import { hashTypedData, keccak256, toBytes, verifyTypedData } from 'viem'
+import { keccak256, toBytes } from 'viem'
 import {
   collectMarketEvidence,
   readStoredMarketEvidence,
@@ -30,6 +30,7 @@ import { verifyInsightKalshiGuardDecision } from './kalshi-assessment.js'
 import { createInsightFetcher } from './insight-fetch.js'
 import { parseScenarioAccountAddressData, parseScenarioMiniAppData } from './scenario-mini-app-api.js'
 import { accountReadMatchesEvidence } from './scenario-evidence.js'
+import { INSIGHT_DEX_PROFILE_IDS, isValidInsightScenarioEvidenceContract, verifyInsightScenarioContext } from '../../src/domain/insight-scenario-context.mjs'
 import {
   MAX_SCENARIO_REQUESTS_PER_DAY,
   MAX_SCENARIO_REQUESTS_PER_HOUR,
@@ -68,11 +69,6 @@ const COMMAND_PATTERN = /^\/(start|help|menu|usage|privacy|cancel|check|kalshi|e
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
-
-function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
-  const actual = Object.keys(value)
-  return actual.length === keys.length && actual.every((key) => keys.includes(key))
 }
 
 async function readBoundedText(request: Request, maxBytes: number): Promise<string | null> {
@@ -699,70 +695,6 @@ async function telegramAccountStatus(env: Env, telegramUserId: number): Promise<
   }
 }
 
-const TELEGRAM_SCENARIO_DOMAIN = { name: 'Insight Telegram Read-only Assessment', version: '1' } as const
-const TELEGRAM_SCENARIO_TYPES = { TelegramScenarioAssessment: [
-  { name: 'assessmentHash', type: 'bytes32' }, { name: 'scenario', type: 'string' },
-  { name: 'verdict', type: 'uint8' }, { name: 'issuedAt', type: 'uint256' },
-  { name: 'validUntil', type: 'uint256' }, { name: 'schemaVersion', type: 'uint256' },
-] } as const
-
-function canonicalJson(value: unknown): string {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value)
-  if (typeof value === 'number' && Number.isFinite(value)) return JSON.stringify(value)
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`
-  if (isRecord(value)) return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`
-  throw new Error('SCENARIO_RESPONSE_INVALID')
-}
-
-function normalizedScenarioRequest(request: Record<string, unknown>): Record<string, unknown> {
-  if (!isRecord(request.input)) return request
-  const input = { ...request.input }
-  if (typeof input.accountAddress === 'string') {
-    input.accountAddressHash = keccak256(toBytes(input.accountAddress.toLowerCase()))
-    delete input.accountAddress
-  }
-  if (request.scenario === 'base_lending' && input.chainId === undefined) input.chainId = 8453
-  return { ...request, input }
-}
-
-function isVerifiedScenarioEvidenceContract(value: unknown, request: Record<string, unknown>): boolean {
-  if (!isRecord(value) || !hasExactKeys(value, ['schema', 'version', 'requestHash', 'request', 'evaluatedAt', 'inputSources', 'observations', 'accountState', 'transactionAuthority']) ||
-      value.schema !== 'insight.telegram-assessment-evidence.v2' || value.version !== 2 ||
-      value.transactionAuthority !== 'none' || !['not_read', 'public_read', 'unavailable'].includes(String(value.accountState)) ||
-      typeof value.requestHash !== 'string' || !/^0x[\da-f]{64}$/i.test(value.requestHash) ||
-      !isRecord(value.request) || canonicalJson(value.request) !== canonicalJson(request) ||
-      value.requestHash.toLowerCase() !== keccak256(toBytes(canonicalJson(value.request))).toLowerCase() ||
-      typeof value.evaluatedAt !== 'string' || !Number.isFinite(Date.parse(value.evaluatedAt)) ||
-      !Array.isArray(value.inputSources) || value.inputSources.length < 1 || value.inputSources.length > 32 ||
-      !Array.isArray(value.observations) || value.observations.length < 1 || value.observations.length > 24) return false
-  const validKinds = new Set(['user_declared', 'user_selected', 'reviewed_configuration'])
-  if (!value.inputSources.every((item) => isRecord(item) && hasExactKeys(item, ['path', 'kind']) && typeof item.path === 'string' && item.path.length > 0 &&
-      item.path.length <= 120 && validKinds.has(String(item.kind)))) return false
-  const observationKinds = new Set(['protocol_parameters', 'oracle_assessment', 'venue_market', 'onchain_quote', 'account_state'])
-  const observationsValid = value.observations.every((item) => {
-    if (!isRecord(item) || !hasExactKeys(item, ['kind', 'provider', 'status', 'retrievedAt', 'observedAt', 'freshnessSeconds', 'chain', 'attestation']) ||
-        !observationKinds.has(String(item.kind)) || typeof item.provider !== 'string' ||
-        item.provider.length < 1 || item.provider.length > 100 || !['observed', 'unavailable'].includes(String(item.status)) ||
-        typeof item.retrievedAt !== 'string' || !Number.isFinite(Date.parse(item.retrievedAt)) ||
-        !(item.observedAt === null || (typeof item.observedAt === 'string' && Number.isFinite(Date.parse(item.observedAt)))) ||
-        !(item.freshnessSeconds === null || (typeof item.freshnessSeconds === 'number' && Number.isFinite(item.freshnessSeconds) && item.freshnessSeconds >= 0))) return false
-    if (item.chain !== null && (!isRecord(item.chain) || !hasExactKeys(item.chain, ['chainId', 'blockNumber', 'blockHash', 'readWindow']) || !Number.isSafeInteger(item.chain.chainId) ||
-        (item.chain.blockNumber !== null && (typeof item.chain.blockNumber !== 'string' || !/^(0|[1-9][0-9]*)$/.test(item.chain.blockNumber))) ||
-        (item.chain.blockHash !== null && (typeof item.chain.blockHash !== 'string' || !/^0x[\da-f]{64}$/i.test(item.chain.blockHash))) ||
-        !(item.chain.readWindow === null || (isRecord(item.chain.readWindow) && hasExactKeys(item.chain.readWindow, ['startBlock', 'endBlock']) &&
-          (item.chain.readWindow.startBlock === null || (typeof item.chain.readWindow.startBlock === 'string' && /^(0|[1-9][0-9]*)$/.test(item.chain.readWindow.startBlock))) &&
-          (item.chain.readWindow.endBlock === null || (typeof item.chain.readWindow.endBlock === 'string' && /^(0|[1-9][0-9]*)$/.test(item.chain.readWindow.endBlock))))))) return false
-    if (item.attestation !== null && (!isRecord(item.attestation) || !hasExactKeys(item.attestation, ['uid', 'attester']) || typeof item.attestation.uid !== 'string' ||
-        typeof item.attestation.attester !== 'string')) return false
-    return true
-  })
-  if (!observationsValid) return false
-  const accountRows = value.observations.filter((item) => isRecord(item) && item.kind === 'account_state')
-  if (value.accountState === 'not_read') return accountRows.length === 0
-  if (accountRows.length !== 1) return false
-  return isRecord(accountRows[0]) && accountRows[0].status === (value.accountState === 'public_read' ? 'observed' : 'unavailable')
-}
-
 function scenarioEvidenceSummary(value: unknown, locale: 'en' | 'zh'): string | null {
   if (!isRecord(value) || !Array.isArray(value.observations)) return null
   const rows = value.observations.filter(isRecord).slice(0, 6).map((source) => {
@@ -775,7 +707,7 @@ function scenarioEvidenceSummary(value: unknown, locale: 'en' | 'zh'): string | 
   return rows.length ? `${locale === 'zh' ? '数据来源 / 时效' : 'Data sources / age'}: ${rows.join('; ')}` : null
 }
 
-async function assessLinkedScenario(env: Env, telegramUserId: number, updateId: number, request: Record<string, unknown>, locale: 'en' | 'zh'): Promise<{ text: string; evidence: Record<string, unknown> }> {
+async function assessLinkedScenario(env: Env, telegramUserId: number, updateId: number, request: Record<string, unknown>, locale: 'en' | 'zh'): Promise<{ text: string; evidence: Record<string, unknown>; marketContext: import('../../src/domain/insight-scenario-context.mjs').VerifiedReadOnlyMarketContext | null }> {
   const base = insightBase(env)
   const registryUrl = new URL(env.INSIGHT_KEY_REGISTRY_URL ?? '', base)
   if (registryUrl.origin !== base.origin || registryUrl.pathname !== '/.well-known/oracle-keys.json') throw new Error('BOT_UPSTREAM_URL_INVALID')
@@ -788,45 +720,12 @@ async function assessLinkedScenario(env: Env, telegramUserId: number, updateId: 
   ])
   if (!isRecord(response) || response.success !== true || !isRecord(response.billing) || response.billing.chargeConfirmed !== true ||
       typeof response.billing.chargedCredits !== 'number' || !isRecord(response.data) || !isRecord(response.data.assessment) || !isRecord(response.data.attestation) || !isRecord(registry)) throw new Error('SCENARIO_RESPONSE_INVALID')
-  const decision = response.data
-  const attestation = decision.attestation
-  const data = isRecord(attestation.data) ? attestation.data : null
-  const expectedAssessmentSchema = request.scenario === 'base_lending'
-    ? 'insight.telegram-lending-readonly-assessment.v1'
-    : request.scenario === 'hyperliquid_perps'
-      ? 'insight.telegram-perps-readonly-assessment.v2'
-      : request.scenario === 'dex_swap'
-        ? 'insight.telegram-dex-readonly-assessment.v1'
-        : null
-  if (!data || !['insight.telegram-scenario-assessment.v1', 'insight.telegram-scenario-assessment.v2'].includes(String(decision.schema)) || decision.scenario !== request.scenario ||
-      !expectedAssessmentSchema || decision.assessment.schema !== expectedAssessmentSchema ||
-      !isRecord(decision.assessment.scope) || decision.assessment.scope.transactionAuthority !== 'none' ||
-      canonicalJson(decision.assessment.request) !== canonicalJson(normalizedScenarioRequest(request)) ||
-      attestation.type !== 'TelegramScenarioAssessment' || data.scenario !== decision.scenario ||
-      ![1, 2].includes(Number(data.schemaVersion)) ||
-      (String(decision.schema).endsWith('.v2') !== (Number(data.schemaVersion) === 2)) ||
-      (data.schemaVersion === 2 && !isVerifiedScenarioEvidenceContract(decision.assessment.evidenceContract, normalizedScenarioRequest(request))) ||
-      !Number.isSafeInteger(data.issuedAt) || !Number.isSafeInteger(data.validUntil) || (data.validUntil as number) <= (data.issuedAt as number) || (data.validUntil as number) - (data.issuedAt as number) > 30 * 86_400 ||
-      !Number.isSafeInteger(data.verdict) || !/^0x[\da-f]{64}$/i.test(String(data.assessmentHash)) ||
-      typeof attestation.attester !== 'string' || typeof attestation.signature !== 'string' || typeof attestation.uid !== 'string') throw new Error('SCENARIO_ATTESTATION_INVALID')
-  const committed = keccak256(toBytes(canonicalJson({ scenario: decision.scenario, assessment: decision.assessment })))
-  if (committed.toLowerCase() !== String(data.assessmentHash).toLowerCase()) throw new Error('SCENARIO_HASH_MISMATCH')
+  const verified = await verifyInsightScenarioContext({ request, decision: response.data, keyRegistry: registry })
+  const decision = verified.decision
+  const attestation = decision.attestation as Record<string, unknown>
+  const data = attestation.data as Record<string, unknown>
+  const committed = verified.assessmentHash
   const riskVerdict = decision.assessment.verdict
-  const expectedVerdict = riskVerdict === 'ALLOW' ? 0 : riskVerdict === 'CAUTION' ? 1 : riskVerdict === 'BLOCK' ? 2 : -1
-  if (expectedVerdict < 0 || data.verdict !== expectedVerdict || attestation.signedAt !== new Date(Number(data.issuedAt) * 1000).toISOString() ||
-      attestation.validForSeconds !== Number(data.validUntil) - Number(data.issuedAt)) throw new Error('SCENARIO_ATTESTATION_INVALID')
-  const keys = Array.isArray(registry.public_keys) ? registry.public_keys : registry.keys
-  const revoked = Array.isArray(registry.revoked_keys) ? registry.revoked_keys : registry.revoked
-  if (!Array.isArray(keys) || !Array.isArray(revoked)) throw new Error('KEY_REGISTRY_INVALID')
-  const key = keys.find((item) => isRecord(item) && typeof item.public_key === 'string' && item.public_key.toLowerCase() === attestation.attester.toLowerCase())
-  if (!isRecord(key) || key.role === 'sample' || key.role === 'trail-signer' || key.revoked === true ||
-      revoked.some(item => isRecord(item) && item.key_id === key.key_id) ||
-      (typeof key.validFrom === 'string' && Date.parse(key.validFrom) > (data.issuedAt as number) * 1000) ||
-      (typeof key.validUntil === 'string' && Date.parse(key.validUntil) < (data.issuedAt as number) * 1000)) throw new Error('SCENARIO_ATTESTER_UNTRUSTED')
-  const message = { assessmentHash: String(data.assessmentHash) as `0x${string}`, scenario: String(data.scenario), verdict: Number(data.verdict), issuedAt: BigInt(Number(data.issuedAt)), validUntil: BigInt(Number(data.validUntil)), schemaVersion: BigInt(Number(data.schemaVersion)) }
-  const typedData = { domain: TELEGRAM_SCENARIO_DOMAIN, types: TELEGRAM_SCENARIO_TYPES, primaryType: 'TelegramScenarioAssessment' as const, message }
-  if (canonicalJson(attestation.eip712) !== canonicalJson({ domain: TELEGRAM_SCENARIO_DOMAIN, types: TELEGRAM_SCENARIO_TYPES, primaryType: 'TelegramScenarioAssessment' }) ||
-      hashTypedData(typedData).toLowerCase() !== attestation.uid.toLowerCase() || !(await verifyTypedData({ ...typedData, address: attestation.attester as `0x${string}`, signature: attestation.signature as `0x${string}` }))) throw new Error('SCENARIO_SIGNATURE_INVALID')
   const scenarioLabel = decision.scenario === 'base_lending'
     ? (locale === 'zh' ? '多链借贷' : 'Multichain lending')
     : decision.scenario === 'hyperliquid_perps'
@@ -911,6 +810,10 @@ async function assessLinkedScenario(env: Env, telegramUserId: number, updateId: 
           `${locale === 'zh' ? '最大滑点约束' : 'Maximum slippage constraint'}: ${safeField(requestInput.maxSlippageBps, 16)} bps`,
           `${locale === 'zh' ? '参数有效期至' : 'Parameter expiry'}: ${new Date(Number(requestInput.deadlineUnixSeconds) * 1000).toISOString()}`,
           locale === 'zh' ? '收款地址未绑定；此滑点约束没有转化为可执行交易参数。' : 'Recipient is not bound; this slippage constraint is not encoded into an executable transaction.',
+          ...(verified.marketContext ? [
+            `${locale === 'zh' ? '只读市场上下文' : 'Read-only market context'}: ${verified.marketContext.contextHash}`,
+            `${locale === 'zh' ? '报价数据有效至' : 'Quote evidence valid through'}: ${verified.marketContext.assessment.validUntil}`,
+          ] : []),
         ]
       : []),
     ...(typeof projected?.effectiveLeverage === 'number' && Number.isFinite(projected.effectiveLeverage)
@@ -939,7 +842,7 @@ async function assessLinkedScenario(env: Env, telegramUserId: number, updateId: 
     `${locale === 'zh' ? 'Insight 扣除积分' : 'Insight credits charged'}: ${String(isRecord(response.billing) ? response.billing.chargedCredits : 'confirmed')}`,
     locale === 'zh' ? '这是只读风险评估，不是交易指令或结果保证；机器人不代签、不广播。' : 'This is a read-only risk assessment, not a trade instruction or guarantee. The bot does not sign or broadcast.',
   ].join('\n')
-  return { text: summary, evidence: decision }
+  return { text: summary, evidence: decision, marketContext: verified.marketContext }
 }
 
 async function telegramUsage(env: Env, telegramUserId: number): Promise<Array<{ assessedAt: string; chargedCredits: number; verdict?: GuardVerdict }>> {
@@ -1087,7 +990,7 @@ async function checkKalshiGuard(
   const decision = isRecord(response) && 'decision' in response ? response.decision : response
   const verified = await verifyInsightKalshiGuardDecision(decision, { marketTicker: ticker, action }, registry as KeyRegistry)
   const guard = verified.guard as typeof verified.guard & { evidenceContract?: unknown }
-  if (!isVerifiedScenarioEvidenceContract(guard.evidenceContract, {
+  if (!isValidInsightScenarioEvidenceContract(guard.evidenceContract, {
     scenario: 'kalshi',
     input: { protocolId: 'kalshi-prediction-mainnet', marketTicker: ticker, action },
   })) throw new Error('SCENARIO_EVIDENCE_INVALID')
@@ -1268,7 +1171,7 @@ async function checkMarket(
   if (!guard || guard.market === null || !isRecord(guard.market) || guard.market.marketSlug !== slug || guard.action !== action) {
     throw new Error('ATTESTED_RESULT_MISMATCH')
   }
-  if (!isVerifiedScenarioEvidenceContract(guard.evidenceContract, {
+  if (!isValidInsightScenarioEvidenceContract(guard.evidenceContract, {
     scenario: 'polymarket_binary',
     input: { protocolId: PROTOCOL_ID, action, marketSlug: slug },
   })) throw new Error('SCENARIO_EVIDENCE_INVALID')
@@ -1322,7 +1225,7 @@ async function checkPolymarketOutcome(
   if (!assessment || !market || !selectedOutcome || market.id !== marketId || selectedOutcome.name !== outcome) {
     throw new Error('ATTESTED_RESULT_MISMATCH')
   }
-  if (!isVerifiedScenarioEvidenceContract(assessment.evidenceContract, {
+  if (!isValidInsightScenarioEvidenceContract(assessment.evidenceContract, {
     scenario: 'polymarket_market',
     input: { marketId, outcome },
   })) throw new Error('SCENARIO_EVIDENCE_INVALID')
