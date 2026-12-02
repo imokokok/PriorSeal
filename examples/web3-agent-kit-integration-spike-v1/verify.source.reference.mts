@@ -123,7 +123,7 @@ async function verifyInsight(attestation: Attestation, baseline: Baseline, roots
 function verifyManifest() {
   const manifest = readJson<Manifest>(join(fixtureDirectory, 'manifest.json'))
   demand(manifest.schema === 'wak-insight-priorseal.fixture-manifest.v1', 'MANIFEST_SCHEMA_INVALID')
-  const expected = ['README.md', 'fixture/baseline.json', 'fixture/cases.json', 'fixture/trust-roots.json', 'verify.mjs']
+  const expected = ['fixture/baseline.json', 'fixture/cases.json', 'fixture/trust-roots.json', 'verify.mjs']
   demand(canonical(Object.keys(manifest.files).sort()) === canonical(expected.sort()), 'MANIFEST_FILE_SET_MISMATCH')
   for (const relative of expected) {
     const bytes = readFileSync(join(directory, relative))
