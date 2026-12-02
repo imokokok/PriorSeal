@@ -18,7 +18,7 @@ PriorSeal does not custody keys or funds, choose the partner's trade, provide in
 
 ## Start
 
-- Review the [first-release scope](docs/product/first-release-scope.md) and [threat model](docs/security/threat-model.md).
+- Review the product boundaries and evidence flow in [README.md](README.md), and follow the security reporting process in [SECURITY.md](SECURITY.md).
 - Try the [live console](https://priorseal.xyz/app) or install [`priorseal-sdk`](https://www.npmjs.com/package/priorseal-sdk).
 - Run `npm run example:receipt` followed by `npm run verify:receipt` for a self-contained local receipt.
 - [Open a redacted developer pilot request](https://github.com/imokokok/PriorSeal/issues/new?template=pilot.yml) with the execution path, network and intended evidence consumer. Do not include private keys, credentials, wallet or transaction data, confidential counterparties, commercial terms, or production database information in a public Issue.

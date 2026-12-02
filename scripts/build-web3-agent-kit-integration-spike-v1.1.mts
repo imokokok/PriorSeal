@@ -10,8 +10,8 @@ const check = process.argv[2] === '--check'
 if (!check && process.argv.length !== 2) throw new Error('Usage: node scripts/build-web3-agent-kit-integration-spike-v1.1.mjs [--check]')
 const bundle = join(root, 'examples/web3-agent-kit-integration-spike-v1.1')
 const verifierPath = join(bundle, 'verify.mjs')
-const frozenVerifierSha256 = 'f980718188ab77d0d96afe179ab0aa79c07d31b93f22d5fb6ffe6ac94c4ad181'
-const frozenManifestSha256 = '30a5e9b0bfcfed97a8c005c6e419fbb9b6ef257b2ade6acfeb1f35b2adcaf8ba'
+const frozenVerifierSha256 = '32d5f0374782979f1c97497e3f3605aceaaf9a288a566fb7b28b91a5abd2c195'
+const frozenManifestSha256 = '41985e31eeb18fd6ba297f612ba18e1b9ea0ac84ec559128c9e2edbaf6d9b8a8'
 const sha256 = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex')
 
 execFileSync(process.execPath, [join(root, 'scripts/build-core.mjs'), '--check'], { stdio: 'inherit' })
@@ -37,7 +37,6 @@ if (sha256(verifier) !== frozenVerifierSha256) throw new Error('Frozen v1.1 veri
 
 const files: Record<string, string> = {}
 for (const relative of [
-  'README.md',
   'fixture/baseline.json',
   'fixture/cases.json',
   'fixture/trust-roots.json',

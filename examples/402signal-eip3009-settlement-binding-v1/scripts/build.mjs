@@ -43,7 +43,10 @@ const visit = (path) => {
     sha256: createHash("sha256").update(bytes).digest("hex")
   });
 };
-for (const entry of includedRoots) visit(resolve(root, entry));
+for (const entry of includedRoots) {
+  const path = resolve(root, entry);
+  if (existsSync(path)) visit(path);
+}
 const manifest = `${JSON.stringify({
   schema: "priorseal.offline-fixture-manifest.v1",
   profile: "priorseal.execution-profile.eip3009-settlement-binding.v1",
