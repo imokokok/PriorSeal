@@ -110,6 +110,23 @@ export type HyperliquidSpotIocExecution = HyperliquidSpotIocOrder & {
   statusTimestamp: number
 }
 
+export type HyperliquidPerpIocOrder = HyperliquidSpotIocOrder & {
+  marketKind: 'perp'
+  coin: string
+  dex?: string
+  dexIndex?: number
+  marketIndex?: number
+}
+
+export type HyperliquidOutcomeIocOrder = HyperliquidSpotIocOrder & {
+  marketKind: 'outcome'
+  outcomeId: number
+  side: 0 | 1
+}
+
+export type HyperliquidIocOrder = HyperliquidSpotIocOrder | HyperliquidPerpIocOrder | HyperliquidOutcomeIocOrder
+export type HyperliquidIocExecution = HyperliquidSpotIocExecution | (HyperliquidPerpIocOrder & Omit<HyperliquidSpotIocExecution, keyof HyperliquidSpotIocOrder>) | (HyperliquidOutcomeIocOrder & Omit<HyperliquidSpotIocExecution, keyof HyperliquidSpotIocOrder>)
+
 export type HyperliquidTerminalOrderStatus =
   | 'filled' | 'canceled' | 'marginCanceled' | 'vaultWithdrawalCanceled' | 'openInterestCapCanceled'
   | 'selfTradeCanceled' | 'reduceOnlyCanceled' | 'siblingFilledCanceled' | 'delistedCanceled' | 'liquidatedCanceled' | 'scheduledCancel'
@@ -134,7 +151,7 @@ export type HyperliquidInfoObservationEvidence = {
 
 export type Intent = {
   schema?: 'priorseal.intent.v1' | 'priorseal.intent.v2'
-  executionProfile?: 'priorseal.execution-profile.exact-call.v1' | 'priorseal.execution-profile.erc4337-user-operation.v1' | 'priorseal.execution-profile.solana-transaction.v2' | 'priorseal.execution-profile.hyperliquid-spot-ioc.v1' | 'priorseal.execution-profile.hyperliquid-perp-ioc.v1'
+  executionProfile?: 'priorseal.execution-profile.exact-call.v1' | 'priorseal.execution-profile.erc4337-user-operation.v1' | 'priorseal.execution-profile.solana-transaction.v2' | 'priorseal.execution-profile.hyperliquid-spot-ioc.v1' | 'priorseal.execution-profile.hyperliquid-perp-ioc.v1' | 'priorseal.execution-profile.hyperliquid-outcome-ioc.v1'
   intentId: string
   intentHash?: string
   chainId: number | string
@@ -159,7 +176,7 @@ export type Intent = {
   accountCallDataHash?: string
   eip7702?: { delegateAddress: string; delegateCodeHash: string; authorizationTupleHash?: string }
   solanaTransaction?: SolanaTransactionMessage
-  hyperliquidOrder?: HyperliquidSpotIocOrder
+  hyperliquidOrder?: HyperliquidIocOrder
   contextCommitments?: ContextCommitment[]
   constraints?: { minConfirmations?: number; maxGasUsed?: string; maxToleratedReorgDepth?: number; finalityRequirement?: 'CONFIRMATIONS' | 'RPC_FINALIZED' }
 }
@@ -231,7 +248,7 @@ export type Execution = {
   }
   previousBlockHash?: string
   solanaTransaction?: SolanaTransactionMessage
-  hyperliquidOrder?: HyperliquidSpotIocExecution
+  hyperliquidOrder?: HyperliquidIocExecution
   hyperliquidInfoObservation?: HyperliquidInfoObservationEvidence
 }
 

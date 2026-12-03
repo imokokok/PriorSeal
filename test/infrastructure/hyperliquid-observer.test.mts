@@ -72,3 +72,28 @@ test('Hyperliquid observer maps a documented IOC rejection to terminal reverted 
   assert.equal(observed.status, 'REVERTED');
   assert.equal(observed.hyperliquidOrder?.orderStatus, 'iocCancelRejected');
 });
+
+test('Hyperliquid observer forces HIP-4 outcome orders to testnet and matches the selected side token', async () => {
+  const outcomeOrder = {
+    assetId: 100_000_071, isBuy: true, limitPrice: '0.6', size: '2', timeInForce: 'Ioc' as const,
+    clientOrderId: cloid, expiresAfter: 1_700_000_060_000, marketKind: 'outcome' as const, outcomeId: 7, side: 1 as const,
+  };
+  const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const status = { status: 'order', order: { status: 'filled', statusTimestamp: 1_700_000_001_000, order: {
+    oid: 42, timestamp: 1_700_000_000_050, coin: '#71', side: 'B', limitPx: '0.6', origSz: '2', reduceOnly: false, tif: 'Ioc', cloid,
+  } } };
+  const fetcher: typeof fetch = async (url, init) => {
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    requests.push({ url: String(url), body });
+    return new Response(JSON.stringify(requests.length === 1 ? status : [{
+      oid: 42, px: '0.6', sz: '2', fee: '0.01', time: 1_700_000_001_000, coin: '#71', side: 'B', tid: 7,
+    }]), { status: 200 });
+  };
+  const observed = await observeHyperliquidSpotIoc({ txHash: cloid, order: outcomeOrder, nonce, user: account, fetcher, now: () => 1_700_000_002_000 });
+
+  assert.equal(observed.status, 'CONFIRMED');
+  assert.equal(observed.chainRef, 'hyperliquid:testnet');
+  assert.equal(observed.hyperliquidOrder?.assetId, 100_000_071);
+  assert.ok(requests.every(request => request.url === 'https://api.hyperliquid-testnet.xyz/info'));
+  assert.equal(requests[1].body.type, 'userFillsByTime');
+});
