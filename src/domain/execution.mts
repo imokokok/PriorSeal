@@ -1,7 +1,7 @@
 export const EXECUTION_SCHEMA = 'priorseal.execution-observation.v1';
 export const EXECUTION_STATUSES = ['PENDING', 'CONFIRMED', 'REVERTED', 'REORGED', 'NOT_FOUND', 'RPC_ERROR', 'UNSUPPORTED_CHAIN'] as const;
 import type { SolanaTransactionMessage } from './solana.mjs';
-import type { HyperliquidInfoObservationEvidence, HyperliquidSpotIocExecution } from './hyperliquid.mjs';
+import type { HyperliquidInfoObservationEvidence, HyperliquidIocExecution } from './hyperliquid.mjs';
 
 export type ExecutionInput = {
   chainId?: number | string;
@@ -66,7 +66,7 @@ export type ExecutionInput = {
     finalizedBlock: { number: number; hash: string } | null;
   };
   solanaTransaction?: SolanaTransactionMessage | null;
-  hyperliquidOrder?: HyperliquidSpotIocExecution | null;
+  hyperliquidOrder?: HyperliquidIocExecution | null;
   hyperliquidInfoObservation?: HyperliquidInfoObservationEvidence | null;
 };
 

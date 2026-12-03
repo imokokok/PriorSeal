@@ -3,8 +3,13 @@ import { PriorSealError } from "./errors.mjs";
 import { assertOnlyFields } from "../shared/safe-json.mjs";
 import { evmAddress, uintString } from "./values.mjs";
 const HYPERLIQUID_MAINNET_CHAIN_REF = "hyperliquid:mainnet";
+const HYPERLIQUID_TESTNET_CHAIN_REF = "hyperliquid:testnet";
 const HYPERLIQUID_SPOT_IOC_PROFILE = "priorseal.execution-profile.hyperliquid-spot-ioc.v1";
 const HYPERLIQUID_SPOT_IOC_ACTION = "HYPERLIQUID_SPOT_IOC_ORDER";
+const HYPERLIQUID_PERP_IOC_PROFILE = "priorseal.execution-profile.hyperliquid-perp-ioc.v1";
+const HYPERLIQUID_PERP_IOC_ACTION = "HYPERLIQUID_PERP_IOC_ORDER";
+const HYPERLIQUID_OUTCOME_IOC_PROFILE = "priorseal.execution-profile.hyperliquid-outcome-ioc.v1";
+const HYPERLIQUID_OUTCOME_IOC_ACTION = "HYPERLIQUID_OUTCOME_IOC_ORDER";
 const HYPERLIQUID_MAX_SPOT_IOC_LIFETIME_MS = 5 * 6e4;
 const HYPERLIQUID_OUTCOME_ASSET_ID_MIN = 1e8;
 const HYPERLIQUID_TERMINAL_ORDER_STATUSES = [
@@ -79,6 +84,70 @@ function normalizeHyperliquidSpotIocExecution(value) {
   if (averagePrice !== null && (order.isBuy ? compareDecimal(averagePrice, order.limitPrice) > 0 : compareDecimal(averagePrice, order.limitPrice) < 0)) throw new PriorSealError("INVALID_HYPERLIQUID_EXECUTION", "Hyperliquid fill price exceeds the authorized IOC limit");
   return { ...order, orderId: String(input.orderId), orderStatus: input.orderStatus, filledSize, averagePrice, fee, statusTimestamp: Number(input.statusTimestamp) };
 }
+function normalizeHyperliquidPerpIocOrder(value) {
+  const input = assertOnlyFields(value, ["assetId", "isBuy", "limitPrice", "size", "timeInForce", "clientOrderId", "expiresAfter", "marketKind", "coin", "dex", "dexIndex", "marketIndex"], "hyperliquidPerpOrder");
+  if (input.marketKind !== "perp" || !Number.isSafeInteger(input.assetId) || Number(input.assetId) < 0 || Number(input.assetId) >= HYPERLIQUID_OUTCOME_ASSET_ID_MIN) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "Hyperliquid perp assetId must be an integer below the outcome asset range");
+  const coin = typeof input.coin === "string" ? input.coin.trim() : "";
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(coin)) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "Hyperliquid perp coin must be a bounded symbol or DEX:COIN name");
+  let dex;
+  let dexIndex;
+  let marketIndex;
+  if (input.dex !== void 0) {
+    if (typeof input.dex !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(input.dex) || !coin.startsWith(`${input.dex}:`)) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "HIP-3 dex must match the DEX prefix in coin");
+    dex = input.dex;
+    if (!Number.isSafeInteger(input.dexIndex) || Number(input.dexIndex) < 1 || Number(input.dexIndex) >= 1e4 || !Number.isSafeInteger(input.marketIndex) || Number(input.marketIndex) < 0 || Number(input.marketIndex) >= 1e4) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "HIP-3 order requires bounded DEX and market indexes");
+    dexIndex = Number(input.dexIndex);
+    marketIndex = Number(input.marketIndex);
+  } else if (coin.includes(":")) {
+    throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "A DEX-qualified coin requires an explicit dex");
+  } else if (input.dexIndex !== void 0 || input.marketIndex !== void 0) {
+    throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "DEX and market indexes require an explicit HIP-3 dex");
+  }
+  const common = normalizeCommonIocOrder(input);
+  if (common.assetId >= 1e5 && !dex) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "Builder-deployed perp asset ids require a reviewed dex identity");
+  if (dex && common.assetId !== 1e5 + dexIndex * 1e4 + marketIndex) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "HIP-3 assetId does not match its DEX and market indexes");
+  if (compareDecimal(common.limitPrice, "0") <= 0) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "Hyperliquid perp limitPrice must be positive");
+  return { ...common, marketKind: "perp", coin, ...dex ? { dex, dexIndex, marketIndex } : {} };
+}
+function normalizeHyperliquidOutcomeIocOrder(value) {
+  const input = assertOnlyFields(value, ["assetId", "isBuy", "limitPrice", "size", "timeInForce", "clientOrderId", "expiresAfter", "marketKind", "outcomeId", "side"], "hyperliquidOutcomeOrder");
+  if (input.marketKind !== "outcome" || !Number.isSafeInteger(input.outcomeId) || Number(input.outcomeId) <= 0 || Number(input.outcomeId) > 1e9 || input.side !== 0 && input.side !== 1) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "Hyperliquid outcome metadata is invalid");
+  const assetId = HYPERLIQUID_OUTCOME_ASSET_ID_MIN + 10 * Number(input.outcomeId) + Number(input.side);
+  if (input.assetId !== assetId) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "Hyperliquid outcome assetId does not match outcome and side");
+  const common = normalizeCommonIocOrder(input, Number.MAX_SAFE_INTEGER, HYPERLIQUID_OUTCOME_ASSET_ID_MIN);
+  if (compareDecimal(common.limitPrice, "0") <= 0 || compareDecimal(common.limitPrice, "1") > 0) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "Hyperliquid outcome limitPrice must be greater than zero and at most one");
+  return { ...common, marketKind: "outcome", outcomeId: Number(input.outcomeId), side: input.side };
+}
+function normalizeCommonIocOrder(input, maximumAssetId = HYPERLIQUID_OUTCOME_ASSET_ID_MIN, minimumAssetId = 0) {
+  if (!Number.isSafeInteger(input.assetId) || Number(input.assetId) < minimumAssetId || Number(input.assetId) >= maximumAssetId) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "Hyperliquid assetId is outside the supported Core range");
+  if (typeof input.isBuy !== "boolean") throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "Hyperliquid isBuy must be a boolean");
+  if (input.timeInForce !== "Ioc") throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "Only Hyperliquid IOC orders are supported");
+  if (typeof input.clientOrderId !== "string" || !/^0x[0-9a-fA-F]{32}$/.test(input.clientOrderId)) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "Hyperliquid clientOrderId must be a 16-byte hex cloid");
+  if (!Number.isSafeInteger(input.expiresAfter) || Number(input.expiresAfter) <= 0) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "Hyperliquid expiresAfter must be a positive millisecond timestamp");
+  return { assetId: Number(input.assetId), isBuy: input.isBuy, limitPrice: decimal(input.limitPrice, "limitPrice"), size: positiveDecimal(input.size, "size"), timeInForce: "Ioc", clientOrderId: input.clientOrderId.toLowerCase(), expiresAfter: Number(input.expiresAfter) };
+}
+function normalizeHyperliquidIocOrder(value, profile) {
+  if (profile === HYPERLIQUID_SPOT_IOC_PROFILE) return normalizeHyperliquidSpotIocOrder(value);
+  if (profile === HYPERLIQUID_PERP_IOC_PROFILE) return normalizeHyperliquidPerpIocOrder(value);
+  if (profile === HYPERLIQUID_OUTCOME_IOC_PROFILE) return normalizeHyperliquidOutcomeIocOrder(value);
+  throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "Unsupported Hyperliquid execution profile");
+}
+function isHyperliquidIocProfile(profile) {
+  return profile === HYPERLIQUID_SPOT_IOC_PROFILE || profile === HYPERLIQUID_PERP_IOC_PROFILE || profile === HYPERLIQUID_OUTCOME_IOC_PROFILE;
+}
+function normalizeHyperliquidIocExecution(value, profile) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new PriorSealError("INVALID_HYPERLIQUID_EXECUTION", "Hyperliquid execution must be an object");
+  const input = value;
+  const orderInput = { assetId: input.assetId, isBuy: input.isBuy, limitPrice: input.limitPrice, size: input.size, timeInForce: input.timeInForce, clientOrderId: input.clientOrderId, expiresAfter: input.expiresAfter, ...input.marketKind !== void 0 ? { marketKind: input.marketKind } : {}, ...input.coin !== void 0 ? { coin: input.coin } : {}, ...input.dex !== void 0 ? { dex: input.dex } : {}, ...input.dexIndex !== void 0 ? { dexIndex: input.dexIndex } : {}, ...input.marketIndex !== void 0 ? { marketIndex: input.marketIndex } : {}, ...input.outcomeId !== void 0 ? { outcomeId: input.outcomeId } : {}, ...input.side !== void 0 ? { side: input.side } : {} };
+  const order = normalizeHyperliquidIocOrder(orderInput, profile);
+  const common = normalizeHyperliquidSpotIocExecution({ assetId: 1e4, isBuy: input.isBuy, limitPrice: input.limitPrice, size: input.size, timeInForce: input.timeInForce, clientOrderId: input.clientOrderId, expiresAfter: input.expiresAfter, orderId: input.orderId, orderStatus: input.orderStatus, filledSize: input.filledSize, averagePrice: input.averagePrice, fee: input.fee, statusTimestamp: input.statusTimestamp });
+  return { ...common, ...order };
+}
+function hyperliquidIocCoin(order) {
+  if ("marketKind" in order && order.marketKind === "perp") return order.coin;
+  if ("marketKind" in order && order.marketKind === "outcome") return `#${10 * order.outcomeId + order.side}`;
+  return `@${order.assetId - 1e4}`;
+}
 function hyperliquidTerminalDisposition(value) {
   if (value === "filled") return "FILLED";
   if (typeof value !== "string" || !HYPERLIQUID_TERMINAL_ORDER_STATUSES.includes(value)) return null;
@@ -116,8 +185,17 @@ function isHyperliquidCloid(value) {
   return typeof value === "string" && /^0x[0-9a-fA-F]{32}$/.test(value);
 }
 function hyperliquidCloidReservation(intent) {
-  if (intent.executionProfile !== HYPERLIQUID_SPOT_IOC_PROFILE || intent.chainRef !== HYPERLIQUID_MAINNET_CHAIN_REF || typeof intent.sender !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(intent.sender) || !isHyperliquidCloid(intent.hyperliquidOrder?.clientOrderId)) return null;
-  return { networkRef: HYPERLIQUID_MAINNET_CHAIN_REF, account: intent.sender.toLowerCase(), clientOrderId: intent.hyperliquidOrder.clientOrderId.toLowerCase() };
+  if (!isHyperliquidIocProfile(intent.executionProfile) || intent.chainRef !== HYPERLIQUID_MAINNET_CHAIN_REF && intent.chainRef !== HYPERLIQUID_TESTNET_CHAIN_REF || typeof intent.sender !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(intent.sender) || !isHyperliquidCloid(intent.hyperliquidOrder?.clientOrderId)) return null;
+  return { networkRef: intent.chainRef, account: intent.sender.toLowerCase(), clientOrderId: intent.hyperliquidOrder.clientOrderId.toLowerCase() };
+}
+function sameHyperliquidIocOrder(expected, observed) {
+  if (!expected || !observed || expected.assetId !== observed.assetId || expected.isBuy !== observed.isBuy || expected.limitPrice !== observed.limitPrice || expected.size !== observed.size || expected.timeInForce !== observed.timeInForce || expected.clientOrderId !== observed.clientOrderId || expected.expiresAfter !== observed.expiresAfter) return false;
+  if ("marketKind" in expected) {
+    if (!("marketKind" in observed) || expected.marketKind !== observed.marketKind) return false;
+    if (expected.marketKind === "perp") return observed.marketKind === "perp" && expected.coin === observed.coin && expected.dex === observed.dex && expected.dexIndex === observed.dexIndex && expected.marketIndex === observed.marketIndex;
+    return observed.marketKind === "outcome" && expected.outcomeId === observed.outcomeId && expected.side === observed.side;
+  }
+  return !("marketKind" in observed);
 }
 function sameHyperliquidSpotIocOrder(expected, observed) {
   return Boolean(expected && observed && expected.assetId === observed.assetId && expected.isBuy === observed.isBuy && expected.limitPrice === observed.limitPrice && expected.size === observed.size && expected.timeInForce === observed.timeInForce && expected.clientOrderId === observed.clientOrderId && expected.expiresAfter === observed.expiresAfter);
@@ -154,17 +232,29 @@ export {
   HYPERLIQUID_MAINNET_CHAIN_REF,
   HYPERLIQUID_MAX_SPOT_IOC_LIFETIME_MS,
   HYPERLIQUID_OUTCOME_ASSET_ID_MIN,
+  HYPERLIQUID_OUTCOME_IOC_ACTION,
+  HYPERLIQUID_OUTCOME_IOC_PROFILE,
+  HYPERLIQUID_PERP_IOC_ACTION,
+  HYPERLIQUID_PERP_IOC_PROFILE,
   HYPERLIQUID_SPOT_IOC_ACTION,
   HYPERLIQUID_SPOT_IOC_PROFILE,
   HYPERLIQUID_TERMINAL_ORDER_STATUSES,
+  HYPERLIQUID_TESTNET_CHAIN_REF,
   hyperliquidCloidReservation,
+  hyperliquidIocCoin,
   hyperliquidSpotAssetId,
   hyperliquidTerminalDisposition,
   isHyperliquidCloid,
+  isHyperliquidIocProfile,
   normalizeHyperliquidAccount,
   normalizeHyperliquidInfoObservationEvidence,
+  normalizeHyperliquidIocExecution,
+  normalizeHyperliquidIocOrder,
   normalizeHyperliquidNonce,
+  normalizeHyperliquidOutcomeIocOrder,
+  normalizeHyperliquidPerpIocOrder,
   normalizeHyperliquidSpotIocExecution,
   normalizeHyperliquidSpotIocOrder,
+  sameHyperliquidIocOrder,
   sameHyperliquidSpotIocOrder
 };

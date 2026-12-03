@@ -4,7 +4,7 @@
  * stay specific to EVM, Solana, or a venue.
  */
 import type { ExecutionInput } from "./execution.mjs";
-import type { HyperliquidSpotIocOrder } from "./hyperliquid.mjs";
+import type { HyperliquidIocOrder } from "./hyperliquid.mjs";
 import type { SolanaTransactionMessage } from "./solana.mjs";
 
 export const EXECUTION_ADAPTER_SCHEMA = "priorseal.execution-adapter.v1";
@@ -60,7 +60,9 @@ export type SolanaExecutionObservationRequest = ObservationRequestBase & {
 export type HyperliquidExecutionObservationRequest = ObservationRequestBase & {
 	kind: "venue-order";
 	reference: Extract<ExecutionReference, { kind: "venue-order" }>;
-	hyperliquidOrder: HyperliquidSpotIocOrder;
+	hyperliquidOrder: HyperliquidIocOrder;
+	hyperliquidProfile?: string;
+	hyperliquidChainRef?: string;
 	hyperliquidNonce: string;
 	hyperliquidUser: string;
 };

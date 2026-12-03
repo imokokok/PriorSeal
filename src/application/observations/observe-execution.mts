@@ -11,7 +11,7 @@ import { verifyTimestampEvidence } from '../../domain/rfc3161.mjs';
 import { txHash as normalizeTxHash } from '../../domain/values.mjs';
 import { decodeBase58, SOLANA_MAINNET_CAIP2, SOLANA_TRANSACTION_PROFILE } from '../../domain/solana.mjs';
 import type { SolanaTransactionMessage } from '../../domain/solana.mjs';
-import { HYPERLIQUID_MAINNET_CHAIN_REF, HYPERLIQUID_SPOT_IOC_PROFILE, isHyperliquidCloid } from '../../domain/hyperliquid.mjs';
+import { HYPERLIQUID_MAINNET_CHAIN_REF, HYPERLIQUID_SPOT_IOC_PROFILE, HYPERLIQUID_PERP_IOC_PROFILE, HYPERLIQUID_OUTCOME_IOC_PROFILE, isHyperliquidCloid, sameHyperliquidIocOrder } from '../../domain/hyperliquid.mjs';
 import type { ExecutionObservationRequest } from '../../domain/execution-adapter.mjs';
 import { assertOnlyFields } from '../../shared/safe-json.mjs';
 import { findIdempotentReplay, reserveIdempotentResponse } from '../idempotency.mjs';
@@ -23,7 +23,7 @@ import type { WorkerObservation } from './observation-worker.mjs';
 import type { IdempotencyStore } from '../idempotency.mjs';
 
 type CorrelatedObservation = BindingExecution & { txHash?: string | null; intentHash?: string | null; executionDataAvailable?: boolean; userOperationHash?: string | null; entryPoint?: string | null; entryPointCodeHash?: string | null; entryPointVersion?: string | null; eip7702Delegation?: BindingExecution['eip7702Delegation'] };
-type Observation = WorkerObservation & { chainId: number | string; chainRef?: string; intentHash?: string; executedAt?: number | null; observedAt?: number | null; confirmations?: number; sender?: string | null; nonce?: string | null; action?: string | null; recipient?: string | null; target?: string | null; calldataHash?: string | null; nativeValue?: string | null; asset?: string | null; amount?: string | null; status: string; solanaTransaction?: SolanaTransactionMessage; hyperliquidOrder?: import('../../domain/hyperliquid.mjs').HyperliquidSpotIocExecution; hyperliquidInfoObservation?: import('../../domain/hyperliquid.mjs').HyperliquidInfoObservationEvidence };
+type Observation = WorkerObservation & { chainId: number | string; chainRef?: string; intentHash?: string; executedAt?: number | null; observedAt?: number | null; confirmations?: number; sender?: string | null; nonce?: string | null; action?: string | null; recipient?: string | null; target?: string | null; calldataHash?: string | null; nativeValue?: string | null; asset?: string | null; amount?: string | null; status: string; solanaTransaction?: SolanaTransactionMessage; hyperliquidOrder?: import('../../domain/hyperliquid.mjs').HyperliquidIocExecution; hyperliquidInfoObservation?: import('../../domain/hyperliquid.mjs').HyperliquidInfoObservationEvidence };
 type PolicyEvidence = NonNullable<Parameters<typeof buildAuthorizedReceipt>[0]['policyEvidence']>;
 type TimestampEvidence = NonNullable<Parameters<typeof buildAuthorizedReceipt>[0]['timestampEvidence']>;
 type TransparencyEvidence = NonNullable<Parameters<typeof buildAuthorizedReceipt>[0]['transparency']>;
@@ -62,7 +62,7 @@ export async function observeExecution({ input: inputValue, store, observer, sig
   const intent = authorizationRecord?.authorization.intent ?? (input.intent ? buildIntent(input.intent) : input.intentId ? await store.getIntent(input.intentId) : null);
   if (!intent) throw new PriorSealError('INTENT_NOT_FOUND', 'Intent not found');
   const solana = intent.executionProfile === SOLANA_TRANSACTION_PROFILE;
-  const hyperliquid = intent.executionProfile === HYPERLIQUID_SPOT_IOC_PROFILE;
+  const hyperliquid = intent.executionProfile === HYPERLIQUID_SPOT_IOC_PROFILE || intent.executionProfile === HYPERLIQUID_PERP_IOC_PROFILE || intent.executionProfile === HYPERLIQUID_OUTCOME_IOC_PROFILE;
   const requestedTxHash = solana ? normalizeSolanaSignature(input.txHash) : hyperliquid ? normalizeHyperliquidCloid(input.txHash) : normalizeTxHash(input.txHash);
   if (input.intentId && input.intentId !== intent.intentId) throw new PriorSealError('INVALID_REQUEST', 'intentId must match the authorization');
   if (input.chainId !== undefined && String(input.chainId) !== String(intent.chainId)) {
@@ -82,7 +82,7 @@ export async function observeExecution({ input: inputValue, store, observer, sig
   const observationRequest: ExecutionObservationRequest = solana
     ? { kind: 'solana-signature', reference: { kind: 'solana-signature', chainRef: SOLANA_MAINNET_CAIP2, signature: requestedTxHash }, chainId: intent.chainId, txHash: requestedTxHash, confirmations, finalityRequirement, maxToleratedReorgDepth, solanaTransaction: intent.solanaTransaction!, signal }
     : hyperliquid
-      ? { kind: 'venue-order', reference: { kind: 'venue-order', venue: 'hyperliquid', account: intent.sender, clientOrderId: requestedTxHash }, chainId: intent.chainId, txHash: requestedTxHash, confirmations, finalityRequirement, maxToleratedReorgDepth, hyperliquidOrder: intent.hyperliquidOrder!, hyperliquidNonce: intent.nonce, hyperliquidUser: intent.sender, signal }
+      ? { kind: 'venue-order', reference: { kind: 'venue-order', venue: 'hyperliquid', account: intent.sender, clientOrderId: requestedTxHash }, chainId: intent.chainId, txHash: requestedTxHash, confirmations, finalityRequirement, maxToleratedReorgDepth, hyperliquidOrder: intent.hyperliquidOrder!, hyperliquidProfile: intent.executionProfile!, hyperliquidChainRef: intent.chainRef!, hyperliquidNonce: intent.nonce, hyperliquidUser: intent.sender, signal }
       : { kind: 'evm-transaction', reference: { kind: 'evm-transaction', chainId: intent.chainId, txHash: requestedTxHash }, chainId: intent.chainId, txHash: requestedTxHash, confirmations, finalityRequirement, maxToleratedReorgDepth, ...(erc4337 ? { erc4337 } : {}), signal };
   const observed = await observer(observationRequest);
   const observedTxHash = solana ? normalizeSolanaSignature(observed?.txHash) : hyperliquid ? normalizeHyperliquidCloid(observed?.txHash) : normalizeTxHash(observed?.txHash);
@@ -198,8 +198,7 @@ export function classifyExecutionCorrelation(authorization: Authorization | null
     && (solana
       ? Boolean(observation.solanaTransaction && intent.solanaTransaction && canonicalize(observation.solanaTransaction) === canonicalize(intent.solanaTransaction))
       : hyperliquid
-      ? Boolean(observation.hyperliquidOrder && intent.hyperliquidOrder
-        && canonicalize({ assetId: observation.hyperliquidOrder.assetId, isBuy: observation.hyperliquidOrder.isBuy, limitPrice: observation.hyperliquidOrder.limitPrice, size: observation.hyperliquidOrder.size, timeInForce: observation.hyperliquidOrder.timeInForce, clientOrderId: observation.hyperliquidOrder.clientOrderId, expiresAfter: observation.hyperliquidOrder.expiresAfter }) === canonicalize(intent.hyperliquidOrder))
+      ? Boolean(observation.hyperliquidOrder && intent.hyperliquidOrder && sameHyperliquidIocOrder(intent.hyperliquidOrder, observation.hyperliquidOrder))
       : exactCall
       ? same(observation.target, intent.callTarget)
         && same(observation.calldataHash, intent.calldataHash)

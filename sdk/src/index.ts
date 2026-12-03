@@ -83,15 +83,21 @@ export type {
 } from "./pancakeswap-bnb.js";
 export {
   buildHyperliquidBuilderFeeApproval,
+  buildHyperliquidIocSubmission,
+  buildHyperliquidOutcomeIocIntent,
+  buildHyperliquidPerpIocIntent,
   buildHyperliquidSpotIocBuilderFeeSubmission,
   buildHyperliquidSpotIocIntent,
   buildHyperliquidSpotIocSubmission,
   HYPERLIQUID_MAINNET_CHAIN_REF,
+  HYPERLIQUID_TESTNET_CHAIN_REF,
   HYPERLIQUID_MAX_SPOT_BUILDER_FEE_TENTHS_BPS,
   HYPERLIQUID_MAX_SPOT_IOC_LIFETIME_MS,
   HYPERLIQUID_OUTCOME_ASSET_ID_MIN,
   HYPERLIQUID_SPOT_IOC_ACTION,
   HYPERLIQUID_SPOT_IOC_PROFILE,
+  HYPERLIQUID_OUTCOME_IOC_ACTION,
+  HYPERLIQUID_OUTCOME_IOC_PROFILE,
   hyperliquidSpotBuilderFeeTerms,
 } from "./hyperliquid-spot.js";
 export type {
@@ -100,6 +106,8 @@ export type {
   HyperliquidSpotIocBuilderFeeSubmission,
   HyperliquidSpotIocIntentInput,
   HyperliquidSpotIocSubmission,
+  HyperliquidPerpIocIntentInput,
+  HyperliquidOutcomeIocIntentInput,
 } from "./hyperliquid-spot.js";
 export {
   EXECUTION_COMMERCE_NAMESPACE,

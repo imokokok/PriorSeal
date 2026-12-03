@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type OutgoingHttpHeaders } from 'no
 import { randomUUID } from 'node:crypto';
 import { verifyReceipt } from '../../domain/receipt-verifier.mjs';
 import { SOLANA_MAINNET_CAIP2, solanaAuthorizationMessage } from '../../domain/solana.mjs';
-import { HYPERLIQUID_SPOT_IOC_PROFILE } from '../../domain/hyperliquid.mjs';
+import { isHyperliquidIocProfile } from '../../domain/hyperliquid.mjs';
 import { observeEvm } from '../../infrastructure/blockchain/evm/observer.mjs';
 import { createMemoryStore } from '../../infrastructure/persistence/memory-store.mjs';
 import type { createPostgresStore } from '../../infrastructure/persistence/postgres-store.mjs';
@@ -744,18 +744,18 @@ async function createFreshEvidenceCheck({ receipt: receiptValue, keyRegistry, pu
   const authorization = buildAuthorization(authorizationEvidence.authorization);
   const constraints = authorization.intent.constraints as { minConfirmations?: number; maxToleratedReorgDepth?: number; finalityRequirement?: 'CONFIRMATIONS' | 'RPC_FINALIZED' } | undefined;
   const solana = authorization.intent.executionProfile === 'priorseal.execution-profile.solana-transaction.v2';
-  const hyperliquid = authorization.intent.executionProfile === HYPERLIQUID_SPOT_IOC_PROFILE;
+  const hyperliquid = isHyperliquidIocProfile(authorization.intent.executionProfile);
   const maxToleratedReorgDepth = constraints?.maxToleratedReorgDepth ?? null;
   const finalityRequirement = constraints?.finalityRequirement ?? 'CONFIRMATIONS';
   const minConfirmations = Number(constraints?.minConfirmations ?? 0);
-  const confirmations = solana ? minConfirmations : Math.max(minConfirmations, maxToleratedReorgDepth == null ? 0 : maxToleratedReorgDepth + 1);
+  const confirmations = solana || hyperliquid ? minConfirmations : Math.max(minConfirmations, maxToleratedReorgDepth == null ? 0 : maxToleratedReorgDepth + 1);
   const erc4337 = authorization.intent.executionProfile === 'priorseal.execution-profile.erc4337-user-operation.v1'
     ? { entryPoint: String(authorization.intent.entryPoint), entryPointCodeHash: String(authorization.intent.entryPointCodeHash), entryPointVersion: authorization.intent.entryPointVersion as '0.6' | '0.7' | '0.8' | '0.9', userOperationHash: String(authorization.intent.userOperationHash), ...(authorization.intent.accountCallProfile ? { accountCallProfile: authorization.intent.accountCallProfile as 'safe-4337.v1', accountCallTarget: String(authorization.intent.accountCallTarget), accountCallValue: String(authorization.intent.accountCallValue), accountCallDataHash: String(authorization.intent.accountCallDataHash) } : {}), ...(authorization.intent.eip7702 ? { eip7702: authorization.intent.eip7702 } : {}) }
     : undefined;
   const currentExecution = await observer(solana
     ? { kind: 'solana-signature', reference: { kind: 'solana-signature', chainRef: SOLANA_MAINNET_CAIP2, signature: execution.txHash }, workflow: 'fresh_evidence_check', chainId: authorization.intent.chainId, txHash: execution.txHash, confirmations, finalityRequirement, maxToleratedReorgDepth, solanaTransaction: authorization.intent.solanaTransaction!, signal }
     : hyperliquid
-      ? { kind: 'venue-order', reference: { kind: 'venue-order', venue: 'hyperliquid', account: authorization.intent.sender, clientOrderId: execution.txHash }, workflow: 'fresh_evidence_check', chainId: authorization.intent.chainId, txHash: execution.txHash, confirmations, finalityRequirement, maxToleratedReorgDepth, hyperliquidOrder: authorization.intent.hyperliquidOrder!, hyperliquidNonce: authorization.intent.nonce, hyperliquidUser: authorization.intent.sender, signal }
+      ? { kind: 'venue-order', reference: { kind: 'venue-order', venue: 'hyperliquid', account: authorization.intent.sender, clientOrderId: execution.txHash }, workflow: 'fresh_evidence_check', chainId: authorization.intent.chainId, txHash: execution.txHash, confirmations, finalityRequirement, maxToleratedReorgDepth, hyperliquidOrder: authorization.intent.hyperliquidOrder!, hyperliquidProfile: authorization.intent.executionProfile!, hyperliquidChainRef: authorization.intent.chainRef!, hyperliquidNonce: authorization.intent.nonce, hyperliquidUser: authorization.intent.sender, signal }
       : { kind: 'evm-transaction', reference: { kind: 'evm-transaction', chainId: authorization.intent.chainId, txHash: execution.txHash }, workflow: 'fresh_evidence_check', chainId: authorization.intent.chainId, txHash: execution.txHash, confirmations, finalityRequirement, maxToleratedReorgDepth, ...(erc4337 ? { erc4337 } : {}), signal });
   const normalizedExpected = solana || hyperliquid ? execution.txHash : execution.txHash.toLowerCase();
   const normalizedObserved = typeof currentExecution.txHash === 'string' ? (solana || hyperliquid ? currentExecution.txHash : currentExecution.txHash.toLowerCase()) : null;
