@@ -9,6 +9,8 @@ import {
 
 type CheckCommand = 'check' | 'other'
 type Reservation = 'reserved' | 'duplicate' | 'in_progress' | 'rate_limited'
+type ScenarioRequestValue = string | number | boolean | null
+type ScenarioRequest = { scenario: string; input: Record<string, ScenarioRequestValue> }
 const EVIDENCE_RETENTION_SECONDS = 30 * 86_400
 const MAX_SOURCE_EVIDENCE_RECORDS = 100
 const EVENT_MARKET_PAGE_SIZE = 8
@@ -115,8 +117,41 @@ export class TelegramBotState extends DurableObject<Env> {
         reserved_at INTEGER NOT NULL,
         PRIMARY KEY(month, update_id)
       )`)
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS action_handoffs (
+        request_id TEXT PRIMARY KEY,
+        telegram_user_id TEXT NOT NULL,
+        token TEXT UNIQUE,
+        request_json TEXT,
+        request_hash TEXT NOT NULL,
+        intent_hash TEXT NOT NULL,
+        status TEXT NOT NULL,
+        authorization_id TEXT,
+        tx_hash TEXT,
+        chain_id INTEGER,
+        observation_status TEXT,
+        observation_job_id TEXT,
+        receipt_id TEXT,
+        receipt_outcome TEXT,
+        verification_scope TEXT,
+        verification_code TEXT,
+        notification_delivered INTEGER NOT NULL DEFAULT 0,
+        receipt_delivered INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        link_expires_at INTEGER NOT NULL,
+        retention_expires_at INTEGER NOT NULL
+      )`)
+      const actionColumns = ctx.storage.sql.exec<{ name: string }>('PRAGMA table_info(action_handoffs)').toArray()
+      if (!actionColumns.some((column) => column.name === 'notification_delivered')) {
+        ctx.storage.sql.exec('ALTER TABLE action_handoffs ADD COLUMN notification_delivered INTEGER NOT NULL DEFAULT 0')
+      }
+      ctx.storage.sql.exec("UPDATE action_handoffs SET status='RECEIPT_VERIFIED' WHERE status='VERIFIED'")
+      ctx.storage.sql.exec("UPDATE action_handoffs SET chain_id=CAST(json_extract(request_json, '$.transaction.chainId') AS INTEGER) WHERE chain_id IS NULL AND request_json IS NOT NULL")
+      ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS action_handoffs_user_status ON action_handoffs(telegram_user_id, status)')
+      ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS action_handoffs_expiry ON action_handoffs(expires_at, retention_expires_at)')
       const nextExpiry = ctx.storage.sql.exec<{ expires_at: number }>(
-        'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes)',
+        'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs)',
       ).toArray()[0]?.expires_at
       if (typeof nextExpiry === 'number') await ctx.storage.setAlarm(nextExpiry * 1000)
     })
@@ -243,12 +278,15 @@ export class TelegramBotState extends DurableObject<Env> {
     const now = Math.floor(Date.now() / 1000)
     this.ctx.storage.sql.exec('DELETE FROM source_evidence WHERE expires_at <= ?', now)
     this.ctx.storage.sql.exec('DELETE FROM scenario_quotes WHERE expires_at <= ?', now)
+    this.ctx.storage.sql.exec("UPDATE action_handoffs SET status='EXPIRED', token=NULL, request_json=NULL, updated_at=? WHERE status='PENDING' AND (expires_at <= ? OR link_expires_at <= ?)", now, now, now)
+    this.ctx.storage.sql.exec('UPDATE action_handoffs SET request_json=NULL, token=NULL WHERE token IS NOT NULL AND link_expires_at <= ?', now)
+    this.ctx.storage.sql.exec('DELETE FROM action_handoffs WHERE retention_expires_at <= ?', now)
     await this.scheduleExpiryAlarm()
   }
 
   private async scheduleExpiryAlarm(): Promise<void> {
     const nextExpiry = this.ctx.storage.sql.exec<{ expires_at: number }>(
-      'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes)',
+      'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs)',
     ).toArray()[0]?.expires_at
     if (typeof nextExpiry === 'number') await this.ctx.storage.setAlarm(nextExpiry * 1000)
     else await this.ctx.storage.deleteAlarm()
@@ -517,7 +555,7 @@ export class TelegramBotState extends DurableObject<Env> {
     await this.scheduleExpiryAlarm()
   }
 
-  consumeScenarioQuote(token: string, telegramUserId: number, now: number): { scenario: string; request: Record<string, unknown>; cost: number } | null {
+  consumeScenarioQuote(token: string, telegramUserId: number, now: number): { scenario: string; request: ScenarioRequest; cost: number } | null {
     const sql = this.ctx.storage.sql
     const row = sql.exec<{ scenario: string; request_json: string; quoted_cost: number; expires_at: number; consumed: number }>(
       'SELECT scenario, request_json, quoted_cost, expires_at, consumed FROM scenario_quotes WHERE token = ? AND telegram_user_id = ? LIMIT 1', token, String(telegramUserId),
@@ -527,7 +565,7 @@ export class TelegramBotState extends DurableObject<Env> {
     try { request = JSON.parse(row.request_json) } catch { return null }
     if (!request || typeof request !== 'object' || Array.isArray(request)) return null
     sql.exec('DELETE FROM scenario_quotes WHERE token = ? AND consumed = 0', token)
-    return { scenario: row.scenario, request: request as Record<string, unknown>, cost: row.quoted_cost }
+    return { scenario: row.scenario, request: request as ScenarioRequest, cost: row.quoted_cost }
   }
 
   confirmScenarioAccountRead(token: string, telegramUserId: number, now: number): { scenario: string } | null {
@@ -556,7 +594,7 @@ export class TelegramBotState extends DurableObject<Env> {
     )
   }
 
-  consumeScenarioAccountAddress(token: string, telegramUserId: number, now: number): { scenario: string; request: Record<string, unknown>; cost: number } | null {
+  consumeScenarioAccountAddress(token: string, telegramUserId: number, now: number): { scenario: string; request: ScenarioRequest; cost: number } | null {
     const sql = this.ctx.storage.sql
     const row = sql.exec<{ scenario: string; request_json: string; quoted_cost: number; expires_at: number; consumed: number }>(
       'SELECT scenario, request_json, quoted_cost, expires_at, consumed FROM scenario_quotes WHERE token = ? AND telegram_user_id = ? LIMIT 1', token, String(telegramUserId),
@@ -571,12 +609,165 @@ export class TelegramBotState extends DurableObject<Env> {
     if (!input || typeof input !== 'object' || Array.isArray(input) || 'accountAddress' in input) return null
     sql.exec('DELETE FROM scenario_quotes WHERE token = ? AND telegram_user_id = ? AND consumed = 2', token, String(telegramUserId))
     delete (request as Record<string, unknown>).accountReadRequested
-    return { scenario: row.scenario, request: request as Record<string, unknown>, cost: row.quoted_cost }
+    return { scenario: row.scenario, request: request as ScenarioRequest, cost: row.quoted_cost }
   }
 
   clearScenarioQuotes(telegramUserId: number): void {
     if (!Number.isSafeInteger(telegramUserId) || telegramUserId <= 0) throw new TypeError('Invalid Telegram user id')
     this.ctx.storage.sql.exec('DELETE FROM scenario_quotes WHERE telegram_user_id = ?', String(telegramUserId))
+  }
+
+  async clearPendingAssessmentState(telegramUserId: number): Promise<void> {
+    if (!Number.isSafeInteger(telegramUserId) || telegramUserId <= 0) throw new TypeError('Invalid Telegram user id')
+    const userId = String(telegramUserId)
+    const sql = this.ctx.storage.sql
+    for (const table of [
+      'assessment_quotes',
+      'market_selections',
+      'kalshi_market_selections',
+      'event_market_selections',
+      'scenario_quotes',
+      'evidence_quotes',
+    ]) {
+      sql.exec(`DELETE FROM ${table} WHERE telegram_user_id = ?`, userId)
+    }
+    sql.exec("UPDATE action_handoffs SET status='CANCELLED', token=NULL, request_json=NULL, updated_at=? WHERE telegram_user_id=? AND status='PENDING'", Math.floor(Date.now() / 1000), userId)
+    await this.scheduleExpiryAlarm()
+  }
+
+  async createActionHandoff(input: {
+    requestId: string; telegramUserId: number; chainId: number; token: string; requestJson: string; requestHash: string;
+    intentHash: string; expiresAt: number; linkExpiresAt: number; now: number
+  }): Promise<{ kind: 'created' | 'existing' | 'conflict' | 'rate_limited'; token: string | null; status?: string }> {
+    const { requestId, telegramUserId, chainId, token, requestJson, requestHash, intentHash, expiresAt, linkExpiresAt, now } = input
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(requestId) || !Number.isSafeInteger(telegramUserId) || telegramUserId <= 0 ||
+        !Number.isSafeInteger(chainId) || chainId <= 0 ||
+        !/^[a-f0-9]{32}$/.test(token) || !/^[0-9a-f]{64}$/.test(requestHash) || !/^[0-9a-f]{64}$/.test(intentHash) ||
+        new TextEncoder().encode(requestJson).byteLength > 260_000 || !Number.isSafeInteger(expiresAt) || !Number.isSafeInteger(linkExpiresAt) ||
+        !Number.isSafeInteger(now) || expiresAt <= now || linkExpiresAt <= now || linkExpiresAt > expiresAt) throw new TypeError('Invalid PriorSeal action handoff')
+    const sql = this.ctx.storage.sql
+    sql.exec('DELETE FROM action_handoffs WHERE retention_expires_at <= ?', now)
+    const existing = sql.exec<{ telegram_user_id: string; token: string | null; request_hash: string; status: string; expires_at: number; link_expires_at: number }>(
+      'SELECT telegram_user_id, token, request_hash, status, expires_at, link_expires_at FROM action_handoffs WHERE request_id=? LIMIT 1', requestId,
+    ).toArray()[0]
+    if (existing) {
+      if (existing.telegram_user_id !== String(telegramUserId) || existing.request_hash !== requestHash) return { kind: 'conflict', token: null }
+      if (existing.status === 'PENDING' && (existing.expires_at <= now || existing.link_expires_at <= now)) {
+        sql.exec("UPDATE action_handoffs SET status='EXPIRED', token=NULL, request_json=NULL, updated_at=? WHERE request_id=? AND status='PENDING'", now, requestId)
+        await this.scheduleExpiryAlarm()
+        return { kind: 'existing', token: null, status: 'EXPIRED' }
+      }
+      return { kind: 'existing', token: existing.token, status: existing.status }
+    }
+    const hourly = sql.exec<{ total: number }>(
+      "SELECT COUNT(*) AS total FROM action_handoffs WHERE telegram_user_id=? AND created_at>? AND status NOT IN ('CANCELLED','EXPIRED')",
+      String(telegramUserId), now - 3_600,
+    ).toArray()[0]?.total ?? 0
+    if (hourly >= 5) return { kind: 'rate_limited', token: null }
+    sql.exec(`INSERT INTO action_handoffs (
+      request_id, telegram_user_id, token, request_json, request_hash, intent_hash, chain_id, status,
+      created_at, updated_at, expires_at, link_expires_at, retention_expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?)`,
+      requestId, String(telegramUserId), token, requestJson, requestHash, intentHash, chainId, now, now, expiresAt, linkExpiresAt, expiresAt + 30 * 86_400,
+    )
+    await this.scheduleExpiryAlarm()
+    return { kind: 'created', token, status: 'PENDING' }
+  }
+
+  getActionHandoffByToken(token: string, now: number): { requestId: string; telegramUserId: number; requestJson: string; intentHash: string; expiresAt: number; linkExpiresAt: number; status: string; authorizationId: string | null } | null {
+    if (!/^[a-f0-9]{32}$/.test(token) || !Number.isSafeInteger(now) || now < 0) return null
+    const sql = this.ctx.storage.sql
+    const row = sql.exec<{ request_id: string; telegram_user_id: string; request_json: string | null; intent_hash: string; expires_at: number; link_expires_at: number; status: string; authorization_id: string | null }>(
+      'SELECT request_id, telegram_user_id, request_json, intent_hash, expires_at, link_expires_at, status, authorization_id FROM action_handoffs WHERE token=? LIMIT 1', token,
+    ).toArray()[0]
+    if (!row || !['PENDING', 'AUTHORIZED', 'OBSERVING', 'RECEIPT_VERIFIED', 'FAILED'].includes(row.status) || row.expires_at <= now || row.link_expires_at <= now || !row.request_json) {
+      if (row?.status === 'PENDING' && (row.expires_at <= now || row.link_expires_at <= now)) {
+        sql.exec("UPDATE action_handoffs SET status='EXPIRED', token=NULL, request_json=NULL, updated_at=? WHERE request_id=? AND status='PENDING'", now, row.request_id)
+      }
+      return null
+    }
+    return { requestId: row.request_id, telegramUserId: Number(row.telegram_user_id), requestJson: row.request_json, intentHash: row.intent_hash, expiresAt: row.expires_at, linkExpiresAt: row.link_expires_at, status: row.status, authorizationId: row.authorization_id }
+  }
+
+  getActionHandoffByRequestId(requestId: string): {
+    requestId: string; telegramUserId: number; intentHash: string; status: string; authorizationId: string | null;
+    txHash: string | null; chainId: number | null; observationStatus: string | null; observationJobId: string | null;
+    receiptId: string | null; receiptOutcome: string | null; verificationScope: string | null; verificationCode: string | null;
+    notificationDelivered: boolean; receiptDelivered: boolean; expiresAt: number; updatedAt: number
+  } | null {
+    const row = this.ctx.storage.sql.exec<{
+      request_id: string; telegram_user_id: string; intent_hash: string; status: string; authorization_id: string | null;
+      tx_hash: string | null; chain_id: number | null; observation_status: string | null; observation_job_id: string | null;
+      receipt_id: string | null; receipt_outcome: string | null; verification_scope: string | null; verification_code: string | null;
+      notification_delivered: number; receipt_delivered: number; expires_at: number; updated_at: number
+    }>(`SELECT request_id, telegram_user_id, intent_hash, status, authorization_id, tx_hash, chain_id,
+      observation_status, observation_job_id, receipt_id, receipt_outcome, verification_scope, verification_code, notification_delivered,
+      receipt_delivered, expires_at, updated_at FROM action_handoffs WHERE request_id=? LIMIT 1`, requestId).toArray()[0]
+    return row ? {
+      requestId: row.request_id, telegramUserId: Number(row.telegram_user_id), intentHash: row.intent_hash, status: row.status,
+      authorizationId: row.authorization_id, txHash: row.tx_hash, chainId: row.chain_id,
+      observationStatus: row.observation_status, observationJobId: row.observation_job_id,
+      receiptId: row.receipt_id, receiptOutcome: row.receipt_outcome, verificationScope: row.verification_scope,
+      verificationCode: row.verification_code, notificationDelivered: row.notification_delivered === 1, receiptDelivered: row.receipt_delivered === 1,
+      expiresAt: row.expires_at, updatedAt: row.updated_at,
+    } : null
+  }
+
+  async setActionHandoffAuthorized(requestId: string, authorizationId: string, intentHash: string, now: number): Promise<boolean> {
+    const sql = this.ctx.storage.sql
+    const row = this.getActionHandoffByRequestId(requestId)
+    if (!row || row.intentHash !== intentHash || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(authorizationId)) return false
+    if (['AUTHORIZED', 'OBSERVING', 'RECEIPT_VERIFIED', 'FAILED'].includes(row.status)) return row.authorizationId === authorizationId
+    if (row.status !== 'PENDING' || row.expiresAt <= now) return false
+    sql.exec("UPDATE action_handoffs SET status='AUTHORIZED', authorization_id=?, link_expires_at=expires_at, updated_at=? WHERE request_id=? AND status='PENDING'", authorizationId, now, requestId)
+    await this.scheduleExpiryAlarm()
+    return true
+  }
+
+  async cancelActionHandoff(token: string, telegramUserId: number, now: number): Promise<boolean> {
+    if (!/^[a-f0-9]{32}$/.test(token) || !Number.isSafeInteger(telegramUserId) || telegramUserId <= 0) return false
+    const changed = this.ctx.storage.sql.exec(
+      "UPDATE action_handoffs SET status='CANCELLED', token=NULL, request_json=NULL, updated_at=? WHERE token=? AND telegram_user_id=? AND status='PENDING' AND expires_at>?",
+      now, token, String(telegramUserId), now,
+    ).rowsWritten
+    await this.scheduleExpiryAlarm()
+    return changed === 1
+  }
+
+  updateActionHandoffObservation(input: {
+    requestId: string; txHash: string; chainId: number; observationStatus: string; observationJobId?: string | null;
+    receiptId?: string | null; receiptOutcome?: string | null; verificationScope?: string | null;
+    verificationCode?: string | null; now: number
+  }): boolean {
+    const sql = this.ctx.storage.sql
+    const row = this.getActionHandoffByRequestId(input.requestId)
+    if (!row || !row.authorizationId || !/^0x[0-9a-fA-F]{64}$/.test(input.txHash) || !Number.isSafeInteger(input.chainId) || input.chainId <= 0) return false
+    if ((row.chainId !== null && row.chainId !== input.chainId) || (row.txHash && row.txHash.toLowerCase() !== input.txHash.toLowerCase())) return false
+    if (!['AUTHORIZED', 'OBSERVING', 'RECEIPT_VERIFIED', 'FAILED'].includes(row.status)) return false
+    const terminalWithoutReceipt = ['CONFIRMED', 'REVERTED', 'REJECTED', 'UNDETERMINED', 'REORGED', 'UNSUPPORTED_CHAIN'].includes(input.observationStatus)
+    const nextStatus = input.receiptId ? 'RECEIPT_VERIFIED' : terminalWithoutReceipt ? 'FAILED' : 'OBSERVING'
+    sql.exec(`UPDATE action_handoffs SET status=?, tx_hash=?, chain_id=?, observation_status=?, observation_job_id=?,
+      receipt_id=COALESCE(?, receipt_id), receipt_outcome=COALESCE(?, receipt_outcome),
+      verification_scope=COALESCE(?, verification_scope), verification_code=COALESCE(?, verification_code), updated_at=?
+      WHERE request_id=?`, nextStatus, input.txHash.toLowerCase(), input.chainId, input.observationStatus.slice(0, 40),
+      input.observationJobId ?? null, input.receiptId ?? null, input.receiptOutcome ?? null,
+      input.verificationScope ?? null, input.verificationCode ?? null, input.now, input.requestId)
+    return true
+  }
+
+  markActionReceiptDelivered(requestId: string, receiptId: string, now: number): boolean {
+    const changed = this.ctx.storage.sql.exec(
+      'UPDATE action_handoffs SET receipt_delivered=1, updated_at=? WHERE request_id=? AND receipt_id=? AND status=\'RECEIPT_VERIFIED\'',
+      now, requestId, receiptId,
+    ).rowsWritten
+    return changed === 1
+  }
+
+  markActionRequestDelivered(requestId: string, now: number): boolean {
+    const changed = this.ctx.storage.sql.exec(
+      'UPDATE action_handoffs SET notification_delivered=1, updated_at=? WHERE request_id=? AND status=\'PENDING\'', now, requestId,
+    ).rowsWritten
+    return changed === 1
   }
 
   createEvidenceQuote(token: string, telegramUserId: number, marketId: string, cost: number, expiresAt: number, now: number): void {
