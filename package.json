@@ -140,11 +140,11 @@
     "pg": "^8.23.1",
     "pkijs": "^3.4.3",
     "priorseal-sdk": "file:sdk",
-    "viem": "2.58.1"
+    "viem": "2.58.8"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.8",
-    "@electric-sql/pglite": "^0.5.17",
+    "@biomejs/biome": "^2.6.9",
+    "@electric-sql/pglite": "^0.6.1",
     "@playwright/test": "^1.65.1",
     "@types/node": "^22.20.7",
     "@types/pg": "^8.23.1",
@@ -154,7 +154,7 @@
     "esbuild": "0.28.2",
     "solc": "0.8.39",
     "typescript": "^5.8.3",
-    "wrangler": "^4.166.0"
+    "wrangler": "^4.169.1"
   },
   "overrides": {
     "tmp": "0.2.7",
