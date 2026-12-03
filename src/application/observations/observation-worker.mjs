@@ -15,13 +15,16 @@ function createObservationWorker({ observe, saveObservation, observerManagesEvid
   const jobs = /* @__PURE__ */ new Map();
   const jobsByKey = /* @__PURE__ */ new Map();
   const activeJobsByCoalesceKey = /* @__PURE__ */ new Map();
+  let wakeScheduler = null;
   async function enqueuePersistent(input) {
     if (!store?.enqueueJob) return enqueue(input);
     const { idempotencyKey, coalesceKey, ...workInput } = input;
     const naturalKey = `${input.chainId}:${input.txHash}:${input.confirmations ?? 0}`;
     const now = clock();
     const job = { jobId: randomUUID(), idempotencyKey: idempotencyKey || naturalKey, coalesceKey: coalesceKey || naturalKey, input: workInput, state: "QUEUED", attempts: 0, createdAt: now, nextAttemptAt: now, observation: null, result: null, error: null };
-    return store.enqueueJob(job);
+    const queued = await store.enqueueJob(job);
+    wakeScheduler?.();
+    return queued;
   }
   function enqueue(input) {
     const { idempotencyKey, coalesceKey, ...workInput } = input;
@@ -29,18 +32,26 @@ function createObservationWorker({ observe, saveObservation, observerManagesEvid
     const key = idempotencyKey || naturalKey;
     const activeKey = coalesceKey || naturalKey;
     const existing = jobsByKey.get(key);
-    if (existing) return existing;
+    if (existing) {
+      wakeScheduler?.();
+      return existing;
+    }
     const active = activeJobsByCoalesceKey.get(activeKey);
-    if (active && !terminal.has(active.state)) return active;
+    if (active && !terminal.has(active.state)) {
+      wakeScheduler?.();
+      return active;
+    }
     const job = { jobId: randomUUID(), key, idempotencyKey: key, coalesceKey: activeKey, input: workInput, state: "QUEUED", attempts: 0, createdAt: clock(), nextAttemptAt: clock(), observation: null, result: null, error: null };
     jobs.set(job.jobId, job);
     jobsByKey.set(key, job);
     activeJobsByCoalesceKey.set(activeKey, job);
+    wakeScheduler?.();
     return job;
   }
+  const jobBatchLimit = 10;
   async function runOnce() {
     const persistentClaims = Boolean(store?.claimDueJobs);
-    const due = store?.claimDueJobs ? await store.claimDueJobs(clock(), 10, jobLeaseMs) : [...jobs.values()].filter((job) => ["QUEUED", "RETRY_WAIT"].includes(job.state) && job.nextAttemptAt <= clock());
+    const due = store?.claimDueJobs ? await store.claimDueJobs(clock(), jobBatchLimit, jobLeaseMs) : [...jobs.values()].filter((job) => ["QUEUED", "RETRY_WAIT"].includes(job.state) && job.nextAttemptAt <= clock());
     return processJobs(due, persistentClaims);
   }
   async function runJob(jobId) {
@@ -116,12 +127,67 @@ function createObservationWorker({ observe, saveObservation, observerManagesEvid
     runOnce,
     runJob,
     start(intervalMs = retryDelayMs) {
-      const timer = setInterval(() => {
-        runOnce().catch(() => {
-        });
-      }, intervalMs);
-      timer.unref?.();
-      return () => clearInterval(timer);
+      const idleIntervalMs = Math.max(intervalMs, 3e4);
+      let timer;
+      let stopped = false;
+      let polling = false;
+      let wakeAfterRun = false;
+      const schedule = (delayMs) => {
+        if (stopped) return;
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => {
+          timer = void 0;
+          void poll();
+        }, delayMs);
+        timer.unref?.();
+      };
+      const wake = () => {
+        if (stopped) return;
+        if (polling) {
+          wakeAfterRun = true;
+          return;
+        }
+        schedule(0);
+      };
+      const poll = async () => {
+        if (stopped) return;
+        if (polling) {
+          wakeAfterRun = true;
+          return;
+        }
+        polling = true;
+        let processed;
+        try {
+          processed = await runOnce();
+        } catch {
+          polling = false;
+          if (wakeAfterRun) {
+            wakeAfterRun = false;
+            schedule(0);
+          } else schedule(intervalMs);
+          return;
+        }
+        polling = false;
+        if (stopped) return;
+        if (wakeAfterRun) {
+          wakeAfterRun = false;
+          schedule(0);
+          return;
+        }
+        if (processed.length >= jobBatchLimit) {
+          schedule(0);
+          return;
+        }
+        const nextAttemptAt = processed.filter((job) => job.state === "QUEUED" || job.state === "RETRY_WAIT").reduce((next, job) => next === null ? job.nextAttemptAt : Math.min(next, job.nextAttemptAt), null);
+        schedule(nextAttemptAt === null ? idleIntervalMs : Math.max(0, nextAttemptAt - clock()));
+      };
+      wakeScheduler = wake;
+      schedule(0);
+      return () => {
+        stopped = true;
+        if (timer) clearTimeout(timer);
+        if (wakeScheduler === wake) wakeScheduler = null;
+      };
     }
   };
 }
