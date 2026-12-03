@@ -1,20 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AppShell, CodeValue, Field, Notice, PageHeader, Status } from '../components'
-import { getCapabilities, type Capabilities } from '../lib/api'
+import { AppShell, CodeValue, Field, Notice, PageHeader, Status, useDeploymentCapabilities } from '../components'
 import { chains, dateTime } from '../lib/format'
 import { getActivity } from '../lib/storage'
 import '../console-readiness.css'
 
 export function OnboardingPage() {
   const activity = getActivity()
-  const [capabilities, setCapabilities] = useState<Capabilities | null>(null)
-  const [error, setError] = useState('')
+  const { capabilities, capabilitiesError: error, refreshCapabilities } = useDeploymentCapabilities()
   const [chain, setChain] = useState(8453)
   const [profile, setProfile] = useState('priorseal.execution-profile.exact-call.v1')
-  const [reload, setReload] = useState(0)
   const hasTerminalObservation = activity.observations.some((observation) => ['CONFIRMED', 'REVERTED', 'REORGED'].includes(observation.status))
-  useEffect(() => { let active = true; setError(''); getCapabilities().then((value) => { if (active) setCapabilities(value) }).catch((caught) => { if (active) { setCapabilities(null); setError(caught.message) } }); return () => { active = false } }, [reload])
   const supported = capabilities?.chains.includes(chain) && capabilities.executionProfiles.includes(profile) && capabilities.authorizers.includes('eip712')
   const chainRpc = capabilities?.chainReadiness?.find((entry) => entry.chainId === chain)?.rpc
   const creditClaim = capabilities?.payments?.selfserveClaim
@@ -43,7 +39,7 @@ export function OnboardingPage() {
     {creditOnboardingRequested && <Notice tone="info" title="Agent Credit onboarding">A real-target readiness report is discovery only. Funding credits is a separate, wallet-bound action and never grants authority to transact.</Notice>}
     {creditClaim?.configured && <section className="panel quickstart-configuration"><div className="panel-head"><div><p className="section-index">AGENT / CREDITS</p><h2>Fund and claim Agent Credits separately</h2><p>After you have selected a bounded workflow, send Base USDC from the Agent wallet, then sign the claim message with that same wallet. The readiness payment cannot be reused here.</p></div><Status value="AVAILABLE" /></div><dl className="data-grid"><div><dt>Network</dt><dd>{chains[creditClaim.chainId] ?? `Chain ${creditClaim.chainId}`}</dd></div><div><dt>Minimum funding</dt><dd>${creditClaim.minPayUsd} USDC</dd></div><div><dt>Credit unit</dt><dd>${creditClaim.creditUnitUsd} per credit</dd></div><div><dt>Claim endpoint</dt><dd><CodeValue value={creditClaim.path} /></dd></div><div><dt>Recipient</dt><dd><CodeValue value={creditClaim.payTo} /></dd></div></dl><p>For an Agent integration, use <CodeValue value="selfServeTopup()" /> from <CodeValue value="priorseal-sdk" />. It transfers once, binds the payer-wallet signature to that transfer, and retries only the claim while the transaction becomes visible.</p></section>}
     {capabilities && !creditClaim?.configured && creditOnboardingRequested && <Notice tone="warning" title="Self-serve funding is not enabled">This deployment has not published a self-serve funding claim. Do not send funds; refresh capabilities or use a separately published purchase route.</Notice>}
-    {error && <Notice tone="warning" title="Capabilities unavailable">{error} Local verification remains available. This page cannot establish the deployment's supported workflow.</Notice>}<button className="button secondary" onClick={() => setReload((value) => value + 1)}>Refresh capabilities</button></section>
+    {error && <Notice tone="warning" title="Capabilities unavailable">{error} Local verification remains available. This page cannot establish the deployment's supported workflow.</Notice>}<button className="button secondary" onClick={refreshCapabilities}>Refresh capabilities</button></section>
     <Notice tone="info" title="What completion means">A completed walkthrough produces one Verified Action path: Seal, configured Witness, Match and Review. For the combined flagship workflow, verify Insight decision evidence and enforce your own submission gate separately before beginning this path. Completion does not certify economic safety, live dependency availability or the absolute correctness of an RPC source.</Notice>
   </AppShell>
 }
