@@ -985,7 +985,8 @@ test('signed authorization is accepted before execution and produces a v3 compli
   const authorization = buildAuthorization({ ...draft, signature: await account.signTypedData(authorizationTypedData(draft)) });
   const txHash = `0x${'5'.repeat(64)}`;
   let clock = 1_001_000;
-  const server = createHttpServer({ privateKeyPem, publicKeyPem, now: () => clock, observer: async () => ({ chainId: 8453, txHash, status: 'CONFIRMED', action: 'TRANSFER', executedAt: 1_100, observedAt: 1_101, sender: account.address.toLowerCase(), recipient, asset: intent.asset, amount: intent.amount, nonce: intent.nonce, confirmations: 12, gasUsed: '21000', transfers: [], blockHash: `0x${'c'.repeat(64)}`, finalityState: 'CONFIRMED', observationSource: 'test' }) as unknown as ObserverResult });
+  const workflows: string[] = [];
+  const server = createHttpServer({ privateKeyPem, publicKeyPem, now: () => clock, observer: async (request) => { workflows.push(request.workflow ?? 'execution_observation'); return ({ chainId: 8453, txHash, status: 'CONFIRMED', action: 'TRANSFER', executedAt: 1_100, observedAt: 1_101, sender: account.address.toLowerCase(), recipient, asset: intent.asset, amount: intent.amount, nonce: intent.nonce, confirmations: 12, gasUsed: '21000', transfers: [], blockHash: `0x${'c'.repeat(64)}`, finalityState: 'CONFIRMED', observationSource: 'test' }) as unknown as ObserverResult; } });
   t.after(() => server.close());
   const accepted = await request(server, '/v1/authorizations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(authorization) });
   assert.equal(accepted.status, 201);
@@ -1003,6 +1004,7 @@ test('signed authorization is accepted before execution and produces a v3 compli
   clock = 1_102_000;
   const fresh = await request(server, `/v1/evidence/receipts/${observed.json().receipt.receiptId}/check`);
   assert.equal(fresh.status, 200);
+  assert.equal(workflows.at(-1), 'fresh_evidence_check');
   const freshCheck = fresh.json() as unknown as { schema: string; subject: { receiptId: string }; current: { txHash: string; binding: { bound: boolean } }; checkedAt: number } & Record<string, unknown>;
   assert.equal(freshCheck.schema, 'priorseal.fresh-evidence-check.v1');
   assert.equal(freshCheck.subject.receiptId, observed.json().receipt.receiptId);

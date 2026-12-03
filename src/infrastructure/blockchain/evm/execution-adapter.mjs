@@ -18,6 +18,7 @@ function createEvmExecutionAdapter(options) {
       }
       return observeEvm({
         chainId: request.chainId,
+        workflow: request.workflow,
         txHash: request.txHash,
         confirmations: request.confirmations,
         finalityRequirement: request.finalityRequirement,

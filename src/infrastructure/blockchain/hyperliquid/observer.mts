@@ -19,8 +19,8 @@ const ORDER_TIMESTAMP_SKEW_MS = 60_000;
 
 /** Observes one cloid-bound HyperCore spot IOC order. It never signs, submits,
  * or reads an API-wallet credential. */
-export async function observeHyperliquidSpotIoc({ txHash, order, nonce, user, infoUrl = 'https://api.hyperliquid.xyz/info', fetcher = fetch, now = () => Date.now(), signal, metrics }: { txHash: string; order: HyperliquidSpotIocOrder; nonce: string; user: string; infoUrl?: string; fetcher?: Fetcher; now?: () => number; signal?: AbortSignal; metrics?: HyperliquidMetrics | null }) {
-  const status = await postInfo<HyperliquidOrderStatus>(infoUrl, { type: 'orderStatus', user, oid: order.clientOrderId }, 'order_status', fetcher, signal, metrics);
+export async function observeHyperliquidSpotIoc({ txHash, order, nonce, user, workflow = 'execution_observation', infoUrl = 'https://api.hyperliquid.xyz/info', fetcher = fetch, now = () => Date.now(), signal, metrics }: { txHash: string; order: HyperliquidSpotIocOrder; nonce: string; user: string; workflow?: 'execution_observation' | 'fresh_evidence_check'; infoUrl?: string; fetcher?: Fetcher; now?: () => number; signal?: AbortSignal; metrics?: HyperliquidMetrics | null }) {
+  const status = await postInfo<HyperliquidOrderStatus>(infoUrl, { type: 'orderStatus', user, oid: order.clientOrderId }, 'order_status', fetcher, signal, metrics, workflow);
   const endpointHash = hashJson(infoUrl);
   const baseEvidence = (observedAtMillis: number, fills: FillCollection | null = null): HyperliquidInfoObservationEvidence => ({
     schema: 'priorseal.hyperliquid-info-observation.v1', endpointHash,
@@ -43,7 +43,7 @@ export async function observeHyperliquidSpotIoc({ txHash, order, nonce, user, in
 
   const windowStart = Math.max(0, Math.min(Number(nonce), orderTimestamp) - ORDER_TIMESTAMP_SKEW_MS);
   const windowEnd = Math.max(orderTimestamp, statusTimestamp);
-  const collection = await collectFills({ infoUrl, user, orderId, order, windowStart, windowEnd, fetcher, signal, metrics });
+  const collection = await collectFills({ infoUrl, user, orderId, order, windowStart, windowEnd, fetcher, signal, metrics, workflow });
   const evidence = baseEvidence(now(), collection);
   if (!collection.complete) return pending(txHash, user, order, nonce, now, evidence);
   const filledSize = sumDecimals(collection.fills.map(fill => fill.sz));
@@ -65,17 +65,17 @@ export async function observeHyperliquidSpotIoc({ txHash, order, nonce, user, in
     hyperliquidOrder: canonical, hyperliquidInfoObservation: evidence, executionDataAvailable: true,
     observationSource: 'hyperliquid-info:orderStatus+userFillsByTime:paginated', finalityState: 'CONFIRMED', confirmations: 1,
   });
-  metrics?.count?.('hyperliquid_observation', { operation: 'terminal', outcome: String(observation.status).toLowerCase() });
+  metrics?.count?.('hyperliquid_observation', { operation: 'terminal', workflow, outcome: String(observation.status).toLowerCase() });
   return observation;
 }
 
-async function collectFills({ infoUrl, user, orderId, order, windowStart, windowEnd, fetcher, signal, metrics }: { infoUrl: string; user: string; orderId: string; order: HyperliquidSpotIocOrder; windowStart: number; windowEnd: number; fetcher: Fetcher; signal?: AbortSignal; metrics?: HyperliquidMetrics | null }): Promise<FillCollection> {
+async function collectFills({ infoUrl, user, orderId, order, windowStart, windowEnd, fetcher, signal, metrics, workflow }: { infoUrl: string; user: string; orderId: string; order: HyperliquidSpotIocOrder; windowStart: number; windowEnd: number; fetcher: Fetcher; signal?: AbortSignal; metrics?: HyperliquidMetrics | null; workflow: 'execution_observation' | 'fresh_evidence_check' }): Promise<FillCollection> {
   let cursor = windowStart, responseCount = 0;
   const requestHashes: string[] = [], responseHashes: string[] = [];
   const fills = new Map<string, HyperliquidFill>();
   const evidence = (complete: boolean) => ({ fillRequestHashes: requestHashes, fillResponseHashes: responseHashes, fillPageCount: requestHashes.length, fillResponseCount: responseCount, relevantFillCount: fills.size, fillsComplete: complete });
   for (let page = 0; page < MAX_FILL_PAGES; page += 1) {
-    const response = await postInfo<unknown>(infoUrl, { type: 'userFillsByTime', user, startTime: cursor, endTime: windowEnd, aggregateByTime: false }, 'user_fills_by_time', fetcher, signal, metrics);
+    const response = await postInfo<unknown>(infoUrl, { type: 'userFillsByTime', user, startTime: cursor, endTime: windowEnd, aggregateByTime: false }, 'user_fills_by_time', fetcher, signal, metrics, workflow);
     requestHashes.push(response.requestHash); responseHashes.push(response.responseHash);
     if (!Array.isArray(response.value)) throw new TypeError('Hyperliquid userFillsByTime response must be an array');
     responseCount += response.value.length;
@@ -114,16 +114,16 @@ function matchesAuthorizedOrder(rawOrder: Record<string, unknown>, order: Hyperl
     && orderTimestamp >= nonceMillis - ORDER_TIMESTAMP_SKEW_MS && orderTimestamp <= order.expiresAfter;
 }
 
-async function postInfo<T>(infoUrl: string, body: unknown, operation: string, fetcher: Fetcher, signal?: AbortSignal, metrics?: HyperliquidMetrics | null): Promise<InfoResponse<T>> {
+async function postInfo<T>(infoUrl: string, body: unknown, operation: string, fetcher: Fetcher, signal?: AbortSignal, metrics?: HyperliquidMetrics | null, workflow: 'execution_observation' | 'fresh_evidence_check' = 'execution_observation'): Promise<InfoResponse<T>> {
   const started = Date.now();
   try {
     const response = await fetcher(infoUrl, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(body), signal });
     if (!response.ok) throw new Error(`Hyperliquid Info endpoint returned HTTP ${response.status}`);
     const value = await response.json() as T;
-    metrics?.count?.('hyperliquid_info_request', { operation, outcome: 'ok' }); metrics?.timing?.('hyperliquid_info_request_ms', Date.now() - started, { operation, outcome: 'ok' });
+    metrics?.count?.('hyperliquid_info_request', { operation, workflow, outcome: 'ok' }); metrics?.timing?.('hyperliquid_info_request_ms', Date.now() - started, { operation, workflow, outcome: 'ok' });
     return { value, requestHash: hashJson(body), responseHash: hashJson(value) };
   } catch (error) {
-    metrics?.count?.('hyperliquid_info_request', { operation, outcome: 'error' }); metrics?.timing?.('hyperliquid_info_request_ms', Date.now() - started, { operation, outcome: 'error' }); throw error;
+    metrics?.count?.('hyperliquid_info_request', { operation, workflow, outcome: 'error' }); metrics?.timing?.('hyperliquid_info_request_ms', Date.now() - started, { operation, workflow, outcome: 'error' }); throw error;
   }
 }
 

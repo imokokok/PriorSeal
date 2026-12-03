@@ -1,7 +1,7 @@
 import { errorCode } from '../../../shared/error-code.mjs';
 import { PriorSealError } from '../../../domain/errors.mjs';
 
-export type RpcCallContext = { chain?: string; operation?: string; endpoint?: string };
+export type RpcCallContext = { chain?: string; operation?: string; workflow?: string; endpoint?: string };
 export type RpcMetrics = {
   count?: (name: string, tags: Record<string, string>) => void;
   timing?: (name: string, duration: number, tags: Record<string, string>) => void;
