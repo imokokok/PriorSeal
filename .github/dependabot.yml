@@ -1,6 +1,7 @@
 version: 2
 multi-ecosystem-groups:
   weekly-maintenance:
+    open-pull-requests-limit: 1
     schedule:
       interval: weekly
       day: monday
@@ -13,7 +14,6 @@ updates:
     directories:
       - /
       - /tools/sbom
-    open-pull-requests-limit: 1
     patterns:
       - "*"
     multi-ecosystem-group: weekly-maintenance
@@ -28,7 +28,6 @@ updates:
   # GitHub Actions used by the release and CI workflows.
   - package-ecosystem: github-actions
     directory: /
-    open-pull-requests-limit: 1
     patterns:
       - "*"
     multi-ecosystem-group: weekly-maintenance
