@@ -1,13 +1,19 @@
 // Generated from observer.mts by npm run core:build. Do not edit directly.
 import { normalizeExecution } from "../../../domain/execution.mjs";
 import { hashJson } from "../../../domain/hashing.mjs";
-import { HYPERLIQUID_MAINNET_CHAIN_REF, hyperliquidTerminalDisposition, normalizeHyperliquidSpotIocExecution } from "../../../domain/hyperliquid.mjs";
+import { HYPERLIQUID_MAINNET_CHAIN_REF, HYPERLIQUID_TESTNET_CHAIN_REF, HYPERLIQUID_PERP_IOC_PROFILE, HYPERLIQUID_OUTCOME_IOC_PROFILE, HYPERLIQUID_SPOT_IOC_PROFILE, HYPERLIQUID_PERP_IOC_ACTION, HYPERLIQUID_OUTCOME_IOC_ACTION, HYPERLIQUID_SPOT_IOC_ACTION, hyperliquidIocCoin, hyperliquidTerminalDisposition, normalizeHyperliquidIocExecution, normalizeHyperliquidIocOrder } from "../../../domain/hyperliquid.mjs";
 const CONSERVATIVE_FILL_PAGE_LIMIT = 500;
 const MAX_FILL_PAGES = 100;
 const ORDER_TIMESTAMP_SKEW_MS = 6e4;
-async function observeHyperliquidSpotIoc({ txHash, order, nonce, user, infoUrl = "https://api.hyperliquid.xyz/info", fetcher = fetch, now = () => Date.now(), signal, metrics }) {
-  const status = await postInfo(infoUrl, { type: "orderStatus", user, oid: order.clientOrderId }, "order_status", fetcher, signal, metrics);
-  const endpointHash = hashJson(infoUrl);
+async function observeHyperliquidSpotIoc({ txHash, order: authorizedOrder, nonce, user, profile: requestedProfile, chainRef: requestedChainRef, infoUrl, fetcher = fetch, now = () => Date.now(), signal, metrics }) {
+  const profile = requestedProfile ?? ("marketKind" in authorizedOrder && authorizedOrder.marketKind === "outcome" ? HYPERLIQUID_OUTCOME_IOC_PROFILE : "marketKind" in authorizedOrder && authorizedOrder.marketKind === "perp" ? HYPERLIQUID_PERP_IOC_PROFILE : HYPERLIQUID_SPOT_IOC_PROFILE);
+  const expectedChainRef = profile === HYPERLIQUID_OUTCOME_IOC_PROFILE ? HYPERLIQUID_TESTNET_CHAIN_REF : HYPERLIQUID_MAINNET_CHAIN_REF;
+  const chainRef = requestedChainRef ?? expectedChainRef;
+  if (chainRef !== expectedChainRef) throw new TypeError("Hyperliquid profile and network reference do not match");
+  const order = normalizeHyperliquidIocOrder(authorizedOrder, profile);
+  const resolvedInfoUrl = profile === HYPERLIQUID_OUTCOME_IOC_PROFILE ? "https://api.hyperliquid-testnet.xyz/info" : infoUrl ?? "https://api.hyperliquid.xyz/info";
+  const status = await postInfo(resolvedInfoUrl, { type: "orderStatus", user, oid: order.clientOrderId }, "order_status", fetcher, signal, metrics);
+  const endpointHash = hashJson(resolvedInfoUrl);
   const baseEvidence = (observedAtMillis, fills = null) => ({
     schema: "priorseal.hyperliquid-info-observation.v1",
     endpointHash,
@@ -21,41 +27,41 @@ async function observeHyperliquidSpotIoc({ txHash, order, nonce, user, infoUrl =
     fillsComplete: fills?.complete ?? false,
     observedAtMillis
   });
-  if (status.value.status === "unknownOid") return pending(txHash, user, order, nonce, now, baseEvidence(now()));
+  if (status.value.status === "unknownOid") return pending(txHash, user, order, nonce, profile, chainRef, now, baseEvidence(now()));
   const result = status.value.order;
   const rawOrder = result?.order;
   const disposition = hyperliquidTerminalDisposition(result?.status);
-  if (!result || !rawOrder || !disposition) return pending(txHash, user, order, nonce, now, baseEvidence(now()));
+  if (!result || !rawOrder || !disposition) return pending(txHash, user, order, nonce, profile, chainRef, now, baseEvidence(now()));
   const statusTimestamp = positiveTimestamp(result.statusTimestamp, "statusTimestamp");
   const orderTimestamp = positiveTimestamp(rawOrder.timestamp, "order.timestamp");
   const orderId = uintString(rawOrder.oid, "order.oid");
-  if (!matchesAuthorizedOrder(rawOrder, order, nonce, orderTimestamp)) return terminalMismatch(txHash, user, order, nonce, statusTimestamp, now, baseEvidence(now()));
+  if (!matchesAuthorizedOrder(rawOrder, order, nonce, orderTimestamp)) return terminalMismatch(txHash, user, order, nonce, profile, chainRef, statusTimestamp, now, baseEvidence(now()));
   const windowStart = Math.max(0, Math.min(Number(nonce), orderTimestamp) - ORDER_TIMESTAMP_SKEW_MS);
   const windowEnd = Math.max(orderTimestamp, statusTimestamp);
-  const collection = await collectFills({ infoUrl, user, orderId, order, windowStart, windowEnd, fetcher, signal, metrics });
+  const collection = await collectFills({ infoUrl: resolvedInfoUrl, user, orderId, order, windowStart, windowEnd, fetcher, signal, metrics });
   const evidence = baseEvidence(now(), collection);
-  if (!collection.complete) return pending(txHash, user, order, nonce, now, evidence);
+  if (!collection.complete) return pending(txHash, user, order, nonce, profile, chainRef, now, evidence);
   const filledSize = sumDecimals(collection.fills.map((fill) => fill.sz));
   const aggregate = weightedAverage(collection.fills);
   const fee = collection.fills.length ? sumDecimals(collection.fills.map((fill) => fill.fee)) : null;
-  if (disposition === "FILLED" && compareDecimal(filledSize, order.size) < 0) return pending(txHash, user, order, nonce, now, evidence);
-  if (disposition === "FILLED" && filledSize !== order.size) return terminalMismatch(txHash, user, order, nonce, statusTimestamp, now, evidence);
-  if (disposition === "REJECTED" && compareDecimal(filledSize, "0") !== 0) return terminalMismatch(txHash, user, order, nonce, statusTimestamp, now, evidence);
-  if (aggregate && !priceWithinLimit(aggregate, order)) return terminalMismatch(txHash, user, order, nonce, statusTimestamp, now, evidence);
-  const canonical = normalizeHyperliquidSpotIocExecution({ ...order, orderId, orderStatus: result.status, filledSize, averagePrice: aggregate?.display ?? null, fee, statusTimestamp });
+  if (disposition === "FILLED" && compareDecimal(filledSize, order.size) < 0) return pending(txHash, user, order, nonce, profile, chainRef, now, evidence);
+  if (disposition === "FILLED" && filledSize !== order.size) return terminalMismatch(txHash, user, order, nonce, profile, chainRef, statusTimestamp, now, evidence);
+  if (disposition === "REJECTED" && compareDecimal(filledSize, "0") !== 0) return terminalMismatch(txHash, user, order, nonce, profile, chainRef, statusTimestamp, now, evidence);
+  if (aggregate && !priceWithinLimit(aggregate, order)) return terminalMismatch(txHash, user, order, nonce, profile, chainRef, statusTimestamp, now, evidence);
+  const canonical = normalizeHyperliquidIocExecution({ ...order, orderId, orderStatus: result.status, filledSize, averagePrice: aggregate?.display ?? null, fee, statusTimestamp }, profile);
   const filled = compareDecimal(canonical.filledSize, "0") > 0;
   const observation = normalizeExecution({
     chainId: 0,
-    chainRef: HYPERLIQUID_MAINNET_CHAIN_REF,
+    chainRef,
     txHash,
     status: filled ? "CONFIRMED" : "REVERTED",
     executedAt: Math.floor(canonical.statusTimestamp / 1e3),
     observedAt: Math.floor(now() / 1e3),
-    action: "HYPERLIQUID_SPOT_IOC_ORDER",
+    action: profileAction(profile),
     nonce,
     sender: user,
     recipient: user,
-    asset: `hyperliquid:mainnet/spot:${order.assetId}`,
+    asset: hyperliquidAssetRef(chainRef, order),
     amount: "0",
     hyperliquidOrder: canonical,
     hyperliquidInfoObservation: evidence,
@@ -99,12 +105,12 @@ function parseRelevantFill(value, order, orderId, windowStart, windowEnd) {
   const input = value;
   const time = fillTimestamp(input);
   if (time < windowStart || time > windowEnd || uintString(input.oid, "fill.oid") !== orderId) throw new TypeError("Hyperliquid fill falls outside its observed order window");
-  if (input.coin !== `@${order.assetId - 1e4}` || input.side !== (order.isBuy ? "B" : "A")) throw new TypeError("Hyperliquid fill does not match the authorized market or side");
+  if (input.coin !== hyperliquidIocCoin(order) || input.side !== (order.isBuy ? "B" : "A")) throw new TypeError("Hyperliquid fill does not match the authorized market or side");
   return { oid: orderId, px: decimal(input.px, "fill.px"), sz: positiveDecimal(input.sz, "fill.sz"), fee: decimal(input.fee, "fill.fee"), time, coin: input.coin, side: input.side, tid: uintString(input.tid, "fill.tid") };
 }
 function matchesAuthorizedOrder(rawOrder, order, nonce, orderTimestamp) {
   const nonceMillis = Number(nonce);
-  return rawOrder.coin === `@${order.assetId - 1e4}` && rawOrder.side === (order.isBuy ? "B" : "A") && decimal(rawOrder.limitPx, "order.limitPx") === order.limitPrice && decimal(rawOrder.origSz, "order.origSz") === order.size && rawOrder.reduceOnly === false && rawOrder.tif === "Ioc" && String(rawOrder.cloid ?? "").toLowerCase() === order.clientOrderId && orderTimestamp >= nonceMillis - ORDER_TIMESTAMP_SKEW_MS && orderTimestamp <= order.expiresAfter;
+  return rawOrder.coin === hyperliquidIocCoin(order) && rawOrder.side === (order.isBuy ? "B" : "A") && decimal(rawOrder.limitPx, "order.limitPx") === order.limitPrice && decimal(rawOrder.origSz, "order.origSz") === order.size && rawOrder.reduceOnly === false && rawOrder.tif === "Ioc" && String(rawOrder.cloid ?? "").toLowerCase() === order.clientOrderId && orderTimestamp >= nonceMillis - ORDER_TIMESTAMP_SKEW_MS && orderTimestamp <= order.expiresAfter;
 }
 async function postInfo(infoUrl, body, operation, fetcher, signal, metrics) {
   const started = Date.now();
@@ -121,11 +127,17 @@ async function postInfo(infoUrl, body, operation, fetcher, signal, metrics) {
     throw error;
   }
 }
-function terminalMismatch(txHash, user, order, nonce, statusTimestamp, now, hyperliquidInfoObservation) {
-  return normalizeExecution({ chainId: 0, chainRef: HYPERLIQUID_MAINNET_CHAIN_REF, txHash, status: "REVERTED", executedAt: Math.floor(statusTimestamp / 1e3), observedAt: Math.floor(now() / 1e3), action: "HYPERLIQUID_SPOT_IOC_ORDER", nonce, sender: user, recipient: user, asset: `hyperliquid:mainnet/spot:${order.assetId}`, amount: "0", hyperliquidInfoObservation, executionDataAvailable: false, observationSource: "hyperliquid-info:orderStatus+userFillsByTime:paginated", finalityState: "CONFIRMED", confirmations: 1 });
+function terminalMismatch(txHash, user, order, nonce, profile, chainRef, statusTimestamp, now, hyperliquidInfoObservation) {
+  return normalizeExecution({ chainId: 0, chainRef, txHash, status: "REVERTED", executedAt: Math.floor(statusTimestamp / 1e3), observedAt: Math.floor(now() / 1e3), action: profileAction(profile), nonce, sender: user, recipient: user, asset: hyperliquidAssetRef(chainRef, order), amount: "0", hyperliquidInfoObservation, executionDataAvailable: false, observationSource: "hyperliquid-info:orderStatus+userFillsByTime:paginated", finalityState: "CONFIRMED", confirmations: 1 });
 }
-function pending(txHash, user, order, nonce, now, hyperliquidInfoObservation) {
-  return normalizeExecution({ chainId: 0, chainRef: HYPERLIQUID_MAINNET_CHAIN_REF, txHash, status: "PENDING", observedAt: Math.floor(now() / 1e3), action: "HYPERLIQUID_SPOT_IOC_ORDER", nonce, sender: user, recipient: user, asset: `hyperliquid:mainnet/spot:${order.assetId}`, amount: "0", hyperliquidInfoObservation, executionDataAvailable: false, observationSource: "hyperliquid-info:orderStatus+userFillsByTime:paginated", finalityState: "PENDING", confirmations: 0 });
+function pending(txHash, user, order, nonce, profile, chainRef, now, hyperliquidInfoObservation) {
+  return normalizeExecution({ chainId: 0, chainRef, txHash, status: "PENDING", observedAt: Math.floor(now() / 1e3), action: profileAction(profile), nonce, sender: user, recipient: user, asset: hyperliquidAssetRef(chainRef, order), amount: "0", hyperliquidInfoObservation, executionDataAvailable: false, observationSource: "hyperliquid-info:orderStatus+userFillsByTime:paginated", finalityState: "PENDING", confirmations: 0 });
+}
+function profileAction(profile) {
+  return profile === HYPERLIQUID_PERP_IOC_PROFILE ? HYPERLIQUID_PERP_IOC_ACTION : profile === HYPERLIQUID_OUTCOME_IOC_PROFILE ? HYPERLIQUID_OUTCOME_IOC_ACTION : HYPERLIQUID_SPOT_IOC_ACTION;
+}
+function hyperliquidAssetRef(chainRef, order) {
+  return `${chainRef}/${"marketKind" in order ? order.marketKind : "spot"}:${order.assetId}`;
 }
 function fillTimestamp(value) {
   if (!value || typeof value !== "object" || !Number.isSafeInteger(value.time) || Number(value.time) <= 0) throw new TypeError("Hyperliquid fill timestamp is invalid");

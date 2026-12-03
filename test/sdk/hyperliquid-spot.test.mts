@@ -4,6 +4,9 @@ import { generateKeyPairSync } from 'node:crypto';
 import { privateKeyToAccount } from 'viem/accounts';
 import {
   buildHyperliquidBuilderFeeApproval,
+  buildHyperliquidIocSubmission,
+  buildHyperliquidOutcomeIocIntent,
+  buildHyperliquidPerpIocIntent,
   buildHyperliquidSpotIocBuilderFeeSubmission,
   buildHyperliquidSpotIocIntent,
   buildHyperliquidSpotIocSubmission,
@@ -15,6 +18,34 @@ import { authorizationTypedData, authorizeIntent, buildAuthorization, buildAutho
 import { signReceipt } from '../../src/domain/receipt.mjs';
 
 const account = `0x${'a'.repeat(40)}`;
+
+test('SDK binds both HIP-4 outcome sides to their testnet asset ids', () => {
+  for (const side of [0, 1] as const) {
+    const intent = buildHyperliquidOutcomeIocIntent({
+      intentId: `sdk-hip4-side-${side}`, account, amount: '1', outcomeId: 7, side, isBuy: side === 0,
+      limitPrice: '0.4', size: '2', clientOrderId: `0x${String(side + 1).repeat(32)}`,
+      nonce: '1700000000000', expiresAfter: 1_700_000_060_000, validUntil: 1_700_000_060,
+    });
+    const submission = buildHyperliquidIocSubmission(intent);
+    assert.equal(intent.chainRef, 'hyperliquid:testnet');
+    assert.equal(intent.hyperliquidOrder?.assetId, 100_000_070 + side);
+    assert.equal(submission.action.orders[0].a, 100_000_070 + side);
+  }
+});
+
+test('SDK binds HIP-3 DEX and market indexes to the builder-deployed perp asset id', () => {
+  const input = {
+    intentId: 'sdk-hip3-index-binding', account, amount: '1', assetId: 110_005, coin: 'test:ABC', dex: 'test',
+    dexIndex: 1, marketIndex: 5, isBuy: true, limitPrice: '100', size: '2', clientOrderId: `0x${'2'.repeat(32)}`,
+    nonce: '1700000000000', expiresAfter: 1_700_000_060_000, validUntil: 1_700_000_060,
+  };
+  const intent = buildHyperliquidPerpIocIntent(input);
+  assert.equal(intent.hyperliquidOrder?.assetId, 110_005);
+  assert.equal(buildHyperliquidIocSubmission(intent).action.orders[0].a, 110_005);
+  assert.throws(() => buildHyperliquidPerpIocIntent({ ...input, assetId: 110_006 }), /assetId must match/);
+  assert.throws(() => buildHyperliquidPerpIocIntent({ ...input, marketIndex: 6 }), /assetId must match/);
+  assert.throws(() => buildHyperliquidPerpIocIntent({ ...input, marketIndex: undefined }), /requires dexIndex and marketIndex/);
+});
 
 test('SDK builds a canonical Hyperliquid spot IOC intent without exchange credentials', () => {
   const intent = buildHyperliquidSpotIocIntent({

@@ -48,6 +48,8 @@ export function createHyperliquidExecutionAdapter(options: {
 				order: request.hyperliquidOrder,
 				nonce: request.hyperliquidNonce,
 				user: request.hyperliquidUser,
+				profile: request.hyperliquidProfile,
+				chainRef: request.hyperliquidChainRef,
 				infoUrl: options.infoUrl,
 				signal: request.signal,
 				metrics: options.metrics ?? null,
