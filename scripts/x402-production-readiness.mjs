@@ -30,8 +30,9 @@ async function runX402ProductionReadiness(environment = process.env, log = conso
     if (remoteChallenge.headers.has("payment-response")) throw new TypeError("Unpaid production x402 probe unexpectedly returned PAYMENT-RESPONSE");
     const encodedHeader = remoteChallenge.headers.get("payment-required");
     if (!encodedHeader) throw new TypeError("Production x402 payment challenge is missing PAYMENT-REQUIRED");
-    assertEquivalentChallenges(probe.localChallenge.response, remoteChallenge.body, probe.route, probe.probeResourceUrl);
-    assertEquivalentChallenges(decodeBase64Json(encodedHeader, "PAYMENT-REQUIRED"), remoteChallenge.body, probe.route, probe.probeResourceUrl);
+    const headerChallenge = decodeBase64Json(encodedHeader, "PAYMENT-REQUIRED");
+    assertEquivalentChallenges(probe.localChallenge.response, headerChallenge, probe.route, probe.probeResourceUrl);
+    assertCompactChallengeBody(remoteChallenge.body, headerChallenge);
   }
   log(JSON.stringify({
     ready: true,
@@ -91,6 +92,11 @@ function assertEquivalentChallenges(expected, actual, route, resourceUrl) {
   const expectedAccepts = normalizedRequirements(expected.accepts);
   const actualAccepts = normalizedRequirements(actual.accepts);
   if (JSON.stringify(expectedAccepts) !== JSON.stringify(actualAccepts)) throw new TypeError("Production x402 challenge requirements differ from the configured facilitator quote");
+}
+function assertCompactChallengeBody(body, challenge) {
+  if (body.x402Version !== 2 || body.error !== challenge.error || Object.keys(body).length !== 2 || !Object.hasOwn(body, "x402Version") || !Object.hasOwn(body, "error")) {
+    throw new TypeError("Production x402 response body duplicates or conflicts with the PAYMENT-REQUIRED challenge");
+  }
 }
 function assertBazaarDiscovery(challenge, route, resourceUrl) {
   const resource = requireRecord(challenge.resource, "x402 Bazaar challenge resource is invalid");

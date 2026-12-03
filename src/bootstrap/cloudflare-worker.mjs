@@ -12,6 +12,7 @@ import { corsHeaders } from "../interfaces/http/cors-headers.mjs";
 import { versionPayload } from "../interfaces/http/http-metadata.mjs";
 import { AGENT8004_REGISTRATION, agentIntegrationManifest, openApiSpec } from "../interfaces/http/create-http-server.mjs";
 import { pruneExpiredIdempotencyRecords } from "../infrastructure/persistence/d1-store.mjs";
+import { handleMcpInitializedNotificationFastPath, isMcpInitializedNotificationCandidate } from "./cloudflare-mcp-notification-fast-path.mjs";
 const assertSchemaCapability = createSchemaCapabilityGuard();
 const SECURITY_HEADERS = Object.freeze({
   "content-security-policy": "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
@@ -185,6 +186,21 @@ var stdin_default = {
             "x-request-id": requestId(request)
           }
         }));
+      } catch (error) {
+        return unavailable(error);
+      }
+    }
+    if (isMcpInitializedNotificationCandidate(request)) {
+      try {
+        const runtimeEnvironment = cloudflareRuntimeEnvironment(environment);
+        const config = loadRuntimeConfig(runtimeEnvironment);
+        const response = await handleMcpInitializedNotificationFastPath(request, {
+          version: config.buildVersion,
+          corsOrigins: config.corsOrigins,
+          trustProxy: config.trustProxy,
+          rateLimiter: createCloudflareRateLimiter(environment.HTTP_RATE_LIMITER)
+        });
+        if (response) return withSecurityHeaders(response);
       } catch (error) {
         return unavailable(error);
       }

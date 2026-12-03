@@ -3,7 +3,7 @@ import { PriorSealError } from "../../../domain/errors.mjs";
 import { decodeBase58, isSolanaPublicKey, SOLANA_MAINNET_CAIP2 } from "../../../domain/solana.mjs";
 import { errorCode } from "../../../shared/error-code.mjs";
 const MAINNET_GENESIS_HASH = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
-async function observeSolana({ chainId, txHash, rpcUrls, confirmations = 0, finalityRequirement, expectedTransaction, signal, fetcher = fetch, metrics = null }) {
+async function observeSolana({ chainId, txHash, rpcUrls, workflow = "execution_observation", confirmations = 0, finalityRequirement, expectedTransaction, signal, fetcher = fetch, metrics = null }) {
   if (chainId !== 0 || expectedTransaction.network !== "mainnet-beta" || expectedTransaction.feePayer === "") throw new PriorSealError("INVALID_SOLANA_OBSERVATION", "Solana observer requires a mainnet-beta transaction intent");
   if (finalityRequirement === "RPC_FINALIZED") return pending(chainId, txHash, "RPC_FINALIZED is not enabled for this Solana profile");
   if (!Array.isArray(rpcUrls) || rpcUrls.length === 0) throw new PriorSealError("RPC_UNAVAILABLE", "No Solana RPC endpoint is configured");
@@ -11,7 +11,7 @@ async function observeSolana({ chainId, txHash, rpcUrls, confirmations = 0, fina
   let observedError;
   for (const [index, rpcUrl] of rpcUrls.entries()) {
     try {
-      const context = { chain: SOLANA_MAINNET_CAIP2, operation: "execution_observation", endpoint: String(index + 1) };
+      const context = { chain: SOLANA_MAINNET_CAIP2, operation: "execution_observation", workflow, endpoint: String(index + 1) };
       const genesisHash = await rpc(rpcUrl, "getGenesisHash", [], fetcher, signal, metrics, context);
       if (genesisHash !== MAINNET_GENESIS_HASH) throw new PriorSealError("SOLANA_CLUSTER_MISMATCH", "RPC endpoint is not connected to Solana mainnet-beta");
       const statusResult = asRecord(await rpc(rpcUrl, "getSignatureStatuses", [[txHash], { searchTransactionHistory: true }], fetcher, signal, metrics, context), "getSignatureStatuses result");

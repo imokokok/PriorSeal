@@ -82,6 +82,11 @@ test('background composition preserves key validation and protocol services with
     const http = await createPriorSealRuntime({ config, d1: fixture.database });
     assert.equal(typeof http.server.listen, 'function');
     assert.ok(http.baseObservationWorker?.runJob);
+    const mismatched = generateKeyPairSync('ed25519');
+    await assert.rejects(() => createPriorSealRuntime({
+      config: { ...config, publicKeyPem: mismatched.publicKey.export({ type: 'spki', format: 'pem' }) },
+      d1: fixture.database,
+    }));
     await assert.rejects(() => createPriorSealBackgroundRuntime({ config: { ...config, publicKeyPem: publicKeyPem }, d1: fixture.database }));
   } finally { fixture.sqlite.close(); }
 });

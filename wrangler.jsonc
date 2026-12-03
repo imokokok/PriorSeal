@@ -102,7 +102,7 @@
       }
     ]
   },
-  "triggers": { "crons": ["*/15 * * * *"] },
+  "triggers": { "crons": ["*/30 * * * *"] },
   "env": {
     "staging": {
       "assets": {
