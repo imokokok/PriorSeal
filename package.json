@@ -26,7 +26,6 @@
     "example:headless-market-state-pair": "npm run sdk:build && node examples/headless-market-state-pair-v1/verify.mjs",
     "example:monad-agent-safety-gate": "npm run sdk:build && npm run core:build:generators && node examples/monad-agent-safety-gate-v1/generate.mjs --verify",
     "verify:monad-agent-safety-gate": "npm run sdk:build && npm run core:build:generators && node examples/monad-agent-safety-gate-v1/generate.mjs --verify-only",
-    "monad:live-run": "npm run core:build:operations && node scripts/monad-agent-safety-gate-live-run.mjs",
     "monad:ping:prepare": "npm run core:build:operations && node scripts/monad-priorseal-ping.mjs prepare",
     "monad:ping:verify": "npm run core:build:operations && node scripts/monad-priorseal-ping.mjs verify",
     "example:web3-agent-kit-base-swap": "npm run sdk:build && node examples/web3-agent-kit-base-swap-v1/verify.reference.mjs",

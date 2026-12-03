@@ -56,7 +56,6 @@ const onDemandOperationSources = [
   "scripts/auto-rollback-cloudflare.mts",
   "scripts/erc4337-pilot-doctor.mts",
   "scripts/erc4337-eip7702-doctor.mts",
-  "scripts/monad-agent-safety-gate-live-run.mts",
   "scripts/monad-priorseal-ping.mts",
   "scripts/prepare-transparency-anchor.mts",
   "scripts/record-x402-refund.mts",
