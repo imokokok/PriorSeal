@@ -33,19 +33,15 @@ const LENDING_PROTOCOLS: readonly LendingProtocol[] = [
   { id: 'morpho-blue-hyperevm', chainId: 999, label: 'Morpho Blue · HyperEVM', ref: 'marketId' },
   { id: 'euler-v2-hyperevm', chainId: 999, label: 'Euler V2 · HyperEVM', ref: 'marketAddress' },
   { id: 'hyperlend-core-hyperevm', chainId: 999, label: 'HyperLend Core · HyperEVM' },
-  { id: 'aave-v3-monad', chainId: 143, label: 'Aave V3 · Monad' },
-  { id: 'morpho-blue-monad', chainId: 143, label: 'Morpho Blue · Monad', ref: 'marketId' },
-  { id: 'euler-v2-monad', chainId: 143, label: 'Euler V2 · Monad', ref: 'marketAddress' },
 ] as const
 const LENDING_CHAINS = [
-  [8453, 'Base'], [137, 'Polygon'], [42161, 'Arbitrum'], [56, 'BNB Chain'], [143, 'Monad'], [999, 'HyperEVM'],
+  [8453, 'Base'], [137, 'Polygon'], [42161, 'Arbitrum'], [56, 'BNB Chain'], [999, 'HyperEVM'],
 ] as const
 const LENDING_ASSET_SUGGESTIONS: Record<number, string[]> = {
   8453: ['WETH', 'cbETH', 'cbBTC', 'USDC', 'USDbC', 'USDT', 'wstETH', 'weETH', 'EURC'],
   137: ['WETH', 'WBTC', 'WMATIC', 'USDC', 'USDT', 'DAI'],
   42161: ['WETH', 'WBTC', 'ARB', 'USDC', 'USDT', 'DAI', 'wstETH', 'weETH'],
   56: ['BNB', 'WBNB', 'BTCB', 'ETH', 'USDC', 'USDT', 'DAI'],
-  143: ['WMON', 'WETH', 'USDC', 'USDT0', 'USDE', 'CBBTC', 'WSTETH', 'WEETH'],
   999: ['WHYPE', 'USDC', 'USDT0', 'UBTC', 'UETH', 'WSTHYPE', 'KHYPE'],
 }
 
@@ -63,7 +59,6 @@ const DEX_ROUTES = [
   ['base-pancakeswap-v3-usdc-usdt', 'Base · PancakeSwap · USDC / USDT'],
   ['bnb-pancakeswap-v3-usdt-usdc', 'BNB Chain · PancakeSwap · USDT / USDC'],
   ['bnb-pancakeswap-v3-usdt-wbnb', 'BNB Chain · PancakeSwap · USDT / WBNB'],
-  ['monad-wmon-usdc', 'Monad · Uniswap · WMON / USDC'],
   ['hyperevm-hyperswap-v3-whype-usdc-500', 'HyperEVM · HyperSwap · WHYPE / USDC · 0.05%'],
   ['solana-jupiter-sol-usdc', 'Solana · Jupiter · SOL / USDC'],
 ] as const
@@ -71,7 +66,6 @@ const PERP_VENUES = [
   { id: 'hyperliquid-perps-mainnet', label: 'Hyperliquid · Mainnet', margin: 'USDC', assets: ['BTC', 'ETH'] },
   { id: 'synthetix-perps-v3-base', label: 'Synthetix · Base', margin: 'USDC', assets: ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'PEPE'] },
   { id: 'aster-perps-bnb-mainnet', label: 'Aster · BNB Chain', margin: 'USDT', assets: ['BTC', 'ETH'] },
-  { id: 'perpl-perps-monad-mainnet', label: 'Perpl · Monad', margin: 'AUSD', assets: ['BTC', 'ETH', 'SOL', 'MON'] },
 ] as const
 const DEX_ASSETS: Record<(typeof DEX_ROUTES)[number][0], [string, string]> = {
   'base-aerodrome-slipstream-weth-usdc-cl100': ['WETH', 'USDC'],
@@ -81,7 +75,6 @@ const DEX_ASSETS: Record<(typeof DEX_ROUTES)[number][0], [string, string]> = {
   'base-pancakeswap-v3-usdc-usdt': ['USDC', 'USDT'],
   'bnb-pancakeswap-v3-usdt-usdc': ['USDT', 'USDC'],
   'bnb-pancakeswap-v3-usdt-wbnb': ['USDT', 'WBNB'],
-  'monad-wmon-usdc': ['WMON', 'USDC'],
   'hyperevm-hyperswap-v3-whype-usdc-500': ['WHYPE', 'USDC'],
   'solana-jupiter-sol-usdc': ['SOL', 'USDC'],
 }
@@ -409,7 +402,7 @@ export function TelegramScenarioMiniAppPage() {
                       setProtocolId(nextProtocol.id)
                       setAction(nextProtocol.supplyOnly ? 'supply' : 'borrow')
                       setIncludeAccountRead(false)
-                      setCollateralSymbol(nextChain === 999 ? 'WHYPE' : nextChain === 143 ? 'WMON' : nextChain === 56 ? 'BNB' : 'WETH')
+                      setCollateralSymbol(nextChain === 999 ? 'WHYPE' : nextChain === 56 ? 'BNB' : 'WETH')
                       setLoanSymbol('USDC')
                     }}
                   >
@@ -423,7 +416,7 @@ export function TelegramScenarioMiniAppPage() {
                     setProtocolId(next.id)
                     setAction(next.supplyOnly ? 'supply' : 'borrow')
                     setIncludeAccountRead(false)
-                    setCollateralSymbol(next.chainId === 999 ? 'WHYPE' : next.chainId === 143 ? 'WMON' : next.chainId === 56 ? 'BNB' : 'WETH')
+                    setCollateralSymbol(next.chainId === 999 ? 'WHYPE' : next.chainId === 56 ? 'BNB' : 'WETH')
                     setLoanSymbol('USDC')
                   }}>
                     {protocolsForChain.map((protocol) => <option value={protocol.id} key={protocol.id}>{protocol.label}</option>)}

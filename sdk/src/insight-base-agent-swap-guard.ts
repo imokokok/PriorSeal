@@ -1,6 +1,6 @@
 /**
- * Bind Insight's agent swap guard (reviewed EVM profiles on Base 8453,
- * BNB 56 and Monad 143) to two ordered PriorSeal exact-call intents. An
+ * Bind Insight's agent swap guard (reviewed EVM profiles on Base 8453 and
+ * BNB 56) to two ordered PriorSeal exact-call intents. An
  * ERC-20 approval is intentionally not batched with the swap: each call gets
  * its own authorization and evidence, with adjacent nonces. The EIP-712
  * signing domain stays fixed (chainId: 1, matching Insight); the reviewed
@@ -21,9 +21,10 @@ export const INSIGHT_BASE_AGENT_SWAP_GUARD_SCHEMA = 'insight.base-agent-swap-gua
 /** Legacy Base-only asset prefix, kept for backward compatibility. */
 export const BASE_AGENT_SWAP_GUARD_INTENT_ASSET_PREFIX = 'eip155:8453/erc20:' as const
 /** Reviewed chains whose swap decisions this guard can bind (mirrors Insight's SUPPORTED_CHAIN_IDS). */
-export const BASE_AGENT_SWAP_GUARD_CHAIN_IDS = [8453, 56, 143] as const
+export const BASE_AGENT_SWAP_GUARD_CHAIN_IDS = [8453, 56] as const
 export type InsightBaseAgentSwapGuardChainId = (typeof BASE_AGENT_SWAP_GUARD_CHAIN_IDS)[number]
 const SUPPORTED_CHAIN_IDS: ReadonlySet<number> = new Set(BASE_AGENT_SWAP_GUARD_CHAIN_IDS)
+const VERIFIABLE_CHAIN_IDS: ReadonlySet<number> = new Set([...BASE_AGENT_SWAP_GUARD_CHAIN_IDS, 143])
 
 const DOMAIN = { name: 'Insight Base Agent Swap Guard', version: '1', chainId: 1 } as const
 const TYPES = {
@@ -46,15 +47,16 @@ const UINT = /^(?:0|[1-9][0-9]*)$/
 const MAX_VALID_FOR_SECONDS = 120
 const LABEL = 'Insight Base Agent Swap Guard attester'
 /** Reviewed profile → its pinned chain, mirroring Insight's GUARD_PROFILE_SPECS. */
-const SUPPORTED_PROFILE_CHAINS: Readonly<Record<string, number>> = {
+const VERIFIABLE_PROFILE_CHAINS: Readonly<Record<string, number>> = {
   'base-aerodrome-slipstream-weth-usdc-cl100': 8453,
   'base-aerodrome-slipstream-usdc-usdt-cl1': 8453,
   'base-pancakeswap-v3-usdc-usdt-100': 8453,
   'bnb-pancakeswap-v3-usdt-usdc-100': 56,
   'bnb-pancakeswap-v3-usdt-wbnb-100': 56,
+  // Retained only so previously signed decisions remain independently verifiable.
   'monad-pancakeswap-v3-wmon-usdc-500': 143,
 }
-const SUPPORTED_PROFILE_IDS = new Set(Object.keys(SUPPORTED_PROFILE_CHAINS))
+const VERIFIABLE_PROFILE_IDS = new Set(Object.keys(VERIFIABLE_PROFILE_CHAINS))
 
 export type InsightBaseAgentSwapGuardDecision = {
   schema: typeof INSIGHT_BASE_AGENT_SWAP_GUARD_SCHEMA
@@ -215,9 +217,9 @@ function callsAreBound(decision: InsightBaseAgentSwapGuardDecision): boolean {
   const binding = guard.binding
   const calls = guard.transactionsToSign
   return Boolean(
-    guard.schema === 'insight.base-agent-swap-guard.v1' && guard.verdict === 'ALLOW' && typeof guard.scope?.chainId === 'number' && SUPPORTED_CHAIN_IDS.has(guard.scope.chainId) && SUPPORTED_PROFILE_IDS.has(guard.scope?.profileId as string) &&
+    guard.schema === 'insight.base-agent-swap-guard.v1' && guard.verdict === 'ALLOW' && typeof guard.scope?.chainId === 'number' && VERIFIABLE_CHAIN_IDS.has(guard.scope.chainId) && VERIFIABLE_PROFILE_IDS.has(guard.scope?.profileId as string) &&
     Number.isSafeInteger(guard.validUntil) && guard.validUntil !== null && guard.market && binding && calls &&
-    binding.chainId === guard.scope.chainId && SUPPORTED_PROFILE_CHAINS[guard.scope?.profileId as string] === guard.scope.chainId && sameAddress(calls.approval.to, binding.approval.token) && calls.approval.value === '0x0' &&
+    binding.chainId === guard.scope.chainId && VERIFIABLE_PROFILE_CHAINS[guard.scope?.profileId as string] === guard.scope.chainId && sameAddress(calls.approval.to, binding.approval.token) && calls.approval.value === '0x0' &&
     sameHash(keccak256(calls.approval.data), binding.approval.calldataHash) &&
     sameAddress(calls.swap.to, binding.swap.to) && sameAddress(binding.approval.spender, calls.swap.to) && calls.swap.value === '0x0' &&
     sameHash(keccak256(calls.swap.data), binding.swap.calldataHash) &&
@@ -247,7 +249,7 @@ export async function verifyInsightBaseAgentSwapGuardDecision(value: unknown, op
     const data = attestation.data
     const expectedHash = guardDecisionHash(guard)
     if (!expectedHash || !callsAreBound(decision) || !sameHash(expectedHash, guard.decisionHash) || !sameHash(expectedHash, decision.decisionHash) || !sameHash(expectedHash, data.decisionHash) || !sameHash(data.approvalCalldataHash, guard.binding!.approval.calldataHash) || !sameHash(data.swapCalldataHash, guard.binding!.swap.calldataHash) || !sameAddress(data.recipient, guard.binding!.recipient)) return { ...empty, reason: 'CALL_BINDING_MISMATCH', decisionHash: expectedHash, attester: attestation.attester, issuedAt: data?.issuedAt ?? null, validUntil: data?.validUntil ?? null }
-    if (!HEX32.test(attestation.uid) || !ADDRESS.test(attestation.attester) || attestation.type !== 'BaseAgentSwapGuardDecision' || attestation.schemaVersion !== 1 || attestation.attesterLabel !== LABEL || !SIGNATURE.test(attestation.signature) || !HEX32.test(data.decisionHash) || !HEX32.test(data.approvalCalldataHash) || !HEX32.test(data.swapCalldataHash) || !ADDRESS.test(data.recipient) || !SUPPORTED_CHAIN_IDS.has(data.chainId) || data.verdict !== 0 || data.schemaVersion !== 1 || !Number.isSafeInteger(data.issuedAt) || !Number.isSafeInteger(data.validUntil) || data.issuedAt < 0 || data.validUntil <= data.issuedAt || data.validUntil !== guard.validUntil || attestation.validForSeconds !== data.validUntil - data.issuedAt || attestation.validForSeconds < 1 || attestation.validForSeconds > MAX_VALID_FOR_SECONDS || attestation.signedAt !== new Date(data.issuedAt * 1000).toISOString() || canonicalJson(attestation.eip712) !== canonicalJson({ domain: DOMAIN, types: TYPES, primaryType: 'BaseAgentSwapGuardDecision' })) return { ...empty, reason: 'MALFORMED', decisionHash: expectedHash, attester: attestation.attester, issuedAt: data.issuedAt, validUntil: data.validUntil }
+    if (!HEX32.test(attestation.uid) || !ADDRESS.test(attestation.attester) || attestation.type !== 'BaseAgentSwapGuardDecision' || attestation.schemaVersion !== 1 || attestation.attesterLabel !== LABEL || !SIGNATURE.test(attestation.signature) || !HEX32.test(data.decisionHash) || !HEX32.test(data.approvalCalldataHash) || !HEX32.test(data.swapCalldataHash) || !ADDRESS.test(data.recipient) || !VERIFIABLE_CHAIN_IDS.has(data.chainId) || data.verdict !== 0 || data.schemaVersion !== 1 || !Number.isSafeInteger(data.issuedAt) || !Number.isSafeInteger(data.validUntil) || data.issuedAt < 0 || data.validUntil <= data.issuedAt || data.validUntil !== guard.validUntil || attestation.validForSeconds !== data.validUntil - data.issuedAt || attestation.validForSeconds < 1 || attestation.validForSeconds > MAX_VALID_FOR_SECONDS || attestation.signedAt !== new Date(data.issuedAt * 1000).toISOString() || canonicalJson(attestation.eip712) !== canonicalJson({ domain: DOMAIN, types: TYPES, primaryType: 'BaseAgentSwapGuardDecision' })) return { ...empty, reason: 'MALFORMED', decisionHash: expectedHash, attester: attestation.attester, issuedAt: data.issuedAt, validUntil: data.validUntil }
     const args = typedData(data)
     if (!sameHash(hashTypedData(args), attestation.uid)) return { ...empty, reason: 'UID_MISMATCH', decisionHash: expectedHash, attester: attestation.attester, issuedAt: data.issuedAt, validUntil: data.validUntil }
     const signatureValid = await verifyTypedData({ ...args, address: attestation.attester as `0x${string}`, signature: attestation.signature })
@@ -282,6 +284,7 @@ function scopeIntent(intent: Intent, decision: InsightBaseAgentSwapGuardDecision
 export async function buildBaseAgentSwapGuardBoundIntents(input: { approval: ExactCallIntentInput; swap: ExactCallIntentInput }, decisionValue: unknown, options: BaseAgentSwapGuardVerificationOptions = {}): Promise<BaseAgentSwapGuardBoundIntents> {
   const decision = asDecision(structuredClone(decisionValue))
   if (!decision) throw new TypeError('BASE_AGENT_SWAP_GUARD_MALFORMED')
+  if (!SUPPORTED_CHAIN_IDS.has(decision.guard.scope.chainId)) throw new TypeError('BASE_AGENT_SWAP_GUARD_CHAIN_NOT_SUPPORTED_FOR_NEW_INTENTS')
   const now = options.now ?? Math.floor(Date.now() / 1000)
   const verification = await verifyInsightBaseAgentSwapGuardDecision(decision, { ...options, now })
   if (!verification.valid || !decision.attestation || decision.guard.verdict !== 'ALLOW') throw new TypeError(`BASE_AGENT_SWAP_GUARD_BLOCKED:${verification.reason}`)
@@ -332,7 +335,7 @@ export async function verifyBaseAgentSwapGuardReceiptBundle(input: { approvalRec
 /**
  * Neutral public names for the multichain Agent Swap Guard. The Base-prefixed
  * exports above remain stable wire-compatible aliases for existing consumers;
- * these names reflect that the same verifier accepts Base, BNB and Monad.
+ * these names reflect that the same verifier accepts Base and BNB.
  */
 export const AGENT_SWAP_GUARD_CHAIN_IDS = BASE_AGENT_SWAP_GUARD_CHAIN_IDS
 export type AgentSwapGuardChainId = InsightBaseAgentSwapGuardChainId

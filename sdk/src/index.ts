@@ -288,21 +288,6 @@ export type {
   SettlementVerificationWithIndependentReread,
 } from "./settlement-independent-reread.js";
 export {
-  INSIGHT_MONAD_LENDING_GUARD_NAMESPACE,
-  INSIGHT_MONAD_LENDING_GUARD_SCHEMA,
-  MONAD_LENDING_GUARD_INTENT_ASSET_PREFIX,
-  monadLendingGuardCommitment,
-  monadLendingGuardIntentAsset,
-  buildMonadLendingGuardBoundIntent,
-  verifyMonadLendingGuardAuthorizationBinding,
-  verifyMonadLendingGuardReceiptBundle,
-  verifyInsightMonadLendingGuardDecision,
-} from "./insight-monad-lending-guard.js";
-export type {
-  InsightMonadLendingGuardDecision,
-  InsightMonadLendingGuardVerification,
-} from "./insight-monad-lending-guard.js";
-export {
   HYPEREVM_CHAIN_ID,
   HYPERLEND_CORE_POOL,
   HYPEREVM_LENDING_GUARD_INTENT_ASSET_PREFIX,

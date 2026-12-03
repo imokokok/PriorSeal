@@ -5,7 +5,6 @@ const SUPPORTED_CHAINS = Object.freeze({
   10: { name: "OP Mainnet", rpcEnv: "PRIORSEAL_RPC_OP_MAINNET" },
   56: { name: "BNB Smart Chain", rpcEnv: "PRIORSEAL_RPC_BNB" },
   137: { name: "Polygon PoS", rpcEnv: "PRIORSEAL_RPC_POLYGON" },
-  143: { name: "Monad", rpcEnv: "PRIORSEAL_RPC_MONAD" },
   196: { name: "X Layer", rpcEnv: "PRIORSEAL_RPC_X_LAYER" },
   999: { name: "HyperEVM", rpcEnv: "PRIORSEAL_RPC_HYPEREVM" },
   1329: { name: "Sei", rpcEnv: "PRIORSEAL_RPC_SEI" },

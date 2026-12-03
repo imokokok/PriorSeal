@@ -286,14 +286,14 @@ function parseScenarioCommand(command: BotCommand, raw: string): { scenario: Tel
 function scenarioInputSummary(scenario: string, request: Record<string, unknown>, locale: 'en' | 'zh', accountReadRequested = false): string {
   const input = isRecord(request.input) ? request.input : {}
   if (scenario === 'base_lending') {
-    const chains: Record<string, string> = { '56': 'BNB Chain', '137': 'Polygon', '143': 'Monad', '999': 'HyperEVM', '42161': 'Arbitrum', '8453': 'Base' }
+    const chains: Record<string, string> = { '56': 'BNB Chain', '137': 'Polygon', '999': 'HyperEVM', '42161': 'Arbitrum', '8453': 'Base' }
     const protocols: Record<string, string> = {
       'aave-v3-base': 'Aave V3', 'morpho-blue-base': 'Morpho Blue', 'compound-v3-base': 'Compound V3', 'moonwell-base': 'Moonwell',
       'aave-v3-polygon': 'Aave V3', 'morpho-blue-polygon': 'Morpho Blue', 'aave-v3-arbitrum': 'Aave V3', 'compound-v3-arbitrum': 'Compound V3',
       'morpho-blue-arbitrum': 'Morpho Blue', 'euler-v2-arbitrum': 'Euler V2', 'dolomite-arbitrum': 'Dolomite', 'fluid-vault-t1-arbitrum': 'Fluid T1',
       'aave-v3-bnb': 'Aave V3', 'venus-core-bnb': 'Venus Core', 'lista-moolah-bnb': 'Lista Moolah', 'euler-v2-base': 'Euler V2',
       'fluid-vault-t1-base': 'Fluid T1', 'morpho-blue-hyperevm': 'Morpho Blue', 'euler-v2-hyperevm': 'Euler V2',
-      'hyperlend-core-hyperevm': 'HyperLend Core', 'aave-v3-monad': 'Aave V3', 'morpho-blue-monad': 'Morpho Blue', 'euler-v2-monad': 'Euler V2',
+      'hyperlend-core-hyperevm': 'HyperLend Core',
     }
     const chain = chains[String(input.chainId)] ?? 'Unknown chain'
     const protocol = protocols[String(input.protocolId)] ?? 'Lending protocol'
@@ -321,7 +321,6 @@ function scenarioInputSummary(scenario: string, request: Record<string, unknown>
     'base-pancakeswap-v3-usdc-usdt': 'Base · PancakeSwap · USDC / USDT',
     'bnb-pancakeswap-v3-usdt-usdc': 'BNB Chain · PancakeSwap · USDT / USDC',
     'bnb-pancakeswap-v3-usdt-wbnb': 'BNB Chain · PancakeSwap · USDT / WBNB',
-    'monad-wmon-usdc': 'Monad · WMON / USDC',
     'hyperevm-hyperswap-v3-whype-usdc-500': 'HyperEVM · HyperSwap · WHYPE / USDC · 0.05%',
     'solana-jupiter-sol-usdc': 'Solana · Jupiter · SOL / USDC',
   }
