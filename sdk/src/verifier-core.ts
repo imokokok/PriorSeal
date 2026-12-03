@@ -214,13 +214,14 @@ function validIntentShape(value: Intent) {
       || value.accountCallProfile != null || value.accountCallTarget != null || value.accountCallValue != null || value.accountCallDataHash != null || value.eip7702 != null || value.solanaTransaction != null
       || !validContextCommitments(value.contextCommitments)) return false
   } else if (hyperliquidPerpIoc || hyperliquidOutcomeIoc) {
-    const expectedChainRef = hyperliquidOutcomeIoc ? HYPERLIQUID_TESTNET_CHAIN_REF : HYPERLIQUID_MAINNET_CHAIN_REF
+    const outcomeNetworkAllowed = value.chainRef === HYPERLIQUID_TESTNET_CHAIN_REF || value.chainRef === HYPERLIQUID_MAINNET_CHAIN_REF
+    const expectedChainRef = hyperliquidOutcomeIoc ? value.chainRef : HYPERLIQUID_MAINNET_CHAIN_REF
     const orderValid = hyperliquidPerpIoc ? validHyperliquidPerpIocOrder(value.hyperliquidOrder) : validHyperliquidOutcomeIocOrder(value.hyperliquidOrder)
     const marketPath = hyperliquidOutcomeIoc ? 'outcome' : 'perp'
-    if (value.chainId !== 0 || value.chainRef !== expectedChainRef || !canonicalAddress(value.sender) || value.recipient !== value.sender
+    if (value.chainId !== 0 || (hyperliquidOutcomeIoc && !outcomeNetworkAllowed) || value.chainRef !== expectedChainRef || !canonicalAddress(value.sender) || value.recipient !== value.sender
       || !uintPattern.test(value.amount) || !uintPattern.test(value.nonce ?? '') || BigInt(value.nonce ?? '0') < 1_000_000_000_000n
       || !hashPattern.test(value.intentHash ?? '') || !orderValid
-      || value.asset !== `hyperliquid:${hyperliquidOutcomeIoc ? 'testnet' : 'mainnet'}/${marketPath}:${value.hyperliquidOrder?.assetId}`
+      || value.asset !== `${value.chainRef}/${marketPath}:${value.hyperliquidOrder?.assetId}`
       || value.validUntil > Math.floor(value.hyperliquidOrder!.expiresAfter / 1000)
       || BigInt(value.nonce ?? '0') >= BigInt(value.hyperliquidOrder!.expiresAfter)
       || BigInt(value.hyperliquidOrder!.expiresAfter) - BigInt(value.nonce ?? '0') > BigInt(HYPERLIQUID_MAX_SPOT_IOC_LIFETIME_MS)

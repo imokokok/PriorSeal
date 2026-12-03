@@ -29,6 +29,26 @@ test('Hyperliquid capability stays hidden without an explicit network policy ent
   assert.equal(capabilities.executionProfiles.includes('priorseal.execution-profile.hyperliquid-spot-ioc.v1'), false);
 });
 
+test('HIP-4 capability exposes only policy-approved networks and evidence profiles', async () => {
+  for (const network of ['hyperliquid:mainnet', 'hyperliquid:testnet']) {
+    const capabilities = await deploymentCapabilities({
+      ...base,
+      policy: {
+        allowedChainIds: [network],
+        allowedActions: ['HYPERLIQUID_OUTCOME_IOC_ORDER'],
+        minConfirmations: 1,
+        maxToleratedReorgDepth: 0,
+      },
+    });
+    assert.deepEqual(capabilities.networks, [network]);
+    assert.ok(capabilities.executionProfiles.includes('priorseal.execution-profile.hyperliquid-outcome-ioc.v1'));
+    assert.deepEqual(
+      capabilities.evidenceApi.profiles.filter(profile => profile.id === 'priorseal.evidence-profile.hyperliquid-outcome-ioc.v1').map(profile => profile.network),
+      [network],
+    );
+  }
+});
+
 test('six-chain capability discovery reports Seal, Witness, Match, and Review separately', async () => {
   const capabilities = await deploymentCapabilities({
     ...base,
