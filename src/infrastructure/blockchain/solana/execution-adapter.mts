@@ -31,6 +31,7 @@ export function createSolanaExecutionAdapter(options: {
 			}
 			return observeSolana({
 				chainId: request.chainId,
+				workflow: request.workflow,
 				txHash: request.txHash,
 				rpcUrls: options.rpcUrls(request.chainId),
 				confirmations: request.confirmations,

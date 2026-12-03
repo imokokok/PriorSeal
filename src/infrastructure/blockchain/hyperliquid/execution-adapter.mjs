@@ -24,6 +24,7 @@ function createHyperliquidExecutionAdapter(options) {
       }
       return observeHyperliquidSpotIoc({
         txHash: request.txHash,
+        workflow: request.workflow,
         order: request.hyperliquidOrder,
         nonce: request.hyperliquidNonce,
         user: request.hyperliquidUser,
