@@ -19,11 +19,6 @@ function bnbNetwork() {
   return network;
 }
 
-function hyperEvmNetwork() {
-  const network = X402_EVM_NETWORKS.find((entry) => entry.network === 'eip155:999');
-  assert.ok(network, 'eip155:999 must be a production payment rail');
-  return network;
-}
 
 test('BNB Smart Chain mirrors the Insight-validated exact v2 rail', () => {
   const network = bnbNetwork();
@@ -36,23 +31,12 @@ test('BNB Smart Chain mirrors the Insight-validated exact v2 rail', () => {
   assert.equal(new Set(X402_EVM_NETWORKS.map((entry) => entry.network)).size, X402_EVM_NETWORKS.length);
 });
 
-test('HyperEVM uses Circle-native USDC on the ordinary 6-decimal grid', () => {
-  const network = hyperEvmNetwork();
-  assert.equal(network.chainId, 999);
-  assert.equal(network.name, 'HyperEVM');
-  assert.equal(network.asset, '0xb88339CB7199b77E23DB6E890353E22632Ba630f');
-  assert.equal(network.assetName, 'USDC');
-  assert.equal(network.assetVersion, '2');
-  assert.equal('assetDecimals' in network, false);
-  assert.equal(new Set(X402_EVM_NETWORKS.map((entry) => entry.network)).size, X402_EVM_NETWORKS.length);
-});
 
 test('BNB Smart Chain is advertised by default and on explicit selection', () => {
   const defaulted = parseX402Config(base);
-  assert.ok(defaulted?.networks.includes('eip155:56'));
-  assert.ok(defaulted?.networks.includes('eip155:999'));
-  const explicit = parseX402Config({ ...base, PRIORSEAL_X402_NETWORKS: 'eip155:8453,eip155:56,eip155:999' });
-  assert.deepEqual(explicit?.networks, ['eip155:8453', 'eip155:56', 'eip155:999']);
+  assert.deepEqual(defaulted?.networks, ['eip155:1', 'eip155:8453', 'eip155:56', 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp']);
+  const explicit = parseX402Config({ ...base, PRIORSEAL_X402_NETWORKS: 'eip155:1,eip155:8453,eip155:56' });
+  assert.deepEqual(explicit?.networks, ['eip155:1', 'eip155:8453', 'eip155:56']);
 });
 
 test('HyperCore native USDC remains disabled until its dedicated merchant rail is fully configured', () => {
@@ -123,53 +107,6 @@ test('per-network facilitator overrides parse and validate strictly', () => {
   assert.throws(() => parseX402Config({ ...base, PRIORSEAL_X402_FACILITATOR_URLS: 'eip155:56=http://x.facilitator.test' }), /must be HTTPS/);
 });
 
-test('HyperEVM requirements use native-USDC units and route verification and settlement to its override', async (t) => {
-  const config = parseX402Config({
-    ...base,
-    PRIORSEAL_X402_NETWORKS: 'eip155:999',
-    PRIORSEAL_X402_FACILITATOR_URLS: 'eip155:999=https://hyperevm.facilitator.test',
-  })!;
-  const requested: string[] = [];
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = input instanceof URL ? input : new URL(typeof input === 'string' ? input : input.url);
-    requested.push(url.toString());
-    if (url.toString() === 'https://default.facilitator.test/supported') return Response.json({ kinds: [] });
-    if (url.toString() === 'https://hyperevm.facilitator.test/supported') return Response.json({ kinds: [{ x402Version: 2, scheme: 'exact', network: 'eip155:999' }] });
-    if (url.toString() === 'https://hyperevm.facilitator.test/verify') return Response.json({ isValid: true });
-    if (url.toString() === 'https://hyperevm.facilitator.test/settle') {
-      const body = JSON.parse(String(init?.body)) as { paymentRequirements: { amount: string; asset: string; extra: Record<string, string> } };
-      assert.equal(body.paymentRequirements.amount, '10000');
-      assert.equal(body.paymentRequirements.asset, '0xb88339CB7199b77E23DB6E890353E22632Ba630f');
-      assert.deepEqual(body.paymentRequirements.extra, { name: 'USDC', version: '2' });
-      return Response.json({ success: true, transaction: `0x${'a'.repeat(64)}`, network: 'eip155:999', amount: body.paymentRequirements.amount });
-    }
-    throw new TypeError(`Unexpected facilitator request: ${url.toString()}`);
-  }) as typeof fetch;
-  t.after(() => { globalThis.fetch = originalFetch; });
-
-  const service = createX402PaymentService(config);
-  const resourceUrl = 'https://api.example.test/v1/receipts/probe/bundle';
-  const required = await service.prepare(config.routes[0], resourceUrl, undefined);
-  assert.equal(required.kind, 'required');
-  if (required.kind !== 'required') return;
-  const requirement = (required.response as { accepts: Array<Record<string, unknown>> }).accepts[0];
-  assert.deepEqual(requirement, {
-    scheme: 'exact', network: 'eip155:999', amount: '10000', asset: '0xb88339CB7199b77E23DB6E890353E22632Ba630f', payTo: config.payTo, maxTimeoutSeconds: 300, extra: { name: 'USDC', version: '2' },
-  });
-  assert.deepEqual(requested, ['https://hyperevm.facilitator.test/supported'], 'a HyperEVM-only rollout must not query an unrelated default facilitator');
-
-  const header = Buffer.from(JSON.stringify({ x402Version: 2, accepted: requirement, payload: {} }), 'utf8').toString('base64');
-  requested.length = 0;
-  const authorized = await service.prepare(config.routes[0], resourceUrl, header);
-  assert.equal(authorized.kind, 'authorized');
-  assert.deepEqual(requested, ['https://hyperevm.facilitator.test/verify']);
-  if (authorized.kind !== 'authorized') return;
-  requested.length = 0;
-  const settled = await service.settle(authorized.context);
-  assert.equal(settled.success, true);
-  assert.deepEqual(requested, ['https://hyperevm.facilitator.test/settle']);
-});
 
 test('CDP authentication coexists with per-network overrides; the JWT stays on the CDP endpoint', async (t) => {
   const pair = generateKeyPairSync('ed25519');

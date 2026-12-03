@@ -341,31 +341,31 @@ test('operator endpoints issue, inspect, credit, and revoke a narrowly scoped Ag
   const rejectedSelf = await request(server, '/v1/agent-accounts/self', { headers: { 'x-priorseal-agent-key': credential } });
   assert.equal(rejectedSelf.status, 403);
 });
-test('x402 Monad mainnet is advertised, verified, and settled through the HTTP lifecycle', async (t) => {
+test('x402 Ethereum mainnet is advertised, verified, and settled through the HTTP lifecycle', async (t) => {
   const originalFetch = globalThis.fetch;
   const facilitatorCalls: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = input instanceof URL ? input : new URL(typeof input === 'string' ? input : input.url);
     facilitatorCalls.push(`${init?.method} ${url.pathname}`);
-    if (url.pathname === '/supported') return new Response(JSON.stringify({ kinds: [{ x402Version: 2, scheme: 'exact', network: 'eip155:143' }, { x402Version: 2, scheme: 'exact', network: 'eip155:8453' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    if (url.pathname === '/supported') return new Response(JSON.stringify({ kinds: [{ x402Version: 2, scheme: 'exact', network: 'eip155:1' }, { x402Version: 2, scheme: 'exact', network: 'eip155:8453' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
     const body = JSON.parse(String(init?.body)) as { paymentRequirements: { network: string; asset: string; extra: { name: string; version: string } }; paymentPayload: { resource?: Record<string, unknown>; extensions?: Record<string, unknown> } };
-    assert.equal(body.paymentRequirements.network, 'eip155:143');
-    assert.equal(body.paymentRequirements.asset, '0x754704Bc059F8C67012fEd69BC8A327a5aafb603');
-    assert.deepEqual(body.paymentRequirements.extra, { name: 'USDC', version: '2' });
+    assert.equal(body.paymentRequirements.network, 'eip155:1');
+    assert.equal(body.paymentRequirements.asset, '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48');
+    assert.deepEqual(body.paymentRequirements.extra, { name: 'USD Coin', version: '2' });
     if (url.pathname === '/verify') {
       assert.deepEqual(body.paymentPayload.resource, challenge.resource);
       assert.deepEqual(body.paymentPayload.extensions, challenge.extensions);
       return new Response(JSON.stringify({ isValid: true }), { status: 200, headers: { 'content-type': 'application/json' } });
     }
-    if (url.pathname === '/settle') return new Response(JSON.stringify({ success: true, network: 'eip155:143', transaction: `0x${'1'.repeat(64)}`, payer: `0x${'c'.repeat(40)}`, amount: '10000' }), { status: 200, headers: { 'content-type': 'application/json' } });
+    if (url.pathname === '/settle') return new Response(JSON.stringify({ success: true, network: 'eip155:1', transaction: `0x${'1'.repeat(64)}`, payer: `0x${'c'.repeat(40)}`, amount: '10000' }), { status: 200, headers: { 'content-type': 'application/json' } });
     throw new Error(`Unexpected facilitator request: ${url.pathname}`);
   }) as typeof fetch;
   t.after(() => { globalThis.fetch = originalFetch; });
   const x402 = parseX402Config({
-    PRIORSEAL_X402_FACILITATOR_URL: 'https://monad-facilitator.test',
+    PRIORSEAL_X402_FACILITATOR_URL: 'https://ethereum-facilitator.test',
     PRIORSEAL_X402_RESOURCE_ORIGIN: 'https://api.example.test',
     PRIORSEAL_X402_PAY_TO: `0x${'b'.repeat(40)}`,
-    PRIORSEAL_X402_NETWORKS: 'eip155:143',
+    PRIORSEAL_X402_NETWORKS: 'eip155:1',
     PRIORSEAL_X402_ROUTES_JSON: JSON.stringify([{ method: 'GET', path: '/v1/capabilities', description: 'Read deployment capabilities', price: '$0.01' }]),
   });
   assert.ok(x402);
@@ -381,7 +381,7 @@ test('x402 Monad mainnet is advertised, verified, and settled through the HTTP l
     guidance: string;
     extensions: { bazaar: { info: { input: { type: string; method: string; pathParams?: { receiptId: string } }; output: { type: string; format: string; example: Record<string, unknown> } }; schema: { $schema: string; properties: { input: { required: string[] } } }; routeTemplate?: string } };
   };
-  assert.deepEqual(challenge.accepts.map(requirement => requirement.network), ['eip155:143']);
+  assert.deepEqual(challenge.accepts.map(requirement => requirement.network), ['eip155:1']);
   assert.equal(challenge.guidance, 'Save the signed payment and the exact request before sending. Never sign a new payment for an unknown outcome.');
   assert.deepEqual(challenge.resource, {
     url: 'https://api.example.test/v1/capabilities',
@@ -399,8 +399,8 @@ test('x402 Monad mainnet is advertised, verified, and settled through the HTTP l
   assert.deepEqual(challenge.extensions.bazaar.schema.properties.input.required, ['type', 'method']);
   const accepted = challenge.accepts[0];
   assert.equal(accepted.amount, '10000');
-  assert.equal(accepted.asset, '0x754704Bc059F8C67012fEd69BC8A327a5aafb603');
-  assert.deepEqual(accepted.extra, { name: 'USDC', version: '2' });
+  assert.equal(accepted.asset, '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48');
+  assert.deepEqual(accepted.extra, { name: 'USD Coin', version: '2' });
 
   const paymentHeader = Buffer.from(JSON.stringify({ x402Version: 2, accepted: { ...accepted, scheme: 'exact', payTo: x402.payTo!, maxTimeoutSeconds: 300 }, payload: {}, resource: challenge.resource, extensions: challenge.extensions })).toString('base64');
   const paid = await request(server, '/v1/capabilities', { headers: { 'payment-signature': paymentHeader } });
@@ -409,11 +409,11 @@ test('x402 Monad mainnet is advertised, verified, and settled through the HTTP l
   assert.deepEqual(facilitatorCalls, ['GET /supported', 'POST /verify', 'POST /settle']);
   const paymentResponse = JSON.parse(Buffer.from(paid.headers['payment-response'], 'base64').toString('utf8')) as { success: boolean; network: string; transaction: string };
   assert.equal(paymentResponse.success, true);
-  assert.equal(paymentResponse.network, 'eip155:143');
+  assert.equal(paymentResponse.network, 'eip155:1');
   assert.equal(paymentResponse.transaction, `0x${'1'.repeat(64)}`);
   const capabilities = paid.json() as unknown as { payments: { x402: { configured: boolean; networks: { network: string }[] } } };
   assert.equal(capabilities.payments.x402.configured, true);
-  assert.ok(capabilities.payments.x402.networks.some(network => network.network === 'eip155:143'));
+  assert.ok(capabilities.payments.x402.networks.some(network => network.network === 'eip155:1'));
 });
 
 test('OpenAPI publishes the paid integration-readiness invocation and signed result contract', async (t) => {
@@ -629,7 +629,7 @@ test('capability discovery advertises only rails supported by the current facili
     PRIORSEAL_X402_FACILITATOR_URL: 'https://capabilities-facilitator.test',
     PRIORSEAL_X402_RESOURCE_ORIGIN: 'https://api.example.test',
     PRIORSEAL_X402_PAY_TO: `0x${'b'.repeat(40)}`,
-    PRIORSEAL_X402_NETWORKS: 'eip155:8453,eip155:143',
+    PRIORSEAL_X402_NETWORKS: 'eip155:8453,eip155:1',
     PRIORSEAL_X402_ROUTES_JSON: JSON.stringify([{ method: 'GET', path: '/v1/receipts/:receiptId/bundle', description: 'Export a receipt bundle', price: '$0.01' }]),
   });
   assert.ok(x402);
@@ -845,7 +845,7 @@ test('well-known agent8004 registration is served byte-stable with the x402 surf
   assert.equal(record.name, 'PriorSeal');
   assert.equal(record.x402Support, true);
   assert.equal(record.x402.payTo, '0x5FBbbCbF2Ade44F5c604E5E55f11945E1ADdD231');
-  assert.deepEqual(record.x402.networks, ['eip155:8453', 'eip155:56', 'eip155:999', 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp']);
+  assert.deepEqual(record.x402.networks, ['eip155:1', 'eip155:8453', 'eip155:56', 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp']);
   assert.equal(record.active, true);
   // No request-scoped fields: the registry agentURI points at this exact document.
   const second = await request(server, '/.well-known/agent8004.json');
