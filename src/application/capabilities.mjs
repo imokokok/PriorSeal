@@ -2,7 +2,7 @@
 import { hashJson } from "../domain/hashing.mjs";
 import { SOLANA_MAINNET_CAIP2 } from "../domain/solana.mjs";
 import { HYPERLIQUID_MAINNET_CHAIN_REF, HYPERLIQUID_TESTNET_CHAIN_REF, HYPERLIQUID_SPOT_IOC_ACTION, HYPERLIQUID_SPOT_IOC_PROFILE, HYPERLIQUID_PERP_IOC_ACTION, HYPERLIQUID_PERP_IOC_PROFILE, HYPERLIQUID_OUTCOME_IOC_ACTION, HYPERLIQUID_OUTCOME_IOC_PROFILE } from "../domain/hyperliquid.mjs";
-import { evidenceProfilesForChains, EVIDENCE_API_SCHEMA } from "../domain/evidence-api.mjs";
+import { evidenceProfileForExecution, evidenceProfilesForChains, EVIDENCE_API_SCHEMA } from "../domain/evidence-api.mjs";
 import { SUPPORTED_CHAINS } from "../infrastructure/blockchain/evm/chains.mjs";
 import { matchX402Route, X402_STAGING_NETWORKS } from "../infrastructure/payments/x402-exact-evm.mjs";
 import { INTEGRATION_READINESS_SMOKE_PATH } from "../domain/integration-readiness.mjs";
@@ -22,7 +22,8 @@ async function deploymentCapabilities({ issuer, audience, keyConfigured, policy,
   const hyperliquidFinalityCompatible = Number(policy?.minConfirmations ?? 0) <= 1 && (policy?.maxToleratedReorgDepth == null || Number(policy.maxToleratedReorgDepth) === 0) && policy?.finalityRequirement !== "RPC_FINALIZED";
   const hyperliquidSpotIoc = hyperliquidSpotIocConfigured && policyAllowsNetwork(policy, HYPERLIQUID_MAINNET_CHAIN_REF) && hyperliquidFinalityCompatible && policy?.allowedAssets === void 0 && policy?.allowedRecipients === void 0 && policy?.maxAmount === void 0 && (!actions || actions.includes(HYPERLIQUID_SPOT_IOC_ACTION));
   const hyperliquidPerpIoc = hyperliquidSpotIocConfigured && policyAllowsNetwork(policy, HYPERLIQUID_MAINNET_CHAIN_REF) && hyperliquidFinalityCompatible && policy?.allowedAssets === void 0 && policy?.allowedRecipients === void 0 && policy?.maxAmount === void 0 && (!actions || actions.includes(HYPERLIQUID_PERP_IOC_ACTION));
-  const hyperliquidOutcomeIoc = policyAllowsNetwork(policy, HYPERLIQUID_TESTNET_CHAIN_REF) && hyperliquidFinalityCompatible && policy?.allowedAssets === void 0 && policy?.allowedRecipients === void 0 && policy?.maxAmount === void 0 && (!actions || actions.includes(HYPERLIQUID_OUTCOME_IOC_ACTION));
+  const hyperliquidOutcomeNetworks = [HYPERLIQUID_MAINNET_CHAIN_REF, HYPERLIQUID_TESTNET_CHAIN_REF].filter((network) => policyAllowsNetwork(policy, network));
+  const hyperliquidOutcomeIoc = hyperliquidOutcomeNetworks.length > 0 && hyperliquidFinalityCompatible && policy?.allowedAssets === void 0 && policy?.allowedRecipients === void 0 && policy?.maxAmount === void 0 && (!actions || actions.includes(HYPERLIQUID_OUTCOME_IOC_ACTION));
   const erc4337 = evmChains.length > 0 && policy?.allowedAssets === void 0 && policy?.allowedRecipients === void 0 && policy?.maxAmount === void 0 && (!actions || actions.includes("ERC4337_USER_OPERATION")) && erc4337EntryPoints.some((entry) => evmChains.includes(entry.chainId));
   const transfer = evmChains.length > 0 && (!actions || actions.includes("TRANSFER"));
   const chains = [...evmChains, ...solanaTransaction ? [0] : []];
@@ -96,7 +97,7 @@ async function deploymentCapabilities({ issuer, audience, keyConfigured, policy,
     safe4337Trust: safe4337Trust.filter((entry) => evmChains.includes(entry.chainId)),
     eip7702Delegates: eip7702Delegates.filter((entry) => evmChains.includes(entry.chainId)),
     chains,
-    networks: [...solanaTransaction ? [SOLANA_MAINNET_CAIP2] : [], ...hyperliquidSpotIoc || hyperliquidPerpIoc ? [HYPERLIQUID_MAINNET_CHAIN_REF] : [], ...hyperliquidOutcomeIoc ? [HYPERLIQUID_TESTNET_CHAIN_REF] : []],
+    networks: [...solanaTransaction ? [SOLANA_MAINNET_CAIP2] : [], ...hyperliquidSpotIoc || hyperliquidPerpIoc ? [HYPERLIQUID_MAINNET_CHAIN_REF] : [], ...hyperliquidOutcomeIoc ? hyperliquidOutcomeNetworks : []],
     authorizers: ["eip712", ...contractSignatureConfigured ? ["eip1271"] : [], ...solanaTransaction ? ["solana-ed25519"] : []],
     proofMode,
     policyHash: policy ? `0x${hashJson(policy)}` : `0x${"0".repeat(64)}`,
@@ -112,7 +113,12 @@ async function deploymentCapabilities({ issuer, audience, keyConfigured, policy,
     evidenceApi: {
       schema: EVIDENCE_API_SCHEMA,
       receiptPath: "/v1/evidence/receipts/{receiptId}",
-      profiles: evidenceProfilesForChains(chains, [...hyperliquidSpotIoc || hyperliquidPerpIoc ? [HYPERLIQUID_MAINNET_CHAIN_REF] : [], ...hyperliquidOutcomeIoc ? [HYPERLIQUID_TESTNET_CHAIN_REF] : []]),
+      profiles: [
+        ...evidenceProfilesForChains(chains),
+        ...hyperliquidSpotIoc ? [evidenceProfileForExecution({ chainId: 0, chainRef: HYPERLIQUID_MAINNET_CHAIN_REF, action: HYPERLIQUID_SPOT_IOC_ACTION })] : [],
+        ...hyperliquidPerpIoc ? [evidenceProfileForExecution({ chainId: 0, chainRef: HYPERLIQUID_MAINNET_CHAIN_REF, action: HYPERLIQUID_PERP_IOC_ACTION })] : [],
+        ...hyperliquidOutcomeIoc ? hyperliquidOutcomeNetworks.map((network) => evidenceProfileForExecution({ chainId: 0, chainRef: network, action: HYPERLIQUID_OUTCOME_IOC_ACTION })) : []
+      ],
       verification: "The response embeds a portable verification bundle. Pin issuer-key trust independently and verify locally before relying on claims.",
       boundaries: ["Does not submit transactions or custody keys.", "Does not turn a service payment into execution authority.", "Only receipts already issued by PriorSeal are addressable."],
       commerce: { x402: evidenceBundleRoute ? { enabled: true, price: evidenceBundleRoute.price, paymentPath: "/v1/evidence/receipts/{receiptId}/check", staticExportPaths: ["/v1/receipts/{receiptId}/bundle", "/v1/evidence/receipts/{receiptId}"], samePriceAs: evidenceBundleRoute.path, product: "fresh_evidence_check" } : { enabled: false } }

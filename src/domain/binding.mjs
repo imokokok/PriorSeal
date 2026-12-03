@@ -56,14 +56,15 @@ function bindIntentExecution(intent, execution, now = execution.observedAt ?? Ma
   let hyperliquidOrderMatches = false;
   if (hyperliquidIoc) {
     const profile = String(intent.executionProfile);
-    const expectedChainRef = hyperliquidOutcomeIoc ? HYPERLIQUID_TESTNET_CHAIN_REF : HYPERLIQUID_MAINNET_CHAIN_REF;
+    const validOutcomeNetwork = intent.chainRef === HYPERLIQUID_MAINNET_CHAIN_REF || intent.chainRef === HYPERLIQUID_TESTNET_CHAIN_REF;
+    const expectedChainRef = hyperliquidOutcomeIoc ? intent.chainRef : HYPERLIQUID_MAINNET_CHAIN_REF;
     const expectedAction = hyperliquidPerpIoc ? HYPERLIQUID_PERP_IOC_ACTION : hyperliquidOutcomeIoc ? HYPERLIQUID_OUTCOME_IOC_ACTION : "HYPERLIQUID_SPOT_IOC_ORDER";
     try {
       hyperliquidOrderMatches = sameHyperliquidIocOrder(intent.hyperliquidOrder, normalizeHyperliquidIocExecution(execution.hyperliquidOrder, profile));
     } catch {
       hyperliquidOrderMatches = false;
     }
-    if (intent.chainRef !== expectedChainRef || intent.action !== expectedAction || !hyperliquidOrderMatches) reasons.push(BINDING_CODES.HYPERLIQUID_ORDER_MISMATCH);
+    if (hyperliquidOutcomeIoc && !validOutcomeNetwork || intent.chainRef !== expectedChainRef || intent.action !== expectedAction || !hyperliquidOrderMatches) reasons.push(BINDING_CODES.HYPERLIQUID_ORDER_MISMATCH);
     try {
       const evidence = normalizeHyperliquidInfoObservationEvidence(execution.hyperliquidInfoObservation);
       if (!evidence.fillsComplete) reasons.push(BINDING_CODES.EXECUTION_UNAVAILABLE);
