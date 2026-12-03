@@ -1,18 +1,21 @@
+import { INSIGHT_DEX_PROFILE_IDS } from '../../src/domain/insight-scenario-context.mjs'
+
 type ScenarioPayload = {
   scenario: 'base_lending' | 'hyperliquid_perps' | 'dex_swap'
   request: Record<string, unknown>
+  accountReadRequested: boolean
 }
 
-const DEX_PROFILES = new Set([
-  'base-aerodrome-slipstream-weth-usdc-cl100',
-  'base-aerodrome-slipstream-usdc-usdt-cl1',
-  'base-weth-usdc',
-  'base-uniswap-v3-weth-usdc-500',
-  'base-pancakeswap-v3-usdc-usdt',
-  'bnb-pancakeswap-v3-usdt-usdc',
-  'bnb-pancakeswap-v3-usdt-wbnb',
-  'monad-wmon-usdc',
-  'monad-pancakeswap-v3-wmon-usdc-500',
+type ScenarioAccountAddressPayload = {
+  token: string
+  accountAddress: string
+}
+
+const DEX_PROFILES = new Set<string>(INSIGHT_DEX_PROFILE_IDS)
+const PUBLIC_LENDING_POSITION_READS = new Set([
+  'aave-v3-base', 'aave-v3-polygon', 'aave-v3-arbitrum',
+  'compound-v3-base', 'compound-v3-arbitrum',
+  'morpho-blue-base', 'venus-core-bnb',
 ])
 const LENDING_PROTOCOL_CHAIN: Record<string, number> = {
   'aave-v3-base': 8453, 'morpho-blue-base': 8453, 'compound-v3-base': 8453, 'moonwell-base': 8453,
@@ -49,8 +52,11 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
   } catch {
     return null
   }
-  if (!isObject(parsed) || parsed.type !== 'insight_telegram_scenario_v1' || !isObject(parsed.input)) return null
+  if (!isObject(parsed) || parsed.type !== 'insight_telegram_scenario_v1' || !isObject(parsed.input) ||
+      (parsed.accountReadRequested !== undefined && typeof parsed.accountReadRequested !== 'boolean')) return null
   const input = parsed.input
+  const accountReadRequested = parsed.accountReadRequested === true
+  const envelopeKeys = ['type', 'scenario', 'input', ...(parsed.accountReadRequested !== undefined ? ['accountReadRequested'] : [])]
 
   if (parsed.scenario === 'base_lending') {
     const protocolId = typeof input.protocolId === 'string' ? input.protocolId : ''
@@ -62,7 +68,7 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       ...(protocolId.startsWith('euler-v2-') && input.action === 'borrow' ? ['collateralVaultAddress'] : []),
       ...(requiresDolomite ? ['collateralMarketId', 'loanMarketId', 'accountNumber'] : [])]
     if (
-      !hasOnlyKeys(parsed, ['type', 'scenario', 'input']) ||
+      !hasOnlyKeys(parsed, envelopeKeys) ||
       !hasOnlyKeys(input, expectedKeys) ||
       typeof input.protocolId !== 'string' ||
       !(protocolId in LENDING_PROTOCOL_CHAIN) ||
@@ -75,20 +81,23 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       !/^[A-Za-z][A-Za-z0-9.-]{0,15}$/.test(input.loanSymbol) ||
       !boundedAmount(input.collateralValueUsd) ||
       !boundedAmount(input.debtValueUsd, true) ||
+      (accountReadRequested && !PUBLIC_LENDING_POSITION_READS.has(protocolId)) ||
       (requiresMarketId && (typeof input.marketId !== 'string' || !MORPHO_MARKET_ID.test(input.marketId))) ||
       (requiresMarketAddress && (typeof input.marketAddress !== 'string' || !EVM_ADDRESS.test(input.marketAddress))) ||
       (protocolId.startsWith('euler-v2-') && input.action === 'borrow' && (typeof input.collateralVaultAddress !== 'string' || !EVM_ADDRESS.test(input.collateralVaultAddress))) ||
       (requiresDolomite && (![input.collateralMarketId, input.loanMarketId, input.accountNumber].every((value) => typeof value === 'string' && UINT.test(value))))
     )
       return null
-    return { scenario: 'base_lending', request: { scenario: 'base_lending', input } }
+    return { scenario: 'base_lending', request: { scenario: 'base_lending', input }, accountReadRequested }
   }
 
   if (parsed.scenario === 'hyperliquid_perps') {
+    const expectedPerpKeys = ['protocolId', 'action', 'assetSymbol', 'marginAssetSymbol', 'sizeUsd', 'marginValueUsd']
     if (
-      !hasOnlyKeys(parsed, ['type', 'scenario', 'input']) ||
-      !hasOnlyKeys(input, ['protocolId', 'action', 'assetSymbol', 'marginAssetSymbol', 'sizeUsd', 'marginValueUsd']) ||
-      !['hyperliquid-perps-mainnet', 'synthetix-perps-v3-base', 'aster-perps-bnb-mainnet', 'perpl-perps-monad-mainnet', 'drift-v2-mainnet'].includes(String(input.protocolId)) ||
+      !hasOnlyKeys(parsed, envelopeKeys) ||
+      !hasOnlyKeys(input, expectedPerpKeys) ||
+      (accountReadRequested && !['hyperliquid-perps-mainnet', 'aster-perps-bnb-mainnet'].includes(String(input.protocolId))) ||
+      !['hyperliquid-perps-mainnet', 'synthetix-perps-v3-base', 'aster-perps-bnb-mainnet', 'perpl-perps-monad-mainnet'].includes(String(input.protocolId)) ||
       !['open_long', 'open_short'].includes(String(input.action)) ||
       !/^[A-Z][A-Z0-9.-]{0,15}$/.test(String(input.assetSymbol)) ||
       !['USDC', 'USDT', 'AUSD'].includes(String(input.marginAssetSymbol)) ||
@@ -96,32 +105,51 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       (input.protocolId === 'synthetix-perps-v3-base' && (!['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'PEPE'].includes(String(input.assetSymbol)) || input.marginAssetSymbol !== 'USDC')) ||
       (input.protocolId === 'aster-perps-bnb-mainnet' && (!['BTC', 'ETH'].includes(String(input.assetSymbol)) || input.marginAssetSymbol !== 'USDT')) ||
       (input.protocolId === 'perpl-perps-monad-mainnet' && (!['BTC', 'ETH', 'SOL', 'MON'].includes(String(input.assetSymbol)) || input.marginAssetSymbol !== 'AUSD')) ||
-      (input.protocolId === 'drift-v2-mainnet' && (!['BTC', 'ETH', 'SOL'].includes(String(input.assetSymbol)) || input.marginAssetSymbol !== 'USDC')) ||
       !boundedAmount(input.sizeUsd) ||
       !boundedAmount(input.marginValueUsd)
     )
       return null
-    return { scenario: 'hyperliquid_perps', request: { scenario: 'hyperliquid_perps', input } }
+    return { scenario: 'hyperliquid_perps', request: { scenario: 'hyperliquid_perps', input }, accountReadRequested }
   }
 
   if (parsed.scenario === 'dex_swap') {
     if (
-      !hasOnlyKeys(parsed, ['type', 'scenario', 'input']) ||
-      !Object.keys(input).every((key) => ['profileId', 'direction', 'amountIn', 'recipient', 'maxSlippageBps'].includes(key)) ||
-      !['profileId', 'direction', 'amountIn'].every((key) => key in input) ||
+      !hasOnlyKeys(parsed, envelopeKeys) ||
+      accountReadRequested ||
+      !hasOnlyKeys(input, ['profileId', 'direction', 'amountIn', 'maxSlippageBps', 'deadlineUnixSeconds']) ||
+      !['profileId', 'direction', 'amountIn', 'maxSlippageBps', 'deadlineUnixSeconds'].every((key) => key in input) ||
       typeof input.profileId !== 'string' ||
       !DEX_PROFILES.has(input.profileId) ||
       !['token0-to-token1', 'token1-to-token0'].includes(String(input.direction)) ||
       typeof input.amountIn !== 'string' ||
       input.amountIn.length > 32 ||
       !/^(?:0\.(?:0*[1-9][0-9]*)|[1-9][0-9]*(?:\.[0-9]+)?)$/.test(input.amountIn) ||
-      (input.recipient !== undefined && (typeof input.recipient !== 'string' || !EVM_ADDRESS.test(input.recipient))) ||
-      (input.maxSlippageBps !== undefined && input.maxSlippageBps !== 50) ||
-      (input.recipient !== undefined && !['base-aerodrome-slipstream-weth-usdc-cl100', 'base-aerodrome-slipstream-usdc-usdt-cl1', 'base-pancakeswap-v3-usdc-usdt', 'bnb-pancakeswap-v3-usdt-usdc', 'bnb-pancakeswap-v3-usdt-wbnb', 'monad-pancakeswap-v3-wmon-usdc-500'].includes(input.profileId))
+      typeof input.maxSlippageBps !== 'number' ||
+      !Number.isSafeInteger(input.maxSlippageBps) || input.maxSlippageBps < 0 || input.maxSlippageBps > 1000 ||
+      (input.profileId === 'solana-jupiter-sol-usdc' && input.maxSlippageBps < 1) ||
+      typeof input.deadlineUnixSeconds !== 'number' ||
+      !Number.isSafeInteger(input.deadlineUnixSeconds) || input.deadlineUnixSeconds <= Math.floor(Date.now() / 1000) ||
+      input.deadlineUnixSeconds > Math.floor(Date.now() / 1000) + 30 * 60
     )
       return null
-    return { scenario: 'dex_swap', request: { scenario: 'dex_swap', input } }
+    return { scenario: 'dex_swap', request: { scenario: 'dex_swap', input }, accountReadRequested: false }
   }
 
   return null
+}
+
+/** Parse the address form opened only after the user confirmed an assessment. */
+export function parseScenarioAccountAddressData(raw: unknown): ScenarioAccountAddressPayload | null {
+  if (typeof raw !== 'string' || raw.length > 256) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  if (!isObject(parsed) || !hasOnlyKeys(parsed, ['type', 'token', 'accountAddress']) ||
+      parsed.type !== 'insight_telegram_scenario_account_address_v1' ||
+      typeof parsed.token !== 'string' || !/^[a-f0-9]{24}$/.test(parsed.token) ||
+      typeof parsed.accountAddress !== 'string' || !EVM_ADDRESS.test(parsed.accountAddress)) return null
+  return { token: parsed.token, accountAddress: parsed.accountAddress }
 }

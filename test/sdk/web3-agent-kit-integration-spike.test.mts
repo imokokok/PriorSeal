@@ -25,7 +25,7 @@ test('the extracted spike bundle verifies without a repository checkout and reje
   const temporary = mkdtempSync(join(tmpdir(), 'wak-spike-v1-'))
   try {
     mkdirSync(join(temporary, 'fixture'))
-    for (const relative of ['README.md', 'verify.mjs', 'fixture/baseline.json', 'fixture/cases.json', 'fixture/trust-roots.json', 'fixture/manifest.json']) {
+    for (const relative of ['verify.mjs', 'fixture/baseline.json', 'fixture/cases.json', 'fixture/trust-roots.json', 'fixture/manifest.json']) {
       cpSync(join(bundle, relative), join(temporary, relative))
     }
     const verifier = join(temporary, 'verify.mjs')

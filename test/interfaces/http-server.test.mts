@@ -74,6 +74,12 @@ async function request(server: TestServer, path: string, { method = 'GET', heade
   const done = new Promise<void>((resolve) => res.once('finish', resolve)); server.emit('request', req, res); await done; return { status: res.status, headers: res.headers ?? {}, buffer: () => Buffer.from(res.body ?? ''), json: (): HttpTestResponse => JSON.parse(Buffer.from(res.body ?? '').toString('utf8')) as HttpTestResponse, text: () => Buffer.from(res.body ?? '').toString('utf8') };
 }
 
+function paymentRequired(response: { headers: Record<string, string> }): Record<string, unknown> {
+  const encoded = response.headers['payment-required'];
+  if (typeof encoded !== 'string') assert.fail('x402 v2 challenges must be carried by PAYMENT-REQUIRED');
+  return JSON.parse(Buffer.from(encoded, 'base64').toString('utf8')) as Record<string, unknown>;
+}
+
 test('accepts only bounded, cookieless experience measurement events', async (t) => {
   const metrics: Array<Record<string, unknown>> = [];
   const server = createHttpServer({ logger: { info(entry) { metrics.push(entry); } } });
@@ -233,6 +239,7 @@ test('metered agent calls require a credential, consume only successful calls an
   assert.deepEqual((usage.json() as unknown as { items: { routeId: string; state: string }[] }).items.map(entry => [entry.routeId, entry.state]), [['capabilities', 'CONSUMED']]);
   const exhausted = await request(server, '/v1/capabilities', { headers: { 'idempotency-key': 'agent-call-2', 'x-priorseal-agent-key': secret } });
   assert.equal(exhausted.status, 402);
+  assert.equal(exhausted.headers['payment-required'], undefined, 'an ordinary Agent credit error must retain its normal body');
   assert.equal(exhausted.json().error.code, 'AGENT_CREDITS_EXHAUSTED');
 });
 
@@ -282,7 +289,7 @@ test('an x402 fixed credit-pack checkout settles once, credits only its authenti
   }]);
   const unpaid = await request(server, '/v1/agent-credit-packs/standard-100/checkout', { headers: { 'x-priorseal-agent-key': secret } });
   assert.equal(unpaid.status, 402);
-  const accepted = (unpaid.json() as unknown as { accepts: Array<Record<string, unknown>> }).accepts[0];
+  const accepted = (paymentRequired(unpaid).accepts as Array<Record<string, unknown>>)[0];
   const paymentSignature = Buffer.from(JSON.stringify({ x402Version: 2, accepted, payload: {} })).toString('base64');
   const paid = await request(server, '/v1/agent-credit-packs/standard-100/checkout', { headers: { 'x-priorseal-agent-key': secret, 'payment-signature': paymentSignature } });
   assert.equal(paid.status, 200);
@@ -368,7 +375,7 @@ test('x402 Monad mainnet is advertised, verified, and settled through the HTTP l
   const unpaid = await request(server, '/v1/capabilities');
   assert.equal(unpaid.status, 402);
   assert.equal(unpaid.headers['cache-control'], 'no-store');
-  const challenge = unpaid.json() as unknown as {
+  const challenge = paymentRequired(unpaid) as unknown as {
     resource: { serviceName: string; tags: string[]; iconUrl: string };
     accepts: { network: string; amount: string; asset: string; extra: { name: string; version: string } }[];
     guidance: string;
@@ -511,7 +518,8 @@ test('x402 integration readiness is receipt-independent, exposes Bazaar query me
   const path = `/v1/integration-readiness?chainId=8453&subjectAddress=0x${'a'.repeat(40)}`;
   const unpaid = await request(server, path);
   assert.equal(unpaid.status, 402);
-  const challenge = unpaid.json() as unknown as {
+  assert.deepEqual(unpaid.json(), { x402Version: 2, error: 'Payment required' });
+  const challenge = paymentRequired(unpaid) as unknown as {
     accepts: Array<Record<string, unknown>>;
     extensions: {
       bazaar: {
@@ -557,7 +565,7 @@ test('x402 integration readiness is receipt-independent, exposes Bazaar query me
   assert.equal(misroutedSmoke.status, 400);
   const smokeUnpaid = await request(server, '/v1/integration-readiness/smoke?chainId=8453');
   assert.equal(smokeUnpaid.status, 402);
-  const smokeChallenge = smokeUnpaid.json() as unknown as { accepts: Array<Record<string, unknown>> };
+  const smokeChallenge = paymentRequired(smokeUnpaid) as unknown as { accepts: Array<Record<string, unknown>> };
   const smokeHeader = Buffer.from(JSON.stringify({ x402Version: 2, accepted: smokeChallenge.accepts[0], payload: {} })).toString('base64');
   const smokePaid = await request(server, '/v1/integration-readiness/smoke?chainId=8453', { headers: { 'payment-signature': smokeHeader } });
   assert.equal(smokePaid.status, 200);
@@ -665,7 +673,7 @@ test('x402 Solana mainnet uses the exact-network fee payer when wildcard signers
   t.after(() => server.close());
   const unpaid = await request(server, '/v1/capabilities');
   assert.equal(unpaid.status, 402);
-  const challenge = unpaid.json() as unknown as { accepts: Array<{ network: string; asset: string; extra: Record<string, string> }> };
+  const challenge = paymentRequired(unpaid) as unknown as { accepts: Array<{ network: string; asset: string; extra: Record<string, string> }> };
   assert.deepEqual(challenge.accepts, [{ scheme: 'exact', network: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', amount: '10000', asset: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', payTo: merchant, maxTimeoutSeconds: 60, extra: { feePayer } }]);
   const paymentHeader = Buffer.from(JSON.stringify({ x402Version: 2, accepted: challenge.accepts[0], payload: {} })).toString('base64');
   const paid = await request(server, '/v1/capabilities', { headers: { 'payment-signature': paymentHeader } });
@@ -709,7 +717,7 @@ test('a paid receipt bundle includes issuer-signed x402 payment evidence', async
   const receiptId = observed.json().receipt.receiptId;
   const unpaid = await request(server, `/v1/receipts/${receiptId}/bundle`, { headers: { 'x-priorseal-entry-source': 'docs' } });
   assert.equal(unpaid.status, 402);
-  const bundleChallenge = unpaid.json() as unknown as { accepts: Array<Record<string, unknown>>; extensions: { bazaar: { info: { output: { format: string } }; routeTemplate: string } } };
+  const bundleChallenge = paymentRequired(unpaid) as unknown as { accepts: Array<Record<string, unknown>>; extensions: { bazaar: { info: { output: { format: string } }; routeTemplate: string } } };
   assert.equal(bundleChallenge.extensions.bazaar.info.output.format, 'priorseal.verification-bundle.v1');
   assert.equal(bundleChallenge.extensions.bazaar.routeTemplate, '/v1/receipts/:receiptId/bundle');
   const accepted = bundleChallenge.accepts[0];
@@ -730,7 +738,7 @@ test('a paid receipt bundle includes issuer-signed x402 payment evidence', async
 
   const unpaidEvidence = await request(server, `/v1/evidence/receipts/${receiptId}`);
   assert.equal(unpaidEvidence.status, 402);
-  const evidenceChallenge = unpaidEvidence.json() as unknown as { accepts: Array<Record<string, unknown>>; extensions: { bazaar: { info: { output: { format: string } }; routeTemplate: string } } };
+  const evidenceChallenge = paymentRequired(unpaidEvidence) as unknown as { accepts: Array<Record<string, unknown>>; extensions: { bazaar: { info: { output: { format: string } }; routeTemplate: string } } };
   assert.equal(evidenceChallenge.extensions.bazaar.info.output.format, 'priorseal.evidence.v1');
   assert.equal(evidenceChallenge.extensions.bazaar.routeTemplate, '/v1/evidence/receipts/:receiptId');
   const evidenceAccepted = evidenceChallenge.accepts[0];
@@ -749,7 +757,7 @@ test('a paid receipt bundle includes issuer-signed x402 payment evidence', async
 
   const unpaidFresh = await request(server, `/v1/evidence/receipts/${receiptId}/check`);
   assert.equal(unpaidFresh.status, 402);
-  const freshChallenge = unpaidFresh.json() as unknown as { extensions: { bazaar: { info: { output: { format: string } }; routeTemplate: string } } };
+  const freshChallenge = paymentRequired(unpaidFresh) as unknown as { extensions: { bazaar: { info: { output: { format: string } }; routeTemplate: string } } };
   assert.equal(freshChallenge.extensions.bazaar.info.output.format, 'priorseal.fresh-evidence-check.v1');
   assert.equal(freshChallenge.extensions.bazaar.routeTemplate, '/v1/evidence/receipts/:receiptId/check');
 });
@@ -977,7 +985,8 @@ test('signed authorization is accepted before execution and produces a v3 compli
   const authorization = buildAuthorization({ ...draft, signature: await account.signTypedData(authorizationTypedData(draft)) });
   const txHash = `0x${'5'.repeat(64)}`;
   let clock = 1_001_000;
-  const server = createHttpServer({ privateKeyPem, publicKeyPem, now: () => clock, observer: async () => ({ chainId: 8453, txHash, status: 'CONFIRMED', action: 'TRANSFER', executedAt: 1_100, observedAt: 1_101, sender: account.address.toLowerCase(), recipient, asset: intent.asset, amount: intent.amount, nonce: intent.nonce, confirmations: 12, gasUsed: '21000', transfers: [], blockHash: `0x${'c'.repeat(64)}`, finalityState: 'CONFIRMED', observationSource: 'test' }) as unknown as ObserverResult });
+  const workflows: string[] = [];
+  const server = createHttpServer({ privateKeyPem, publicKeyPem, now: () => clock, observer: async (request) => { workflows.push(request.workflow ?? 'execution_observation'); return ({ chainId: 8453, txHash, status: 'CONFIRMED', action: 'TRANSFER', executedAt: 1_100, observedAt: 1_101, sender: account.address.toLowerCase(), recipient, asset: intent.asset, amount: intent.amount, nonce: intent.nonce, confirmations: 12, gasUsed: '21000', transfers: [], blockHash: `0x${'c'.repeat(64)}`, finalityState: 'CONFIRMED', observationSource: 'test' }) as unknown as ObserverResult; } });
   t.after(() => server.close());
   const accepted = await request(server, '/v1/authorizations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(authorization) });
   assert.equal(accepted.status, 201);
@@ -995,6 +1004,7 @@ test('signed authorization is accepted before execution and produces a v3 compli
   clock = 1_102_000;
   const fresh = await request(server, `/v1/evidence/receipts/${observed.json().receipt.receiptId}/check`);
   assert.equal(fresh.status, 200);
+  assert.equal(workflows.at(-1), 'fresh_evidence_check');
   const freshCheck = fresh.json() as unknown as { schema: string; subject: { receiptId: string }; current: { txHash: string; binding: { bound: boolean } }; checkedAt: number } & Record<string, unknown>;
   assert.equal(freshCheck.schema, 'priorseal.fresh-evidence-check.v1');
   assert.equal(freshCheck.subject.receiptId, observed.json().receipt.receiptId);
@@ -1069,4 +1079,21 @@ test('HTTP handling awaits a shared limiter and uses the trusted Cloudflare clie
   assert.equal(response.status, 429);
   assert.equal(response.json().error.code, 'RATE_LIMITED');
   assert.equal(limitedKey, '203.0.113.7');
+});
+
+test('market-context verification is read-only, bounded to Insight keys, and fails closed for invalid evidence', async (t) => {
+  let registryFetches = 0;
+  const server = createHttpServer({ marketContextKeyRegistryFetcher: async (input) => {
+    registryFetches += 1;
+    assert.equal(String(input), 'https://www.oracleinsight.xyz/.well-known/oracle-keys.json');
+    return new Response(JSON.stringify({ keys: [], revoked: [] }), { headers: { 'content-type': 'application/json' } });
+  } });
+  t.after(() => server.close());
+  const response = await request(server, '/v1/market-context/verify', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ request: {}, decision: {} }) });
+  assert.equal(response.status, 400);
+  assert.equal(response.json().error.code, 'MARKET_CONTEXT_INVALID');
+  assert.equal(registryFetches, 1);
+  const spec = await request(server, '/openapi/v1.json');
+  assert.equal(spec.status, 200);
+  assert.ok('/v1/market-context/verify' in (spec.json() as unknown as { paths: Record<string, unknown> }).paths);
 });

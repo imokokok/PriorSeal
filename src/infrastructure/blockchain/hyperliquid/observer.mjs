@@ -5,8 +5,8 @@ import { HYPERLIQUID_MAINNET_CHAIN_REF, hyperliquidTerminalDisposition, normaliz
 const CONSERVATIVE_FILL_PAGE_LIMIT = 500;
 const MAX_FILL_PAGES = 100;
 const ORDER_TIMESTAMP_SKEW_MS = 6e4;
-async function observeHyperliquidSpotIoc({ txHash, order, nonce, user, infoUrl = "https://api.hyperliquid.xyz/info", fetcher = fetch, now = () => Date.now(), signal, metrics }) {
-  const status = await postInfo(infoUrl, { type: "orderStatus", user, oid: order.clientOrderId }, "order_status", fetcher, signal, metrics);
+async function observeHyperliquidSpotIoc({ txHash, order, nonce, user, workflow = "execution_observation", infoUrl = "https://api.hyperliquid.xyz/info", fetcher = fetch, now = () => Date.now(), signal, metrics }) {
+  const status = await postInfo(infoUrl, { type: "orderStatus", user, oid: order.clientOrderId }, "order_status", fetcher, signal, metrics, workflow);
   const endpointHash = hashJson(infoUrl);
   const baseEvidence = (observedAtMillis, fills = null) => ({
     schema: "priorseal.hyperliquid-info-observation.v1",
@@ -32,7 +32,7 @@ async function observeHyperliquidSpotIoc({ txHash, order, nonce, user, infoUrl =
   if (!matchesAuthorizedOrder(rawOrder, order, nonce, orderTimestamp)) return terminalMismatch(txHash, user, order, nonce, statusTimestamp, now, baseEvidence(now()));
   const windowStart = Math.max(0, Math.min(Number(nonce), orderTimestamp) - ORDER_TIMESTAMP_SKEW_MS);
   const windowEnd = Math.max(orderTimestamp, statusTimestamp);
-  const collection = await collectFills({ infoUrl, user, orderId, order, windowStart, windowEnd, fetcher, signal, metrics });
+  const collection = await collectFills({ infoUrl, user, orderId, order, windowStart, windowEnd, fetcher, signal, metrics, workflow });
   const evidence = baseEvidence(now(), collection);
   if (!collection.complete) return pending(txHash, user, order, nonce, now, evidence);
   const filledSize = sumDecimals(collection.fills.map((fill) => fill.sz));
@@ -64,16 +64,16 @@ async function observeHyperliquidSpotIoc({ txHash, order, nonce, user, infoUrl =
     finalityState: "CONFIRMED",
     confirmations: 1
   });
-  metrics?.count?.("hyperliquid_observation", { operation: "terminal", outcome: String(observation.status).toLowerCase() });
+  metrics?.count?.("hyperliquid_observation", { operation: "terminal", workflow, outcome: String(observation.status).toLowerCase() });
   return observation;
 }
-async function collectFills({ infoUrl, user, orderId, order, windowStart, windowEnd, fetcher, signal, metrics }) {
+async function collectFills({ infoUrl, user, orderId, order, windowStart, windowEnd, fetcher, signal, metrics, workflow }) {
   let cursor = windowStart, responseCount = 0;
   const requestHashes = [], responseHashes = [];
   const fills = /* @__PURE__ */ new Map();
   const evidence = (complete) => ({ fillRequestHashes: requestHashes, fillResponseHashes: responseHashes, fillPageCount: requestHashes.length, fillResponseCount: responseCount, relevantFillCount: fills.size, fillsComplete: complete });
   for (let page = 0; page < MAX_FILL_PAGES; page += 1) {
-    const response = await postInfo(infoUrl, { type: "userFillsByTime", user, startTime: cursor, endTime: windowEnd, aggregateByTime: false }, "user_fills_by_time", fetcher, signal, metrics);
+    const response = await postInfo(infoUrl, { type: "userFillsByTime", user, startTime: cursor, endTime: windowEnd, aggregateByTime: false }, "user_fills_by_time", fetcher, signal, metrics, workflow);
     requestHashes.push(response.requestHash);
     responseHashes.push(response.responseHash);
     if (!Array.isArray(response.value)) throw new TypeError("Hyperliquid userFillsByTime response must be an array");
@@ -106,18 +106,18 @@ function matchesAuthorizedOrder(rawOrder, order, nonce, orderTimestamp) {
   const nonceMillis = Number(nonce);
   return rawOrder.coin === `@${order.assetId - 1e4}` && rawOrder.side === (order.isBuy ? "B" : "A") && decimal(rawOrder.limitPx, "order.limitPx") === order.limitPrice && decimal(rawOrder.origSz, "order.origSz") === order.size && rawOrder.reduceOnly === false && rawOrder.tif === "Ioc" && String(rawOrder.cloid ?? "").toLowerCase() === order.clientOrderId && orderTimestamp >= nonceMillis - ORDER_TIMESTAMP_SKEW_MS && orderTimestamp <= order.expiresAfter;
 }
-async function postInfo(infoUrl, body, operation, fetcher, signal, metrics) {
+async function postInfo(infoUrl, body, operation, fetcher, signal, metrics, workflow = "execution_observation") {
   const started = Date.now();
   try {
     const response = await fetcher(infoUrl, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body), signal });
     if (!response.ok) throw new Error(`Hyperliquid Info endpoint returned HTTP ${response.status}`);
     const value = await response.json();
-    metrics?.count?.("hyperliquid_info_request", { operation, outcome: "ok" });
-    metrics?.timing?.("hyperliquid_info_request_ms", Date.now() - started, { operation, outcome: "ok" });
+    metrics?.count?.("hyperliquid_info_request", { operation, workflow, outcome: "ok" });
+    metrics?.timing?.("hyperliquid_info_request_ms", Date.now() - started, { operation, workflow, outcome: "ok" });
     return { value, requestHash: hashJson(body), responseHash: hashJson(value) };
   } catch (error) {
-    metrics?.count?.("hyperliquid_info_request", { operation, outcome: "error" });
-    metrics?.timing?.("hyperliquid_info_request_ms", Date.now() - started, { operation, outcome: "error" });
+    metrics?.count?.("hyperliquid_info_request", { operation, workflow, outcome: "error" });
+    metrics?.timing?.("hyperliquid_info_request_ms", Date.now() - started, { operation, workflow, outcome: "error" });
     throw error;
   }
 }

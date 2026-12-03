@@ -53,7 +53,7 @@ test('production x402 readiness is quote-only and rejects any settlement path', 
     requests.push({ url: request.url, method: request.method, paymentSignature: request.headers.get('payment-signature') });
     if (request.url === 'https://api.cdp.coinbase.com/platform/v2/x402/supported') return Response.json({ kinds: [{ x402Version: 2, scheme: 'exact', network: 'eip155:8453' }] });
     if (request.url === `${origin}/v1/capabilities`) return Response.json({ payments: { x402: { configured: true, networks: [{ network: 'eip155:8453' }], routes: [{ method: 'GET', path, description: 'Export a portable receipt bundle', price: '$0.01' }] } } });
-    if (request.url === probeUrl) return Response.json(challenge, { status: 402, headers: { 'payment-required': Buffer.from(JSON.stringify(challenge)).toString('base64') } });
+    if (request.url === probeUrl) return Response.json({ x402Version: 2, error: 'Payment required' }, { status: 402, headers: { 'payment-required': Buffer.from(JSON.stringify(challenge)).toString('base64') } });
     throw new Error(`Unexpected request: ${request.method} ${request.url}`);
   }) as typeof fetch;
   t.after(() => { globalThis.fetch = originalFetch; });

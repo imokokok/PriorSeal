@@ -9,8 +9,8 @@ import { hyperliquidCloidReservation } from '../../domain/hyperliquid.mjs';
 import type { AgentCreditOperation, AgentMeterAccount, AgentUsageReservation, X402CreditPurchase } from '../../application/commerce/agent-meter.mjs';
 import type { Pool, PoolClient } from 'pg';
 import type { createMemoryStore } from './memory-store.mjs';
-import type { ObservationJob } from '../../application/observations/observation-worker.mjs';
-import { persistedAcceptance, persistedArchiveEntry, persistedAuthorization, persistedCount, persistedIntent, persistedJobError, persistedJobInput, persistedJobResult, persistedJson, persistedObservation, persistedPolicy, persistedReceipt, persistedStatus, persistedTimestamp, persistedWorkerObservation } from './persisted-records.mjs';
+import type { ObservationJob, ObservationJobStatus } from '../../application/observations/observation-worker.mjs';
+import { compactJobResult, persistedAcceptance, persistedArchiveEntry, persistedAuthorization, persistedCount, persistedIntent, persistedJobError, persistedJobInput, persistedJobResult, persistedJson, persistedObservation, persistedPolicy, persistedReceipt, persistedStatus, persistedTimestamp, persistedWorkerObservation, restoreJobReceipt } from './persisted-records.mjs';
 
 type MemoryStore = ReturnType<typeof createMemoryStore>;
 type ArchiveEntry = Parameters<MemoryStore['saveArchiveEntry']>[0];
@@ -20,6 +20,7 @@ type AuthorizationRecord = Parameters<MemoryStore['saveAuthorization']>[0];
 type LogEntry = Awaited<ReturnType<MemoryStore['appendAuthorizationLog']>>;
 type Receipt = Parameters<MemoryStore['saveReceipt']>[0] & { intentHash: string; execution: { txHash: string }; schema: string; issuer: string; keyId: string; outcome: string; signature?: string };
 type PgJobRow = { job_id: string; idempotency_key: string; coalesce_key: string | null; input_json: unknown; state: string; attempts: number; next_attempt_at: string | Date; observation_json: unknown; result_json: unknown; error_json: unknown; created_at: string | Date; lease_token: string; lease_expires_at: string | Date };
+type PgJobStatusRow = Pick<PgJobRow, 'job_id' | 'state' | 'attempts' | 'next_attempt_at'> & { authorization_id: unknown; tx_hash: unknown };
 type PgAuthorizationRow = { authorization_json: unknown; acceptance_json: unknown; policy_json: unknown; timestamp_evidence_json: unknown; witness_evidence_json: unknown; status: string; bound_tx_hash: string | null; uses: number };
 type PgAgentUsageRow = { usage_id: string; account_id: string; route_id: string; request_key: string; credits: string | number; reserved_at: string | Date; state: AgentUsageReservation['state'] };
 type PgAgentMeterAccountRow = { account_id: string; credential_hash: string; provisioned_credits: string | number; remaining_credits: string | number; status: AgentMeterAccount['status'] };
@@ -53,6 +54,7 @@ async function appendMerkleIndex(client: PoolClient, sequence: number, entryHash
 // The adapter accepts an injected pg Pool, keeping PostgreSQL optional for the offline verifier.
 export function createPostgresStore(pool: Pool) {
   if (!pool?.query) throw new TypeError('createPostgresStore requires a pg-compatible pool');
+  const restoreJob = (row: PgJobRow) => restoreJobReceipt(rowToJob(row), async (receiptId) => (await pool.query<{ receipt_json: unknown }>('SELECT receipt_json FROM receipts WHERE receipt_id=$1', [receiptId])).rows[0]?.receipt_json);
   return {
     archiveRetention: 'until_operator_deletion',
     async appendX402PaymentLedgerEvent(value: X402PaymentLedgerEvent) {
@@ -326,7 +328,7 @@ export function createPostgresStore(pool: Pool) {
         const inserted = await pool.query<PgJobRow>(`INSERT INTO observation_jobs (job_id,idempotency_key,coalesce_key,input_json,state,attempts,next_attempt_at) VALUES ($1,$2,$3,$4,$5,$6,to_timestamp($7 / 1000.0)) ON CONFLICT DO NOTHING RETURNING *`, [job.jobId, idempotencyKey, coalesceKey, job.input, job.state, job.attempts, job.nextAttemptAt]);
         if (inserted.rows[0]) return rowToJob(inserted.rows[0]);
         const existing = await pool.query<PgJobRow>(`SELECT * FROM observation_jobs WHERE idempotency_key=$1 OR (coalesce_key=$2 AND state IN ('QUEUED','RUNNING','RETRY_WAIT')) ORDER BY CASE WHEN idempotency_key=$1 THEN 0 ELSE 1 END LIMIT 1`, [idempotencyKey, coalesceKey]);
-        if (existing.rows[0]) return rowToJob(existing.rows[0]);
+        if (existing.rows[0]) return restoreJob(existing.rows[0]);
       }
       throw new Error('Observation job enqueue conflict could not be resolved');
     },
@@ -342,13 +344,21 @@ export function createPostgresStore(pool: Pool) {
       const result = await pool.query<PgJobRow>(`UPDATE observation_jobs SET state='RUNNING',attempts=attempts+1,lease_token=$3,lease_expires_at=to_timestamp(($2 + $4) / 1000.0),updated_at=now() WHERE job_id=$1 AND ((state IN ('QUEUED','RETRY_WAIT') AND next_attempt_at<=to_timestamp($2 / 1000.0)) OR (state='RUNNING' AND lease_expires_at<=to_timestamp($2 / 1000.0))) RETURNING *`, [jobId, now, randomUUID(), leaseDurationMs]);
       return result.rows[0] && rowToJob(result.rows[0], { includeLease: true });
     },
-    async saveJob(job: ObservationJob) { const result = await pool.query<PgJobRow>(`UPDATE observation_jobs SET state=$2,attempts=$3,next_attempt_at=to_timestamp($4 / 1000.0),observation_json=$5,result_json=$6,error_json=$7,lease_token=NULL,lease_expires_at=NULL,updated_at=now() WHERE job_id=$1 AND lease_token=$8 RETURNING *`, [job.jobId, job.state, job.attempts, job.nextAttemptAt, job.observation, job.result, job.error, job.leaseToken]); return result.rows[0] && rowToJob(result.rows[0]); },
-    async getJob(jobId: string) { const result = await pool.query<PgJobRow>('SELECT * FROM observation_jobs WHERE job_id = $1', [jobId]); return result.rows[0] && rowToJob(result.rows[0]); },
+    async saveJob(job: ObservationJob) { const result = await pool.query<{ job_id: string }>(`UPDATE observation_jobs SET state=$2,attempts=$3,next_attempt_at=to_timestamp($4 / 1000.0),observation_json=$5,result_json=$6,error_json=$7,lease_token=NULL,lease_expires_at=NULL,updated_at=now() WHERE job_id=$1 AND lease_token=$8 RETURNING job_id`, [job.jobId, job.state, job.attempts, job.nextAttemptAt, job.observation, compactJobResult(job.result), job.error, job.leaseToken]); return result.rows[0] && job; },
+    async getJob(jobId: string) { const result = await pool.query<PgJobRow>('SELECT * FROM observation_jobs WHERE job_id = $1', [jobId]); return result.rows[0] && restoreJob(result.rows[0]); },
+    async getJobStatus(jobId: string): Promise<ObservationJobStatus | undefined> {
+      const result = await pool.query<PgJobStatusRow>("SELECT job_id,state,attempts,next_attempt_at,input_json->>'authorizationId' AS authorization_id,input_json->>'txHash' AS tx_hash FROM observation_jobs WHERE job_id=$1", [jobId]);
+      const row = result.rows[0];
+      return row ? { jobId: persistedStatus(row.job_id, 'job.jobId'), state: persistedStatus(row.state, 'job.state'), attempts: persistedCount(row.attempts, 'job.attempts'), nextAttemptAt: persistedTimestamp(row.next_attempt_at, 'job.nextAttemptAt'), input: { txHash: persistedStatus(row.tx_hash, 'job.input.txHash'), ...(row.authorization_id == null ? {} : { authorizationId: persistedStatus(row.authorization_id, 'job.input.authorizationId') }) } } : undefined;
+    },
     async health() { await pool.query('SELECT 1'); return 'postgresql'; },
   };
 }
 
-function rowToJob(row: PgJobRow, { includeLease = false } = {}): ObservationJob { return { jobId: persistedStatus(row.job_id, 'job.jobId'), idempotencyKey: row.idempotency_key, ...(row.coalesce_key ? { coalesceKey: row.coalesce_key } : {}), input: persistedJobInput(row.input_json), state: persistedStatus(row.state, 'job.state'), attempts: persistedCount(row.attempts, 'job.attempts'), nextAttemptAt: persistedTimestamp(row.next_attempt_at, 'job.nextAttemptAt'), observation: row.observation_json == null ? null : persistedWorkerObservation(row.observation_json), result: persistedJobResult(row.result_json), error: persistedJobError(row.error_json), createdAt: persistedTimestamp(row.created_at, 'job.createdAt'), ...(includeLease ? { leaseToken: row.lease_token, leaseExpiresAt: persistedTimestamp(row.lease_expires_at, 'job.leaseExpiresAt') } : {}) }; }
+function rowToJob(row: PgJobRow, { includeLease = false } = {}): ObservationJob {
+  const observation = row.observation_json == null ? null : persistedWorkerObservation(row.observation_json);
+  return { jobId: persistedStatus(row.job_id, 'job.jobId'), idempotencyKey: row.idempotency_key, ...(row.coalesce_key ? { coalesceKey: row.coalesce_key } : {}), input: persistedJobInput(row.input_json), state: persistedStatus(row.state, 'job.state'), attempts: persistedCount(row.attempts, 'job.attempts'), nextAttemptAt: persistedTimestamp(row.next_attempt_at, 'job.nextAttemptAt'), observation, result: persistedJobResult(row.result_json, observation), error: persistedJobError(row.error_json), createdAt: persistedTimestamp(row.created_at, 'job.createdAt'), ...(includeLease ? { leaseToken: row.lease_token, leaseExpiresAt: persistedTimestamp(row.lease_expires_at, 'job.leaseExpiresAt') } : {}) };
+}
 function rowToAgentUsage(row: PgAgentUsageRow): AgentUsageReservation { return { usageId: row.usage_id, accountId: row.account_id, routeId: row.route_id, requestKey: row.request_key, credits: String(row.credits), reservedAt: persistedTimestamp(row.reserved_at, 'agent usage reservedAt'), state: row.state }; }
 function assertSameX402CreditPurchase(existing: X402CreditPurchase, input: X402CreditPurchase) {
   for (const key of ['purchaseId', 'paymentLedgerId', 'accountId', 'packId', 'credits', 'priceUsd', 'resourceUrl'] as const) if (existing[key] !== input[key]) throw commercialError('IDEMPOTENCY_CONFLICT', 'x402 credit purchase identifier was reused with different purchase details');

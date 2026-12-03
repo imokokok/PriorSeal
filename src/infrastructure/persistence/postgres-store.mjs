@@ -7,7 +7,7 @@ import { createMerkleProof, merkleAppendNodes, merkleNodeKey, requiredMerkleNode
 import { assertReceiptIdentity } from "./receipt-identity.mjs";
 import { assertX402PaymentLedgerEvent } from "../../domain/x402-payment-ledger.mjs";
 import { hyperliquidCloidReservation } from "../../domain/hyperliquid.mjs";
-import { persistedAcceptance, persistedArchiveEntry, persistedAuthorization, persistedCount, persistedIntent, persistedJobError, persistedJobInput, persistedJobResult, persistedJson, persistedObservation, persistedPolicy, persistedReceipt, persistedStatus, persistedTimestamp, persistedWorkerObservation } from "./persisted-records.mjs";
+import { compactJobResult, persistedAcceptance, persistedArchiveEntry, persistedAuthorization, persistedCount, persistedIntent, persistedJobError, persistedJobInput, persistedJobResult, persistedJson, persistedObservation, persistedPolicy, persistedReceipt, persistedStatus, persistedTimestamp, persistedWorkerObservation, restoreJobReceipt } from "./persisted-records.mjs";
 function agentAccountState(row) {
   return { accountId: row.account_id, provisionedCredits: String(row.provisioned_credits), remainingCredits: String(row.remaining_credits), status: row.status };
 }
@@ -44,6 +44,7 @@ async function appendMerkleIndex(client, sequence, entryHash) {
 }
 function createPostgresStore(pool) {
   if (!pool?.query) throw new TypeError("createPostgresStore requires a pg-compatible pool");
+  const restoreJob = (row) => restoreJobReceipt(rowToJob(row), async (receiptId) => (await pool.query("SELECT receipt_json FROM receipts WHERE receipt_id=$1", [receiptId])).rows[0]?.receipt_json);
   return {
     archiveRetention: "until_operator_deletion",
     async appendX402PaymentLedgerEvent(value) {
@@ -479,7 +480,7 @@ function createPostgresStore(pool) {
         const inserted = await pool.query(`INSERT INTO observation_jobs (job_id,idempotency_key,coalesce_key,input_json,state,attempts,next_attempt_at) VALUES ($1,$2,$3,$4,$5,$6,to_timestamp($7 / 1000.0)) ON CONFLICT DO NOTHING RETURNING *`, [job.jobId, idempotencyKey, coalesceKey, job.input, job.state, job.attempts, job.nextAttemptAt]);
         if (inserted.rows[0]) return rowToJob(inserted.rows[0]);
         const existing = await pool.query(`SELECT * FROM observation_jobs WHERE idempotency_key=$1 OR (coalesce_key=$2 AND state IN ('QUEUED','RUNNING','RETRY_WAIT')) ORDER BY CASE WHEN idempotency_key=$1 THEN 0 ELSE 1 END LIMIT 1`, [idempotencyKey, coalesceKey]);
-        if (existing.rows[0]) return rowToJob(existing.rows[0]);
+        if (existing.rows[0]) return restoreJob(existing.rows[0]);
       }
       throw new Error("Observation job enqueue conflict could not be resolved");
     },
@@ -503,12 +504,17 @@ function createPostgresStore(pool) {
       return result.rows[0] && rowToJob(result.rows[0], { includeLease: true });
     },
     async saveJob(job) {
-      const result = await pool.query(`UPDATE observation_jobs SET state=$2,attempts=$3,next_attempt_at=to_timestamp($4 / 1000.0),observation_json=$5,result_json=$6,error_json=$7,lease_token=NULL,lease_expires_at=NULL,updated_at=now() WHERE job_id=$1 AND lease_token=$8 RETURNING *`, [job.jobId, job.state, job.attempts, job.nextAttemptAt, job.observation, job.result, job.error, job.leaseToken]);
-      return result.rows[0] && rowToJob(result.rows[0]);
+      const result = await pool.query(`UPDATE observation_jobs SET state=$2,attempts=$3,next_attempt_at=to_timestamp($4 / 1000.0),observation_json=$5,result_json=$6,error_json=$7,lease_token=NULL,lease_expires_at=NULL,updated_at=now() WHERE job_id=$1 AND lease_token=$8 RETURNING job_id`, [job.jobId, job.state, job.attempts, job.nextAttemptAt, job.observation, compactJobResult(job.result), job.error, job.leaseToken]);
+      return result.rows[0] && job;
     },
     async getJob(jobId) {
       const result = await pool.query("SELECT * FROM observation_jobs WHERE job_id = $1", [jobId]);
-      return result.rows[0] && rowToJob(result.rows[0]);
+      return result.rows[0] && restoreJob(result.rows[0]);
+    },
+    async getJobStatus(jobId) {
+      const result = await pool.query("SELECT job_id,state,attempts,next_attempt_at,input_json->>'authorizationId' AS authorization_id,input_json->>'txHash' AS tx_hash FROM observation_jobs WHERE job_id=$1", [jobId]);
+      const row = result.rows[0];
+      return row ? { jobId: persistedStatus(row.job_id, "job.jobId"), state: persistedStatus(row.state, "job.state"), attempts: persistedCount(row.attempts, "job.attempts"), nextAttemptAt: persistedTimestamp(row.next_attempt_at, "job.nextAttemptAt"), input: { txHash: persistedStatus(row.tx_hash, "job.input.txHash"), ...row.authorization_id == null ? {} : { authorizationId: persistedStatus(row.authorization_id, "job.input.authorizationId") } } } : void 0;
     },
     async health() {
       await pool.query("SELECT 1");
@@ -517,7 +523,8 @@ function createPostgresStore(pool) {
   };
 }
 function rowToJob(row, { includeLease = false } = {}) {
-  return { jobId: persistedStatus(row.job_id, "job.jobId"), idempotencyKey: row.idempotency_key, ...row.coalesce_key ? { coalesceKey: row.coalesce_key } : {}, input: persistedJobInput(row.input_json), state: persistedStatus(row.state, "job.state"), attempts: persistedCount(row.attempts, "job.attempts"), nextAttemptAt: persistedTimestamp(row.next_attempt_at, "job.nextAttemptAt"), observation: row.observation_json == null ? null : persistedWorkerObservation(row.observation_json), result: persistedJobResult(row.result_json), error: persistedJobError(row.error_json), createdAt: persistedTimestamp(row.created_at, "job.createdAt"), ...includeLease ? { leaseToken: row.lease_token, leaseExpiresAt: persistedTimestamp(row.lease_expires_at, "job.leaseExpiresAt") } : {} };
+  const observation = row.observation_json == null ? null : persistedWorkerObservation(row.observation_json);
+  return { jobId: persistedStatus(row.job_id, "job.jobId"), idempotencyKey: row.idempotency_key, ...row.coalesce_key ? { coalesceKey: row.coalesce_key } : {}, input: persistedJobInput(row.input_json), state: persistedStatus(row.state, "job.state"), attempts: persistedCount(row.attempts, "job.attempts"), nextAttemptAt: persistedTimestamp(row.next_attempt_at, "job.nextAttemptAt"), observation, result: persistedJobResult(row.result_json, observation), error: persistedJobError(row.error_json), createdAt: persistedTimestamp(row.created_at, "job.createdAt"), ...includeLease ? { leaseToken: row.lease_token, leaseExpiresAt: persistedTimestamp(row.lease_expires_at, "job.leaseExpiresAt") } : {} };
 }
 function rowToAgentUsage(row) {
   return { usageId: row.usage_id, accountId: row.account_id, routeId: row.route_id, requestKey: row.request_key, credits: String(row.credits), reservedAt: persistedTimestamp(row.reserved_at, "agent usage reservedAt"), state: row.state };

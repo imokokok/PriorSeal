@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createD1Store } from '../../src/infrastructure/persistence/d1-store.mjs';
+import { createD1Store, pruneExpiredIdempotencyRecords } from '../../src/infrastructure/persistence/d1-store.mjs';
 import { createMemoryStore } from '../../src/infrastructure/persistence/memory-store.mjs';
 import { archiveEntry, archiveQuery, type ArchiveAccess } from '../../src/application/archive/evidence-archive.mjs';
 import type { ObservationJob } from '../../src/application/observations/observation-worker.mjs';
@@ -13,6 +13,23 @@ const x402LedgerContext = {
   payload: { x402Version: 2 as const, accepted: { scheme: 'exact' as const, network: 'eip155:8453', amount: '10000', asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', payTo: `0x${'b'.repeat(40)}`, maxTimeoutSeconds: 300, extra: { name: 'USD Coin', version: '2' } }, payload: { opaque: 'payment' } },
   requirement: { scheme: 'exact' as const, network: 'eip155:8453', amount: '10000', asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', payTo: `0x${'b'.repeat(40)}`, maxTimeoutSeconds: 300, extra: { name: 'USD Coin', version: '2' } },
 };
+
+test('D1 prunes a bounded batch of expired idempotency responses and retains live ones', async () => {
+  const fixture = testD1();
+  try {
+    const insert = fixture.sqlite.prepare('INSERT INTO idempotency_records (scope,idempotency_key,request_hash,response_json,expires_at) VALUES (?,?,?,?,?)');
+    insert.run('scope', 'expired-1', 'hash-1', '{"ok":1}', 999);
+    insert.run('scope', 'expired-2', 'hash-2', '{"ok":2}', 999);
+    insert.run('scope', 'expired-3', 'hash-3', '{"ok":3}', 999);
+    insert.run('scope', 'live', 'hash-4', '{"ok":4}', 1001);
+
+    assert.equal(await pruneExpiredIdempotencyRecords(fixture.database, 1000, 2), 2);
+    assert.deepEqual(
+      fixture.sqlite.prepare('SELECT idempotency_key FROM idempotency_records ORDER BY idempotency_key').all().map((row) => String(row.idempotency_key)),
+      ['expired-3', 'live'],
+    );
+  } finally { fixture.sqlite.close(); }
+});
 
 test('D1 persists privacy-minimised x402 delivery events idempotently', async () => {
   const fixture = testD1();

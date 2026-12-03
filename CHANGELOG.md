@@ -76,7 +76,7 @@ items are recorded here as well.
   chain-mismatch rejection and cross-chain contradiction detection.
 
 Docs touched by this close-out: `insight/README.md` (capability matrix +
-"Scope & non-goals"), `PriorSeal/sdk/README.md` (guard inventory + settlement
+"Scope & non-goals"), the published [`priorseal-sdk` package](https://www.npmjs.com/package/priorseal-sdk) (guard inventory + settlement
 re-read boundary). New reports / quickstarts and the rebuilt upper-level report
 live outside the repositories under `~/.workbuddy/insight-capability-gap/`.
 

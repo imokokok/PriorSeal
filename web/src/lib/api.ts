@@ -6,6 +6,8 @@ export const api = createPriorSealClient({ baseUrl: BASE_URL, timeoutMs: 15_000 
 
 export type Capabilities = DeploymentCapabilities
 
+let pendingCapabilities: Promise<Capabilities> | null = null
+
 export async function consoleRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(`${BASE_URL}${path}`, { ...options, signal: options.signal ?? AbortSignal.timeout(15_000) })
   const body: unknown = await response.json()
@@ -20,4 +22,13 @@ export async function consoleRequest<T>(path: string, options: RequestInit = {})
   return body as T
 }
 
-export const getCapabilities = () => api.capabilities()
+export function getCapabilities(): Promise<Capabilities> {
+  if (pendingCapabilities) return pendingCapabilities
+  const request = api.capabilities()
+  pendingCapabilities = request
+  void request.then(
+    () => { if (pendingCapabilities === request) pendingCapabilities = null },
+    () => { if (pendingCapabilities === request) pendingCapabilities = null },
+  )
+  return request
+}

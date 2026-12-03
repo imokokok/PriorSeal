@@ -1,7 +1,7 @@
 import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { PriorSealMark } from './brand'
-import { api, type Capabilities } from './lib/api'
+import { api, getCapabilities, type Capabilities } from './lib/api'
 import { consoleNavigation, matchesConsoleNavigation } from './lib/console-navigation'
 import { hasPublishedAuthorization } from './features/capabilities/feature-registry'
 import { chains, dateTime, short } from './lib/format'
@@ -103,7 +103,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   const refreshCapabilities = useCallback(() => {
     setCapabilitiesState('loading')
     setCapabilitiesError('')
-    api.capabilities().then((value) => {
+    getCapabilities().then((value) => {
       setCapabilities(value)
       setCapabilitiesState('ready')
     }).catch((caught: Error) => {

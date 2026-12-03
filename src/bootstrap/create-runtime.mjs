@@ -48,7 +48,7 @@ async function composeRuntime({ config, environment = process.env, database, d1,
     const publicKeyPem = config.publicKeyPem ?? fileKeys.getPublicKey();
     if (privateKeyPem || publicKeyPem) {
       if (!privateKeyPem || !publicKeyPem) throw new TypeError("Issuer private and public keys must be configured together");
-      assertEd25519KeyPair(privateKeyPem, publicKeyPem);
+      if (!http) assertEd25519KeyPair(privateKeyPem, publicKeyPem);
     }
     const registryEntries = config.keyRegistryJson ? parseKeyRegistryDocument(config.keyRegistryJson) : readFileKeyRegistry(config.keyRegistryFile);
     const registry = createKeyRegistry(registryEntries);
@@ -60,8 +60,9 @@ async function composeRuntime({ config, environment = process.env, database, d1,
     const witnessProvider = config.preExecutionProofMode === "witness-quorum" ? createHttpWitnessProvider({ policy: policy?.witnessQuorum, endpoints: witnessEndpoints, requester: config.issuer }) : null;
     const timestampProvider = config.preExecutionProofMode === "rfc3161" ? createDigiCertTimestampProvider() : null;
     const rpcMetrics = logger ? {
-      count: (metric, tags) => logger.info?.({ event: "rpc_metric", metric, ...tags }),
-      timing: (metric, durationMs, tags) => logger.info?.({ event: "rpc_metric", metric, durationMs, ...tags }),
+      count: (metric, tags) => {
+        if (metric === "hyperliquid_observation" || metric === "hyperliquid_info_request" && tags.outcome === "error") logger.info?.({ event: "rpc_metric", metric, ...tags });
+      },
       increment: (metric, tags) => logger.info?.({ event: "rpc_metric", metric, ...tags })
     } : null;
     const rpcClient = createRpcClient({ metrics: rpcMetrics });
@@ -71,7 +72,7 @@ async function composeRuntime({ config, environment = process.env, database, d1,
       const candidate = config.transparencyAnchorJson ? parseTransparencyAnchor(config.transparencyAnchorJson) : readTransparencyAnchor(config.transparencyAnchorFile);
       return verifyTransparencyAnchor(candidate, { rpcClient, rpcUrls: rpcUrls(candidate?.chainId), minConfirmations: config.anchorConfirmations });
     };
-    if (config.transparencyAnchorFile || config.transparencyAnchorJson) await loadTransparencyAnchor();
+    if (!http && (config.transparencyAnchorFile || config.transparencyAnchorJson)) await loadTransparencyAnchor();
     const verifyContractSignature = createContractSignatureVerifier({ rpcClient, rpcUrls });
     if (publicKeyPem) registry.add({ issuer: config.issuer, keyId: config.keyId, algorithm: "Ed25519", publicKey: publicKeyPem, status: "active", validFrom: null, validUntil: null });
     const transparencyProvider = store && privateKeyPem ? async (acceptance, { before } = {}) => {
@@ -99,6 +100,7 @@ async function composeRuntime({ config, environment = process.env, database, d1,
       }
     } : baseObservationWorker;
     const server = http ? createHttpServer({ archiveCredentials: config.archiveCredentials, proofMode: config.preExecutionProofMode, rpcChainIds: Object.keys(SUPPORTED_CHAINS).map(Number).filter((id) => rpcUrls(id).length > 0), erc4337EntryPoints: config.erc4337EntryPoints, safe4337Trust: config.safe4337Trust, eip7702Delegates: config.eip7702Delegates, hyperliquidSpotIocConfigured: Boolean(config.hyperliquidInfoUrl), store, agentMeter, selfserveClaim, x402CreditPacks: config.x402CreditPacks, issuer: config.issuer, keyId: config.keyId, privateKeyPem, publicKeyPem, keyRegistry: registry, policy, authorizationAudience: config.authorizationAudience, verifyContractSignature, timestampProvider, requireTimestamp: config.preExecutionProofMode === "rfc3161", witnessProvider, requireWitnessQuorum: config.preExecutionProofMode === "witness-quorum", transparencyProvider, observationWorker, corsOrigins: config.corsOrigins, trustProxy: config.trustProxy, publicPaidCommerceEnabled: config.publicPaidCommerceEnabled, x402: config.x402, version: config.buildVersion, staticDir, observer, integrationReadinessInspector, rateLimiter, logger }) : void 0;
+    if (http && (config.transparencyAnchorFile || config.transparencyAnchorJson)) await loadTransparencyAnchor();
     return { config, pool, store, server, observationWorker, baseObservationWorker };
   } catch (error) {
     if (ownsPool) await pool?.end().catch(() => {

@@ -240,8 +240,8 @@ test('SDK waits for a durable observation job and returns its final receipt', as
     if (String(url).endsWith('/v1/executions/observe')) return response({ observation: { chainId: 8453, txHash: '0x1', status: 'PENDING' }, receipt: null, observationJob: { jobId: 'job-1', state: 'QUEUED' } });
     polls += 1;
     return polls === 1
-      ? response({ jobId: 'job-1', state: 'RETRY_WAIT', attempts: 1, input: {}, observation: { status: 'PENDING' }, result: null, error: null })
-      : response({ jobId: 'job-1', state: 'COMPLETED', attempts: 2, input: {}, observation: { status: 'CONFIRMED' }, result: { observation: { chainId: 8453, txHash: '0x1', status: 'CONFIRMED' }, receipt, verification: { valid: true, code: 'OK' } }, error: null });
+      ? response({ jobId: 'job-1', state: 'RETRY_WAIT', attempts: 1, nextAttemptAt: Date.now() + 20, input: { txHash: '0x1' }, observation: { status: 'PENDING' }, result: null, error: null })
+      : response({ jobId: 'job-1', state: 'COMPLETED', attempts: 2, nextAttemptAt: Date.now(), input: { txHash: '0x1' }, observation: { status: 'CONFIRMED' }, result: { observation: { chainId: 8453, txHash: '0x1', status: 'CONFIRMED' }, receipt, verification: { valid: true, code: 'OK' } }, error: null });
   } });
   const result = await client.observeExecutionUntilFinal({ authorizationId: 'auth-1', chainId: 8453, txHash: '0x1' }, { pollIntervalMs: 10, timeoutMs: 100 });
   assert.ok(result.receipt);
@@ -257,7 +257,7 @@ test('SDK waits until the retry is due without repeatedly fetching the same job'
   const client = createPriorSealClient({ fetch: async () => {
     const polledAt = Date.now();
     pollTimes.push(polledAt);
-    return response({ jobId: 'job-retry', state: polledAt >= nextAttemptAt ? 'COMPLETED' : 'RETRY_WAIT', nextAttemptAt, input: {}, observation: null, result: null, error: null });
+    return response({ jobId: 'job-retry', state: polledAt >= nextAttemptAt ? 'COMPLETED' : 'RETRY_WAIT', attempts: polledAt >= nextAttemptAt ? 2 : 1, nextAttemptAt, input: { txHash: '0x1' }, observation: null, result: null, error: null });
   } });
   const job = await client.waitForObservationJob('job-retry', { pollIntervalMs: 10, timeoutMs: 1000 });
   assert.equal(job.state, 'COMPLETED');
@@ -268,7 +268,7 @@ test('SDK waits until the retry is due without repeatedly fetching the same job'
 test('SDK wait timeout interrupts an in-flight poll and preserves the last known job', async () => {
   let polls = 0;
   const stalled: { signal?: AbortSignal } = {};
-  const previous = { jobId: 'job-stalled', state: 'QUEUED', input: { authorizationId: 'auth-1', txHash: '0x1' } };
+  const previous = { jobId: 'job-stalled', state: 'QUEUED', attempts: 0, nextAttemptAt: Date.now(), input: { authorizationId: 'auth-1', txHash: '0x1' } };
   const client = createPriorSealClient({ timeoutMs: 250, fetch: async (_url, init) => {
     if (++polls === 1) return response(previous);
     stalled.signal = init?.signal as AbortSignal;
@@ -284,7 +284,7 @@ test('SDK wait timeout interrupts an in-flight poll and preserves the last known
 
 test('SDK polling remains abortable while waiting for a retry', async () => {
   const controller = new AbortController();
-  const client = createPriorSealClient({ fetch: async () => response({ jobId: 'job-retry', state: 'RETRY_WAIT', nextAttemptAt: Date.now() + 60_000, input: {} }) });
+  const client = createPriorSealClient({ fetch: async () => response({ jobId: 'job-retry', state: 'RETRY_WAIT', attempts: 1, nextAttemptAt: Date.now() + 60_000, input: { txHash: '0x1' } }) });
   const waiting = client.waitForObservationJob('job-retry', { pollIntervalMs: 10, timeoutMs: 120_000, signal: controller.signal });
   setTimeout(() => controller.abort(), 10);
   await assert.rejects(waiting, { code: 'REQUEST_ABORTED' });

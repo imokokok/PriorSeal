@@ -7,6 +7,7 @@ type ObservationWork = { chainId?: number | string; txHash: string; confirmation
 export type ObservationWorkInput = ObservationWork & { idempotencyKey?: string; coalesceKey?: string };
 export type WorkerObservation = { status: string; txHash: string; blockHash?: string | null; finalityState?: string; previousBlockHash?: string | null; [field: string]: unknown };
 export type ObservationJob = { jobId: string; key?: string; idempotencyKey?: string; coalesceKey?: string; input: ObservationWork; state: string; attempts: number; createdAt: number; nextAttemptAt: number; updatedAt?: number; observation: WorkerObservation | null; result: ({ observation: WorkerObservation } & Record<string, unknown>) | null; error: { code: string; message: string } | null; leaseToken?: string };
+export type ObservationJobStatus = Pick<ObservationJob, 'jobId' | 'state' | 'attempts' | 'nextAttemptAt'> & { input: { txHash: string; authorizationId?: string } };
 export type ObservationRetryPlan = { maxAttempts: number; retryDelayMs: (attempt: number) => number };
 
 const SOLANA_RETRY_DELAYS_MS = [5_000, 15_000, 45_000, 90_000, 180_000];
@@ -27,6 +28,7 @@ type ObservationJobStore = {
   claimJob?: (jobId: string, now: number, leaseMs: number) => Promise<ObservationJob | undefined>;
   saveJob?: (job: ObservationJob) => Promise<unknown>;
   getJob?: (jobId: string) => Promise<ObservationJob | undefined>;
+  getJobStatus?: (jobId: string) => Promise<ObservationJobStatus | undefined>;
   listJobs?: () => Promise<ObservationJob[]>;
   getObservation?: (chainId: number | string | undefined, txHash: string) => Promise<WorkerObservation | null | undefined>;
 };
@@ -37,25 +39,29 @@ export function createObservationWorker({ observe, saveObservation, observerMana
   // the worker's lifetime, while coalesce keys only deduplicate active work.
   const jobsByKey = new Map<string, ObservationJob>();
   const activeJobsByCoalesceKey = new Map<string, ObservationJob>();
+  let wakeScheduler: (() => void) | null = null;
   async function enqueuePersistent(input: ObservationWorkInput) {
     if (!store?.enqueueJob) return enqueue(input);
     const { idempotencyKey, coalesceKey, ...workInput } = input;
     const naturalKey = `${input.chainId}:${input.txHash}:${input.confirmations ?? 0}`;
     const now = clock(); const job: ObservationJob = { jobId: randomUUID(), idempotencyKey: idempotencyKey || naturalKey, coalesceKey: coalesceKey || naturalKey, input: workInput, state: 'QUEUED', attempts: 0, createdAt: now, nextAttemptAt: now, observation: null, result: null, error: null };
-    return store.enqueueJob(job);
+    const queued = await store.enqueueJob(job);
+    wakeScheduler?.();
+    return queued;
   }
   function enqueue(input: ObservationWorkInput) {
     const { idempotencyKey, coalesceKey, ...workInput } = input; const naturalKey = `${input.chainId}:${input.txHash}:${input.confirmations ?? 0}`; const key = idempotencyKey || naturalKey; const activeKey = coalesceKey || naturalKey;
     const existing = jobsByKey.get(key);
-    if (existing) return existing;
+    if (existing) { wakeScheduler?.(); return existing; }
     const active = activeJobsByCoalesceKey.get(activeKey);
-    if (active && !terminal.has(active.state)) return active;
+    if (active && !terminal.has(active.state)) { wakeScheduler?.(); return active; }
     const job: ObservationJob = { jobId: randomUUID(), key, idempotencyKey: key, coalesceKey: activeKey, input: workInput, state: 'QUEUED', attempts: 0, createdAt: clock(), nextAttemptAt: clock(), observation: null, result: null, error: null };
-    jobs.set(job.jobId, job); jobsByKey.set(key, job); activeJobsByCoalesceKey.set(activeKey, job); return job;
+    jobs.set(job.jobId, job); jobsByKey.set(key, job); activeJobsByCoalesceKey.set(activeKey, job); wakeScheduler?.(); return job;
   }
+  const jobBatchLimit = 10;
   async function runOnce() {
     const persistentClaims = Boolean(store?.claimDueJobs);
-    const due = store?.claimDueJobs ? await store.claimDueJobs(clock(), 10, jobLeaseMs) : [...jobs.values()].filter((job) => ['QUEUED', 'RETRY_WAIT'].includes(job.state) && job.nextAttemptAt <= clock());
+    const due = store?.claimDueJobs ? await store.claimDueJobs(clock(), jobBatchLimit, jobLeaseMs) : [...jobs.values()].filter((job) => ['QUEUED', 'RETRY_WAIT'].includes(job.state) && job.nextAttemptAt <= clock());
     return processJobs(due, persistentClaims);
   }
   async function runJob(jobId: string) {
@@ -105,7 +111,66 @@ export function createObservationWorker({ observe, saveObservation, observerMana
     if (!Number.isSafeInteger(delay) || delay < 0) throw new TypeError('Observation retry policy must return a non-negative integer delay');
     return clock() + Math.floor(delay * (0.75 + jitter() * 0.5));
   }
-  return { enqueue, enqueuePersistent, get(jobId: string) { return store?.getJob ? store.getJob(jobId) : jobs.get(jobId); }, list() { return store?.listJobs ? store.listJobs() : [...jobs.values()]; }, runOnce, runJob, start(intervalMs = retryDelayMs) { const timer = setInterval(() => { runOnce().catch(() => {}); }, intervalMs); timer.unref?.(); return () => clearInterval(timer); } };
+  return {
+    enqueue,
+    enqueuePersistent,
+    get(jobId: string) { return store?.getJob ? store.getJob(jobId) : jobs.get(jobId); },
+    async getStatus(jobId: string) {
+      if (store?.getJobStatus) return store.getJobStatus(jobId);
+      const job = store?.getJob ? await store.getJob(jobId) : jobs.get(jobId);
+      return job ? { jobId: job.jobId, state: job.state, attempts: job.attempts, nextAttemptAt: job.nextAttemptAt, input: { txHash: job.input.txHash, ...(typeof job.input.authorizationId === 'string' ? { authorizationId: job.input.authorizationId } : {}) } } : undefined;
+    },
+    list() { return store?.listJobs ? store.listJobs() : [...jobs.values()]; },
+    runOnce,
+    runJob,
+    start(intervalMs = retryDelayMs) {
+      const idleIntervalMs = Math.max(intervalMs, 30_000);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let stopped = false;
+      let polling = false;
+      let wakeAfterRun = false;
+      const schedule = (delayMs: number) => {
+        if (stopped) return;
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => { timer = undefined; void poll(); }, delayMs);
+        timer.unref?.();
+      };
+      const wake = () => {
+        if (stopped) return;
+        if (polling) { wakeAfterRun = true; return; }
+        schedule(0);
+      };
+      const poll = async () => {
+        if (stopped) return;
+        if (polling) { wakeAfterRun = true; return; }
+        polling = true;
+        let processed: ObservationJob[];
+        try {
+          processed = await runOnce();
+        } catch {
+          polling = false;
+          if (wakeAfterRun) { wakeAfterRun = false; schedule(0); }
+          else schedule(intervalMs);
+          return;
+        }
+        polling = false;
+        if (stopped) return;
+        if (wakeAfterRun) { wakeAfterRun = false; schedule(0); return; }
+        if (processed.length >= jobBatchLimit) { schedule(0); return; }
+        const nextAttemptAt = processed
+          .filter((job) => job.state === 'QUEUED' || job.state === 'RETRY_WAIT')
+          .reduce<number | null>((next, job) => next === null ? job.nextAttemptAt : Math.min(next, job.nextAttemptAt), null);
+        schedule(nextAttemptAt === null ? idleIntervalMs : Math.max(0, nextAttemptAt - clock()));
+      };
+      wakeScheduler = wake;
+      schedule(0);
+      return () => {
+        stopped = true;
+        if (timer) clearTimeout(timer);
+        if (wakeScheduler === wake) wakeScheduler = null;
+      };
+    },
+  };
 }
 
 function isWorkerObservation(value: unknown): value is WorkerObservation {

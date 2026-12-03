@@ -79,11 +79,33 @@ function persistedJobInput(value) {
   string(item.txHash, "job input.txHash");
   return item;
 }
-function persistedJobResult(value) {
+function persistedJobResult(value, observation = null) {
   if (value == null) return null;
   const item = record(persistedJson(value, "job result"), "job result");
-  persistedWorkerObservation(item.observation);
-  return item;
+  const resultObservation = persistedWorkerObservation(item.observation ?? observation);
+  return { ...item, observation: resultObservation };
+}
+function compactJobResult(value) {
+  if (value == null) return null;
+  const result = { ...value };
+  delete result.observation;
+  const receipt = result.receipt;
+  delete result.receipt;
+  const receiptId = receipt && typeof receipt === "object" && !Array.isArray(receipt) ? receipt.receiptId : void 0;
+  return typeof receiptId === "string" ? { ...result, receiptRef: receiptId } : { ...result, receipt: receipt ?? null };
+}
+async function restoreJobReceipt(job, findReceipt) {
+  const result = job.result;
+  const receiptRef = result?.receiptRef;
+  if (!result || typeof receiptRef !== "string") return job;
+  const storedReceipt = await findReceipt(receiptRef);
+  if (storedReceipt == null) throw new TypeError("Persisted observation job references a missing canonical receipt");
+  const receipt = persistedReceipt(storedReceipt);
+  if (receipt.receiptId !== receiptRef) throw new TypeError("Persisted observation job receipt reference does not match its canonical receipt");
+  const restoredResult = { ...result };
+  delete restoredResult.receiptRef;
+  job.result = { ...restoredResult, observation: result.observation, receipt };
+  return job;
 }
 function persistedJobError(value) {
   if (value == null) return null;
@@ -116,6 +138,7 @@ function persistedTimestamp(value, label) {
   return milliseconds;
 }
 export {
+  compactJobResult,
   persistedAcceptance,
   persistedArchiveEntry,
   persistedAuthorization,
@@ -130,5 +153,6 @@ export {
   persistedReceipt,
   persistedStatus,
   persistedTimestamp,
-  persistedWorkerObservation
+  persistedWorkerObservation,
+  restoreJobReceipt
 };
