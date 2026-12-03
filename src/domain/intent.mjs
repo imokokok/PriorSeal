@@ -134,8 +134,10 @@ function buildHyperliquidSpotIocIntent(input) {
 }
 function buildHyperliquidProfileIocIntent(input, outcome) {
   const profile = outcome ? HYPERLIQUID_OUTCOME_IOC_PROFILE : HYPERLIQUID_PERP_IOC_PROFILE;
-  const expectedChainRef = outcome ? HYPERLIQUID_TESTNET_CHAIN_REF : HYPERLIQUID_MAINNET_CHAIN_REF;
-  if (input.chainId !== 0 || input.chainRef !== expectedChainRef) throw new PriorSealError("INVALID_CHAIN_ID", `Hyperliquid ${outcome ? "outcome" : "perp"} intents must identify ${expectedChainRef}`);
+  const expectedChainRef = outcome ? input.chainRef : HYPERLIQUID_MAINNET_CHAIN_REF;
+  if (input.chainId !== 0 || (outcome ? expectedChainRef !== HYPERLIQUID_MAINNET_CHAIN_REF && expectedChainRef !== HYPERLIQUID_TESTNET_CHAIN_REF : expectedChainRef !== HYPERLIQUID_MAINNET_CHAIN_REF)) {
+    throw new PriorSealError("INVALID_CHAIN_ID", `Hyperliquid ${outcome ? "outcome" : "perp"} intents require an explicitly supported network reference`);
+  }
   if (input.hyperliquidOrder == null) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "Hyperliquid IOC intents require hyperliquidOrder");
   const order = normalizeHyperliquidIocOrder(input.hyperliquidOrder, profile);
   const sender = normalizeHyperliquidAccount(input.sender, "sender");
@@ -145,7 +147,7 @@ function buildHyperliquidProfileIocIntent(input, outcome) {
   if (BigInt(nonce) >= BigInt(order.expiresAfter) || BigInt(order.expiresAfter) - BigInt(nonce) > BigInt(HYPERLIQUID_MAX_SPOT_IOC_LIFETIME_MS)) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "Hyperliquid IOC expiry must be later than its nonce and within five minutes");
   const validUntil = unixSeconds(input.validUntil, "validUntil");
   if (validUntil > Math.floor(order.expiresAfter / 1e3)) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "PriorSeal validity must not outlive Hyperliquid order expiry");
-  const expectedAsset = outcome ? `hyperliquid:${HYPERLIQUID_TESTNET_CHAIN_REF.split(":")[1]}/outcome:${order.assetId}` : `hyperliquid:mainnet/perp:${order.assetId}`;
+  const expectedAsset = outcome ? `${expectedChainRef}/outcome:${order.assetId}` : `hyperliquid:mainnet/perp:${order.assetId}`;
   if (input.asset !== expectedAsset) throw new PriorSealError("INVALID_ASSET", "Hyperliquid asset must match the selected execution profile and order assetId");
   if (input.chainIds != null || input.callTarget != null || input.calldataHash != null || input.transactionValue != null || input.entryPoint != null || input.entryPointCodeHash != null || input.entryPointVersion != null || input.userOperationHash != null || input.accountCallProfile != null || input.accountCallTarget != null || input.accountCallValue != null || input.accountCallDataHash != null || input.eip7702 != null || input.solanaTransaction != null) throw new PriorSealError("INVALID_INTENT", "EVM, ERC-4337, and Solana fields are not valid in a Hyperliquid IOC intent");
   const constraints = input.constraints == null ? void 0 : assertOnlyFields(input.constraints, ["minConfirmations", "maxGasUsed", "maxToleratedReorgDepth", "finalityRequirement"], "intent.constraints");

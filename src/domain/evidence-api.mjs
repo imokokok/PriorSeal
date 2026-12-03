@@ -1,7 +1,7 @@
 // Generated from evidence-api.mts by npm run core:build. Do not edit directly.
 import { hashJson } from "./hashing.mjs";
 import { SOLANA_MAINNET_CAIP2 } from "./solana.mjs";
-import { HYPERLIQUID_MAINNET_CHAIN_REF, HYPERLIQUID_TESTNET_CHAIN_REF, HYPERLIQUID_PERP_IOC_ACTION } from "./hyperliquid.mjs";
+import { HYPERLIQUID_MAINNET_CHAIN_REF, HYPERLIQUID_TESTNET_CHAIN_REF, HYPERLIQUID_PERP_IOC_ACTION, HYPERLIQUID_OUTCOME_IOC_ACTION } from "./hyperliquid.mjs";
 import { VERIFICATION_BUNDLE_SCHEMA } from "./verification-bundle.mjs";
 const EVIDENCE_API_SCHEMA = "priorseal.evidence.v1";
 const EVIDENCE_PROFILE_SCHEMA = "priorseal.evidence-profile.v1";
@@ -68,7 +68,7 @@ function evidenceProfileForChain(chainId, chainRef, action) {
     return { ...common, id: "priorseal.evidence-profile.solana-transaction.v1", family: "svm", network: SOLANA_MAINNET_CAIP2, chainId };
   }
   if (chainId === 0 && (chainRef === HYPERLIQUID_MAINNET_CHAIN_REF || chainRef === HYPERLIQUID_TESTNET_CHAIN_REF)) {
-    const outcome = chainRef === HYPERLIQUID_TESTNET_CHAIN_REF;
+    const outcome = action === HYPERLIQUID_OUTCOME_IOC_ACTION || action == null && chainRef === HYPERLIQUID_TESTNET_CHAIN_REF;
     const perp = action === HYPERLIQUID_PERP_IOC_ACTION;
     return {
       ...common,
@@ -77,7 +77,7 @@ function evidenceProfileForChain(chainId, chainRef, action) {
       network: chainRef,
       chainId,
       capabilities: [...common.capabilities, "cloid_order_status", "fill_aggregation"],
-      limitations: [...common.limitations, "The execution reference is a Hyperliquid client order id (cloid), not an EVM transaction hash.", ...outcome ? ["HIP-4 outcome profiles use testnet only and do not verify event semantics or settlement."] : perp ? ["HIP-3 oracle and contract semantics require DEX-specific review."] : ["Only HyperCore spot IOC limit orders are profile-bound."]]
+      limitations: [...common.limitations, "The execution reference is a Hyperliquid client order id (cloid), not an EVM transaction hash.", ...outcome ? ["HIP-4 observations bind to the selected mainnet or testnet network but do not verify event semantics or settlement."] : perp ? ["HIP-3 oracle and contract semantics require DEX-specific review."] : ["Only HyperCore spot IOC limit orders are profile-bound."]]
     };
   }
   if (chainId != null && chainId > 0) {

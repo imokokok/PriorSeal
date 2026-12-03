@@ -89,6 +89,7 @@ export {
   buildHyperliquidSpotIocBuilderFeeSubmission,
   buildHyperliquidSpotIocIntent,
   buildHyperliquidSpotIocSubmission,
+  hyperliquidInsightAssessmentCommitment,
   HYPERLIQUID_MAINNET_CHAIN_REF,
   HYPERLIQUID_TESTNET_CHAIN_REF,
   HYPERLIQUID_MAX_SPOT_BUILDER_FEE_TENTHS_BPS,
@@ -108,6 +109,8 @@ export type {
   HyperliquidSpotIocSubmission,
   HyperliquidPerpIocIntentInput,
   HyperliquidOutcomeIocIntentInput,
+  HyperliquidInsightAssessmentDigest,
+  HyperliquidInsightAssessmentKind,
 } from "./hyperliquid-spot.js";
 export {
   EXECUTION_COMMERCE_NAMESPACE,

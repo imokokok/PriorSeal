@@ -73,6 +73,24 @@ test('HIP-4 outcome intent binds side identity to its testnet asset id', () => {
   assert.throws(() => buildIntent({ ...outcomeInput, hyperliquidOrder: { ...outcomeInput.hyperliquidOrder, assetId: 100_000_070 } }), { code: 'INVALID_HYPERLIQUID_ORDER' });
 });
 
+test('HIP-4 outcome intent binds the explicitly selected mainnet reference and asset', () => {
+  const outcomeInput = {
+    ...input,
+    executionProfile: 'priorseal.execution-profile.hyperliquid-outcome-ioc.v1',
+    chainRef: 'hyperliquid:mainnet',
+    action: 'HYPERLIQUID_OUTCOME_IOC_ORDER',
+    asset: 'hyperliquid:mainnet/outcome:100000071',
+    hyperliquidOrder: {
+      assetId: 100_000_071, isBuy: true, limitPrice: '0.6', size: '2', timeInForce: 'Ioc' as const,
+      clientOrderId: cloid, expiresAfter: 1_700_000_060_000, marketKind: 'outcome' as const, outcomeId: 7, side: 1 as const,
+    },
+  };
+  const intent = buildIntent(outcomeInput);
+  assert.equal(intent.chainRef, 'hyperliquid:mainnet');
+  assert.equal(intent.asset, 'hyperliquid:mainnet/outcome:100000071');
+  assert.throws(() => buildIntent({ ...outcomeInput, asset: 'hyperliquid:testnet/outcome:100000071' }), { code: 'INVALID_ASSET' });
+});
+
 test('HIP-3 perp intent binds the DEX and market indexes to its asset id', () => {
   const hip3Input = {
     ...input,
