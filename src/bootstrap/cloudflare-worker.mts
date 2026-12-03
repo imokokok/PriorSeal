@@ -12,6 +12,7 @@ import { versionPayload } from '../interfaces/http/http-metadata.mjs';
 import { AGENT8004_REGISTRATION, agentIntegrationManifest, openApiSpec } from '../interfaces/http/create-http-server.mjs';
 import { pruneExpiredIdempotencyRecords } from '../infrastructure/persistence/d1-store.mjs';
 import type { ObservationJob } from '../application/observations/observation-worker.mjs';
+import { handleMcpInitializedNotificationFastPath, isMcpInitializedNotificationCandidate } from './cloudflare-mcp-notification-fast-path.mjs';
 
 type Runtime = Awaited<ReturnType<typeof createPriorSealRuntime>>;
 const assertSchemaCapability = createSchemaCapabilityGuard();
@@ -208,6 +209,21 @@ export default {
             'x-request-id': requestId(request),
           },
         }));
+      } catch (error) {
+        return unavailable(error);
+      }
+    }
+    if (isMcpInitializedNotificationCandidate(request)) {
+      try {
+        const runtimeEnvironment = cloudflareRuntimeEnvironment(environment);
+        const config = loadRuntimeConfig(runtimeEnvironment);
+        const response = await handleMcpInitializedNotificationFastPath(request, {
+          version: config.buildVersion,
+          corsOrigins: config.corsOrigins,
+          trustProxy: config.trustProxy,
+          rateLimiter: createCloudflareRateLimiter(environment.HTTP_RATE_LIMITER),
+        });
+        if (response) return withSecurityHeaders(response);
       } catch (error) {
         return unavailable(error);
       }
