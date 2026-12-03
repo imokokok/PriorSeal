@@ -1,10 +1,15 @@
 import { parseContextCommitments } from './exact-call.js'
 import { executionCommerceCommitment, type ExecutionCommerceTerms } from './execution-commerce.js'
-import type { ContextCommitment, HyperliquidSpotIocOrder, Intent } from './types.js'
+import type { ContextCommitment, HyperliquidSpotIocOrder, HyperliquidPerpIocOrder, HyperliquidOutcomeIocOrder, Intent } from './types.js'
 
 export const HYPERLIQUID_MAINNET_CHAIN_REF = 'hyperliquid:mainnet'
 export const HYPERLIQUID_SPOT_IOC_PROFILE = 'priorseal.execution-profile.hyperliquid-spot-ioc.v1'
 export const HYPERLIQUID_SPOT_IOC_ACTION = 'HYPERLIQUID_SPOT_IOC_ORDER'
+export const HYPERLIQUID_PERP_IOC_PROFILE = 'priorseal.execution-profile.hyperliquid-perp-ioc.v1'
+export const HYPERLIQUID_PERP_IOC_ACTION = 'HYPERLIQUID_PERP_IOC_ORDER'
+export const HYPERLIQUID_OUTCOME_IOC_PROFILE = 'priorseal.execution-profile.hyperliquid-outcome-ioc.v1'
+export const HYPERLIQUID_OUTCOME_IOC_ACTION = 'HYPERLIQUID_OUTCOME_IOC_ORDER'
+export const HYPERLIQUID_TESTNET_CHAIN_REF = 'hyperliquid:testnet'
 export const HYPERLIQUID_MAX_SPOT_IOC_LIFETIME_MS = 5 * 60_000
 export const HYPERLIQUID_OUTCOME_ASSET_ID_MIN = 100_000_000
 /** Hyperliquid documents a 1% builder-fee ceiling for spot quote/collateral sides. */
@@ -87,6 +92,148 @@ export function buildHyperliquidSpotIocIntent(input: HyperliquidSpotIocIntentInp
     ...(input.contextCommitments ? { contextCommitments: parseContextCommitments(input.contextCommitments) } : {}),
     ...(input.constraints ? { constraints: input.constraints } : {}),
   }
+}
+
+export type HyperliquidPerpIocIntentInput = HyperliquidSpotIocIntentInput & {
+  coin: string
+  /** Required with `dexIndex` and `marketIndex` for a HIP-3 asset id. */
+  dex?: string
+  /** Index in the `perpDexs` Info response; omitted for the first perp DEX. */
+  dexIndex?: number
+  /** Index in that DEX's `meta.universe`; omitted for the first perp DEX. */
+  marketIndex?: number
+}
+
+/** Build a mainnet perps intent, including HIP-3 DEX identity when applicable. */
+export function buildHyperliquidPerpIocIntent(input: HyperliquidPerpIocIntentInput): Intent {
+  identifier(input.intentId, 'intentId')
+  const account = address(input.account, 'account')
+  const coin = boundedCoin(input.coin, 'coin')
+  const assetId = positiveInteger(input.assetId, 'assetId', 0, HYPERLIQUID_OUTCOME_ASSET_ID_MIN - 1)
+  const dex = input.dex === undefined ? undefined : boundedDex(input.dex)
+  const hasDexIndexes = input.dexIndex !== undefined || input.marketIndex !== undefined
+  let dexIndex: number | undefined
+  let marketIndex: number | undefined
+  if (dex) {
+    if (input.dexIndex === undefined || input.marketIndex === undefined) throw new TypeError('HIP-3 intent requires dexIndex and marketIndex from reviewed market metadata')
+    dexIndex = positiveInteger(input.dexIndex, 'dexIndex', 1, 10_000)
+    marketIndex = positiveInteger(input.marketIndex, 'marketIndex', 0, 10_000)
+    if (assetId !== 100_000 + dexIndex * 10_000 + marketIndex) throw new TypeError('HIP-3 assetId must match its DEX and market indexes')
+  } else if (hasDexIndexes) {
+    throw new TypeError('dexIndex and marketIndex require a HIP-3 dex')
+  }
+  if (assetId >= 100_000 && !dex) throw new TypeError('HIP-3 assetId requires an explicit dex')
+  if (dex && assetId < 100_000) throw new TypeError('HIP-3 assetId must be in the builder-deployed perp range')
+  if (dex && !coin.startsWith(`${dex}:`)) throw new TypeError('HIP-3 coin must include its matching DEX prefix')
+  if (!dex && coin.includes(':')) throw new TypeError('A DEX-qualified coin requires dex')
+  const order: HyperliquidPerpIocOrder = {
+    assetId,
+    isBuy: boolean(input.isBuy, 'isBuy'),
+    limitPrice: decimal(input.limitPrice, 'limitPrice', false),
+    size: decimal(input.size, 'size', true),
+    timeInForce: 'Ioc',
+    clientOrderId: cloid(input.clientOrderId),
+    expiresAfter: milliseconds(input.expiresAfter, 'expiresAfter'),
+    marketKind: 'perp',
+    coin,
+    ...(dex ? { dex, dexIndex, marketIndex } : {}),
+  }
+  if (compareDecimal(order.limitPrice, '0') <= 0) throw new TypeError('perp limitPrice must be positive')
+  const nonce = milliseconds(input.nonce, 'nonce').toString(10)
+  assertIocWindow(nonce, order.expiresAfter, input.validUntil)
+  validateConstraints(input.constraints)
+  return {
+    schema: 'priorseal.intent.v2', executionProfile: HYPERLIQUID_PERP_IOC_PROFILE,
+    intentId: input.intentId, chainId: 0, chainRef: HYPERLIQUID_MAINNET_CHAIN_REF,
+    action: HYPERLIQUID_PERP_IOC_ACTION, asset: `hyperliquid:mainnet/perp:${order.assetId}`,
+    amount: uintString(input.amount, 'amount'), sender: account, recipient: account,
+    validUntil: input.validUntil, nonce, hyperliquidOrder: order,
+    ...(input.contextCommitments ? { contextCommitments: parseContextCommitments(input.contextCommitments) } : {}),
+    ...(input.constraints ? { constraints: input.constraints } : {}),
+  }
+}
+
+export type HyperliquidOutcomeIocIntentInput = Omit<HyperliquidSpotIocIntentInput, 'assetId'> & {
+  outcomeId: number
+  side: 0 | 1
+}
+
+/** Build a testnet HIP-4 outcome intent. The helper does not infer market rules. */
+export function buildHyperliquidOutcomeIocIntent(input: HyperliquidOutcomeIocIntentInput): Intent {
+  identifier(input.intentId, 'intentId')
+  const account = address(input.account, 'account')
+  const outcomeId = positiveInteger(input.outcomeId, 'outcomeId', 1, 1_000_000_000)
+  if (input.side !== 0 && input.side !== 1) throw new TypeError('side must be 0 (Yes) or 1 (No)')
+  const assetId = 100_000_000 + 10 * outcomeId + input.side
+  const order: HyperliquidOutcomeIocOrder = {
+    assetId,
+    isBuy: boolean(input.isBuy, 'isBuy'),
+    limitPrice: decimal(input.limitPrice, 'limitPrice', false),
+    size: decimal(input.size, 'size', true),
+    timeInForce: 'Ioc',
+    clientOrderId: cloid(input.clientOrderId),
+    expiresAfter: milliseconds(input.expiresAfter, 'expiresAfter'),
+    marketKind: 'outcome', outcomeId, side: input.side,
+  }
+  const nonce = milliseconds(input.nonce, 'nonce').toString(10)
+  assertIocWindow(nonce, order.expiresAfter, input.validUntil)
+  if (compareDecimal(order.limitPrice, '0') <= 0 || Number(order.limitPrice) > 1) throw new TypeError('HIP-4 outcome limitPrice must be greater than zero and at most one quote unit')
+  validateConstraints(input.constraints)
+  return {
+    schema: 'priorseal.intent.v2', executionProfile: HYPERLIQUID_OUTCOME_IOC_PROFILE,
+    intentId: input.intentId, chainId: 0, chainRef: HYPERLIQUID_TESTNET_CHAIN_REF,
+    action: HYPERLIQUID_OUTCOME_IOC_ACTION, asset: `hyperliquid:testnet/outcome:${assetId}`,
+    amount: uintString(input.amount, 'amount'), sender: account, recipient: account,
+    validUntil: input.validUntil, nonce, hyperliquidOrder: order,
+    ...(input.contextCommitments ? { contextCommitments: parseContextCommitments(input.contextCommitments) } : {}),
+    ...(input.constraints ? { constraints: input.constraints } : {}),
+  }
+}
+
+/** Format the exact action for the user's wallet; it never signs or submits. */
+export function buildHyperliquidIocSubmission(intent: Intent) {
+  const profile = intent.executionProfile
+  const spot = profile === HYPERLIQUID_SPOT_IOC_PROFILE
+  const perp = profile === HYPERLIQUID_PERP_IOC_PROFILE
+  const outcome = profile === HYPERLIQUID_OUTCOME_IOC_PROFILE
+  const expectedChain = outcome ? HYPERLIQUID_TESTNET_CHAIN_REF : HYPERLIQUID_MAINNET_CHAIN_REF
+  const expectedAction = spot ? HYPERLIQUID_SPOT_IOC_ACTION : perp ? HYPERLIQUID_PERP_IOC_ACTION : HYPERLIQUID_OUTCOME_IOC_ACTION
+  if ((!spot && !perp && !outcome) || intent.schema !== 'priorseal.intent.v2' || intent.chainId !== 0 || intent.chainRef !== expectedChain || intent.action !== expectedAction || !intent.hyperliquidOrder) throw new TypeError('intent is not a supported Hyperliquid IOC authorization')
+  const account = address(intent.sender, 'intent.sender')
+  if (intent.recipient !== account) throw new TypeError('intent Hyperliquid sender and recipient must match')
+  const rawOrder = intent.hyperliquidOrder
+  if (rawOrder.timeInForce !== 'Ioc' || !Number.isSafeInteger(rawOrder.expiresAfter) || rawOrder.expiresAfter <= 0) throw new TypeError('intent Hyperliquid IOC fields are invalid')
+  const base = {
+    assetId: rawOrder.assetId,
+    isBuy: boolean(rawOrder.isBuy, 'isBuy'),
+    limitPrice: decimal(rawOrder.limitPrice, 'limitPrice', false),
+    size: decimal(rawOrder.size, 'size', true),
+    timeInForce: 'Ioc' as const,
+    clientOrderId: cloid(rawOrder.clientOrderId),
+    expiresAfter: milliseconds(rawOrder.expiresAfter, 'intent.hyperliquidOrder.expiresAfter'),
+  }
+  if (outcome) {
+    if (!('marketKind' in rawOrder) || rawOrder.marketKind !== 'outcome' || (rawOrder.side !== 0 && rawOrder.side !== 1)
+      || !Number.isSafeInteger(rawOrder.outcomeId) || rawOrder.outcomeId <= 0 || base.assetId !== 100_000_000 + 10 * rawOrder.outcomeId + rawOrder.side
+      || compareDecimal(base.limitPrice, '0') <= 0 || Number(base.limitPrice) > 1) throw new TypeError('intent HIP-4 outcome order metadata is invalid')
+  } else if (perp) {
+    if (!('marketKind' in rawOrder) || rawOrder.marketKind !== 'perp' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(rawOrder.coin)
+      || (rawOrder.dex !== undefined && (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(rawOrder.dex) || !rawOrder.coin.startsWith(`${rawOrder.dex}:`)
+        || typeof rawOrder.dexIndex !== 'number' || !Number.isSafeInteger(rawOrder.dexIndex) || rawOrder.dexIndex < 1 || rawOrder.dexIndex >= 10_000
+        || typeof rawOrder.marketIndex !== 'number' || !Number.isSafeInteger(rawOrder.marketIndex) || rawOrder.marketIndex < 0 || rawOrder.marketIndex >= 10_000
+        || base.assetId !== 100_000 + rawOrder.dexIndex * 10_000 + rawOrder.marketIndex))
+      || (!rawOrder.dex && (rawOrder.coin.includes(':') || base.assetId >= 100_000 || rawOrder.dexIndex !== undefined || rawOrder.marketIndex !== undefined)) || base.assetId < 0 || base.assetId >= HYPERLIQUID_OUTCOME_ASSET_ID_MIN
+      || compareDecimal(base.limitPrice, '0') <= 0) throw new TypeError('intent HIP-3 perp order metadata is invalid')
+  } else if ('marketKind' in rawOrder || base.assetId < 10_000 || base.assetId >= HYPERLIQUID_OUTCOME_ASSET_ID_MIN) {
+    throw new TypeError('intent spot order metadata is invalid')
+  }
+  const order = rawOrder
+  const expectedAsset = `hyperliquid:${outcome ? 'testnet' : 'mainnet'}/${spot ? 'spot' : perp ? 'perp' : 'outcome'}:${order.assetId}`
+  if (intent.asset !== expectedAsset) throw new TypeError('intent Hyperliquid asset does not match its profile')
+  const nonce = milliseconds(intent.nonce ?? '', 'intent.nonce')
+  assertIocWindow(nonce.toString(10), order.expiresAfter, intent.validUntil)
+  const action = { type: 'order' as const, orders: [{ a: base.assetId, b: base.isBuy, p: base.limitPrice, s: base.size, r: false as const, t: { limit: { tif: 'Ioc' as const } }, c: base.clientOrderId }], grouping: 'na' as const }
+  return { schema: 'priorseal.hyperliquid-ioc-submission.v1' as const, account, clientOrderId: base.clientOrderId, nonce, expiresAfter: base.expiresAfter, action }
 }
 
 export type HyperliquidSpotIocSubmission = {
@@ -250,6 +397,27 @@ function percentageFromTenthsOfBasisPoint(value: number): string {
 
 function identifier(value: unknown, field: string): void {
   if (typeof value !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value)) throw new TypeError(`${field} is invalid`)
+}
+
+function boundedCoin(value: unknown, field: string): string {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(value)) throw new TypeError(`${field} must be a bounded Hyperliquid coin symbol`)
+  return value
+}
+
+function boundedDex(value: unknown): string {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(value)) throw new TypeError('dex must be a bounded HIP-3 DEX name')
+  return value
+}
+
+function positiveInteger(value: unknown, field: string, minimum: number, maximumExclusive: number): number {
+  if (!Number.isSafeInteger(value) || Number(value) < minimum || Number(value) >= maximumExclusive) throw new TypeError(`${field} is outside the supported integer range`)
+  return Number(value)
+}
+
+function assertIocWindow(nonce: string, expiresAfter: number, validUntil: number): void {
+  if (BigInt(nonce) >= BigInt(expiresAfter)) throw new TypeError('expiresAfter must be later than nonce')
+  if (BigInt(expiresAfter) - BigInt(nonce) > BigInt(HYPERLIQUID_MAX_SPOT_IOC_LIFETIME_MS)) throw new TypeError(`expiresAfter must be within ${HYPERLIQUID_MAX_SPOT_IOC_LIFETIME_MS}ms of nonce`)
+  if (!Number.isSafeInteger(validUntil) || validUntil <= 0 || validUntil > Math.floor(expiresAfter / 1000)) throw new TypeError('validUntil must be positive Unix seconds no later than expiresAfter')
 }
 
 function uintString(value: bigint | number | string, field: string): string {

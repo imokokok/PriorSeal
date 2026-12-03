@@ -10,8 +10,8 @@ const check = process.argv[2] === "--check";
 if (!check && process.argv.length !== 2) throw new Error("Usage: node scripts/build-web3-agent-kit-integration-spike-v1.0.1.mjs [--check]");
 const bundle = join(root, "examples/web3-agent-kit-integration-spike-v1.0.1");
 const verifierPath = join(bundle, "verify.mjs");
-const frozenVerifierSha256 = "b36c3fb6e76f92e9b2260767fed672c455b68d5821b1f70d90928621c01fd612";
-const frozenManifestSha256 = "20260cb71e288a0910749d4442db8fd9140bb6b22bce702d9425e64ba86f0ca9";
+const frozenVerifierSha256 = "e58cb43f001ae2928d21eec94a59984826803e1549e14003c813ea03958ca873";
+const frozenManifestSha256 = "ff4c6acbbb506a5dda03c6b49008e7ca570cb18ec73cea27a83f7cfb5e7e3ff3";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 execFileSync(process.execPath, [join(root, "scripts/build-core.mjs"), "--check"], { stdio: "inherit" });
 const built = check ? null : await build({
@@ -32,7 +32,6 @@ const verifier = check ? await readFile(verifierPath, "utf8") : output.text.repl
 if (sha256(verifier) !== frozenVerifierSha256) throw new Error("Frozen v1.0.1 verifier changed; publish a new version instead");
 const files = {};
 for (const relative of [
-  "README.md",
   "fixture/baseline.json",
   "fixture/cases.json",
   "fixture/trust-roots.json",

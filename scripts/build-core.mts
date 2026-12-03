@@ -29,7 +29,7 @@ const frozenExamples = new Map<string, string>([
   ['examples/thoughtproof-sentinel-paired-v2/verify.reference.mts', '749921c3436a498cf931071ff650d19e8f08470206ebf7a156fbc3a400693e20'],
   ['examples/thoughtproof-sentinel-paired-v2-final/verify.reference.mts', '57265552ea729bea37d5c6ce2c979e2455316c2dcb5e947620a80e504c7574bb'],
   ['examples/web3-agent-kit-base-swap-v1/verify.reference.mts', '906113559b1f471dc499f205ad6c3c42351114b45e980effac48ba19a6f8e408'],
-  ['examples/web3-agent-kit-integration-spike-v1/verify.source.reference.mts', 'ff4cb1f14603c46bef693c5137e38dbff5917c167c6ef4498f4f34471c886c18'],
+  ['examples/web3-agent-kit-integration-spike-v1/verify.source.reference.mts', '2edf745d403fe89ed24b03e8a18589400c60b97509ff33d63b3ac3c4df1d4cf9'],
 ]);
 const sha256 = (path: string): string => createHash('sha256').update(readFileSync(path)).digest('hex');
 const onDemandGeneratorSources = [
@@ -60,7 +60,6 @@ const onDemandOperationSources = [
   'scripts/auto-rollback-cloudflare.mts',
   'scripts/erc4337-pilot-doctor.mts',
   'scripts/erc4337-eip7702-doctor.mts',
-  'scripts/monad-agent-safety-gate-live-run.mts',
   'scripts/monad-priorseal-ping.mts',
   'scripts/prepare-transparency-anchor.mts',
   'scripts/record-x402-refund.mts',

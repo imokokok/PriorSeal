@@ -76,6 +76,11 @@ export class TelegramBotState extends DurableObject<Env> {
         expires_at INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0
       )`)
       ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS market_selections_expiry ON market_selections(expires_at)')
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS kalshi_market_selections (
+        token TEXT PRIMARY KEY, telegram_user_id TEXT NOT NULL, market_ticker TEXT NOT NULL,
+        title TEXT NOT NULL, expires_at INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0
+      )`)
+      ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS kalshi_market_selections_expiry ON kalshi_market_selections(expires_at)')
       ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS event_market_selections (
         token TEXT PRIMARY KEY, telegram_user_id TEXT NOT NULL, event_slug TEXT NOT NULL,
         event_title TEXT NOT NULL, markets_json TEXT NOT NULL, expires_at INTEGER NOT NULL,
@@ -87,6 +92,7 @@ export class TelegramBotState extends DurableObject<Env> {
         request_json TEXT NOT NULL, quoted_cost INTEGER NOT NULL, expires_at INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0
       )`)
       ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS scenario_quotes_expiry ON scenario_quotes(expires_at)')
+      ctx.storage.sql.exec(`DELETE FROM scenario_quotes WHERE request_json LIKE '%"accountAddress"%'`)
       ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS evidence_quotes (
         token TEXT PRIMARY KEY, telegram_user_id TEXT NOT NULL, market_id TEXT NOT NULL,
         quoted_cost INTEGER NOT NULL, expires_at INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0
@@ -110,7 +116,7 @@ export class TelegramBotState extends DurableObject<Env> {
         PRIMARY KEY(month, update_id)
       )`)
       const nextExpiry = ctx.storage.sql.exec<{ expires_at: number }>(
-        'SELECT MIN(expires_at) AS expires_at FROM source_evidence',
+        'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes)',
       ).toArray()[0]?.expires_at
       if (typeof nextExpiry === 'number') await ctx.storage.setAlarm(nextExpiry * 1000)
     })
@@ -200,7 +206,7 @@ export class TelegramBotState extends DurableObject<Env> {
       'DELETE FROM source_evidence WHERE update_id IN (SELECT update_id FROM source_evidence ORDER BY recorded_at DESC LIMIT -1 OFFSET ?)',
       MAX_SOURCE_EVIDENCE_RECORDS,
     )
-    await this.scheduleEvidenceExpiry()
+    await this.scheduleExpiryAlarm()
   }
 
   async getSourceEvidence(updateId: number, now: number): Promise<{
@@ -222,7 +228,7 @@ export class TelegramBotState extends DurableObject<Env> {
     if (!row) return null
     if (row.expires_at <= now) {
       sql.exec('DELETE FROM source_evidence WHERE update_id = ?', updateId)
-      await this.scheduleEvidenceExpiry()
+      await this.scheduleExpiryAlarm()
       return null
     }
     return {
@@ -236,12 +242,13 @@ export class TelegramBotState extends DurableObject<Env> {
   async alarm(): Promise<void> {
     const now = Math.floor(Date.now() / 1000)
     this.ctx.storage.sql.exec('DELETE FROM source_evidence WHERE expires_at <= ?', now)
-    await this.scheduleEvidenceExpiry()
+    this.ctx.storage.sql.exec('DELETE FROM scenario_quotes WHERE expires_at <= ?', now)
+    await this.scheduleExpiryAlarm()
   }
 
-  private async scheduleEvidenceExpiry(): Promise<void> {
+  private async scheduleExpiryAlarm(): Promise<void> {
     const nextExpiry = this.ctx.storage.sql.exec<{ expires_at: number }>(
-      'SELECT MIN(expires_at) AS expires_at FROM source_evidence',
+      'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes)',
     ).toArray()[0]?.expires_at
     if (typeof nextExpiry === 'number') await this.ctx.storage.setAlarm(nextExpiry * 1000)
     else await this.ctx.storage.deleteAlarm()
@@ -387,6 +394,31 @@ export class TelegramBotState extends DurableObject<Env> {
     return { marketId: row.market_id, marketSlug: row.market_slug, question: row.question, outcome: outcomes[outcomeIndex] as string }
   }
 
+  createKalshiMarketSelection(token: string, telegramUserId: number, marketTicker: string, title: string, expiresAt: number, now: number): void {
+    if (!/^[a-f0-9]{24}$/.test(token) || !Number.isSafeInteger(telegramUserId) || telegramUserId <= 0 ||
+        !/^[A-Z0-9][A-Z0-9._:-]{0,255}$/.test(marketTicker) || !title.trim() || title.length > 2_048 ||
+        !Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt > now + 300) {
+      throw new TypeError('Invalid Kalshi selection')
+    }
+    const sql = this.ctx.storage.sql
+    sql.exec('DELETE FROM kalshi_market_selections WHERE expires_at <= ?', now)
+    sql.exec('INSERT INTO kalshi_market_selections(token, telegram_user_id, market_ticker, title, expires_at) VALUES (?, ?, ?, ?, ?)',
+      token, String(telegramUserId), marketTicker, title, expiresAt)
+  }
+
+  consumeKalshiMarketSelection(token: string, telegramUserId: number, side: 'yes' | 'no', now: number): { ticker: string; title: string; side: 'yes' | 'no' } | null {
+    if (!/^[a-f0-9]{24}$/.test(token) || !Number.isSafeInteger(telegramUserId) || telegramUserId <= 0 ||
+        !['yes', 'no'].includes(side) || !Number.isSafeInteger(now) || now < 0) return null
+    const sql = this.ctx.storage.sql
+    const row = sql.exec<{ market_ticker: string; title: string; expires_at: number; consumed: number }>(
+      'SELECT market_ticker, title, expires_at, consumed FROM kalshi_market_selections WHERE token = ? AND telegram_user_id = ? LIMIT 1',
+      token, String(telegramUserId),
+    ).toArray()[0]
+    if (!row || row.expires_at <= now || row.consumed !== 0 || !/^[A-Z0-9][A-Z0-9._:-]{0,255}$/.test(row.market_ticker) || !row.title.trim()) return null
+    sql.exec('UPDATE kalshi_market_selections SET consumed = 1 WHERE token = ? AND consumed = 0', token)
+    return { ticker: row.market_ticker, title: row.title, side }
+  }
+
   createEventMarketSelection(
     token: string,
     telegramUserId: number,
@@ -464,16 +496,25 @@ export class TelegramBotState extends DurableObject<Env> {
     return option as EventMarketOption
   }
 
-  createScenarioQuote(token: string, telegramUserId: number, scenario: string, requestJson: string, cost: number, expiresAt: number, now: number): void {
+  async createScenarioQuote(token: string, telegramUserId: number, scenario: string, requestJson: string, cost: number, expiresAt: number, now: number): Promise<void> {
     if (!/^[a-f0-9]{24}$/.test(token) || !Number.isSafeInteger(telegramUserId) || telegramUserId <= 0 ||
         !['base_lending', 'hyperliquid_perps', 'dex_swap'].includes(scenario) || new TextEncoder().encode(requestJson).byteLength > 4096 ||
         !Number.isSafeInteger(cost) || cost <= 0 || !Number.isSafeInteger(now) || !Number.isSafeInteger(expiresAt) ||
         expiresAt <= now || expiresAt > now + 7 * 86_400) throw new TypeError('Invalid Telegram scenario quote')
     const parsed: unknown = JSON.parse(requestJson)
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new TypeError('Invalid Telegram scenario request')
+    const quote = parsed as Record<string, unknown>
+    const input = quote.input
+    if (!input || typeof input !== 'object' || Array.isArray(input) || 'accountAddress' in input ||
+        (quote.accountReadRequested !== undefined && quote.accountReadRequested !== true) ||
+        (quote.accountReadRequested === true && expiresAt > now + 10 * 60) ||
+        (quote.accountReadRequested === true && (!['base_lending', 'hyperliquid_perps'].includes(scenario) || quote.scenario !== scenario))) {
+      throw new TypeError('Telegram scenario quotes must not persist a public account address')
+    }
     const sql = this.ctx.storage.sql
     sql.exec('DELETE FROM scenario_quotes WHERE expires_at <= ?', now)
     sql.exec('INSERT INTO scenario_quotes(token, telegram_user_id, scenario, request_json, quoted_cost, expires_at) VALUES (?, ?, ?, ?, ?, ?)', token, String(telegramUserId), scenario, requestJson, cost, expiresAt)
+    await this.scheduleExpiryAlarm()
   }
 
   consumeScenarioQuote(token: string, telegramUserId: number, now: number): { scenario: string; request: Record<string, unknown>; cost: number } | null {
@@ -485,7 +526,51 @@ export class TelegramBotState extends DurableObject<Env> {
     let request: unknown
     try { request = JSON.parse(row.request_json) } catch { return null }
     if (!request || typeof request !== 'object' || Array.isArray(request)) return null
-    sql.exec('UPDATE scenario_quotes SET consumed = 1 WHERE token = ? AND consumed = 0', token)
+    sql.exec('DELETE FROM scenario_quotes WHERE token = ? AND consumed = 0', token)
+    return { scenario: row.scenario, request: request as Record<string, unknown>, cost: row.quoted_cost }
+  }
+
+  confirmScenarioAccountRead(token: string, telegramUserId: number, now: number): { scenario: string } | null {
+    const sql = this.ctx.storage.sql
+    const row = sql.exec<{ scenario: string; request_json: string; expires_at: number; consumed: number }>(
+      'SELECT scenario, request_json, expires_at, consumed FROM scenario_quotes WHERE token = ? AND telegram_user_id = ? LIMIT 1', token, String(telegramUserId),
+    ).toArray()[0]
+    if (!row || ![0, 2].includes(row.consumed) || row.expires_at <= now || !['base_lending', 'hyperliquid_perps'].includes(row.scenario)) return null
+    let request: unknown
+    try { request = JSON.parse(row.request_json) } catch { return null }
+    if (!request || typeof request !== 'object' || Array.isArray(request) ||
+        (request as Record<string, unknown>).scenario !== row.scenario ||
+        (request as Record<string, unknown>).accountReadRequested !== true) return null
+    const input = (request as Record<string, unknown>).input
+    if (!input || typeof input !== 'object' || Array.isArray(input) || 'accountAddress' in input) return null
+    if (row.consumed === 0) {
+      sql.exec('UPDATE scenario_quotes SET consumed = 2 WHERE token = ? AND telegram_user_id = ? AND consumed = 0', token, String(telegramUserId))
+    }
+    return { scenario: row.scenario }
+  }
+
+  releaseScenarioAccountRead(token: string, telegramUserId: number, now: number): void {
+    this.ctx.storage.sql.exec(
+      'UPDATE scenario_quotes SET consumed = 0 WHERE token = ? AND telegram_user_id = ? AND expires_at > ? AND consumed = 2',
+      token, String(telegramUserId), now,
+    )
+  }
+
+  consumeScenarioAccountAddress(token: string, telegramUserId: number, now: number): { scenario: string; request: Record<string, unknown>; cost: number } | null {
+    const sql = this.ctx.storage.sql
+    const row = sql.exec<{ scenario: string; request_json: string; quoted_cost: number; expires_at: number; consumed: number }>(
+      'SELECT scenario, request_json, quoted_cost, expires_at, consumed FROM scenario_quotes WHERE token = ? AND telegram_user_id = ? LIMIT 1', token, String(telegramUserId),
+    ).toArray()[0]
+    if (!row || row.consumed !== 2 || row.expires_at <= now || !['base_lending', 'hyperliquid_perps'].includes(row.scenario)) return null
+    let request: unknown
+    try { request = JSON.parse(row.request_json) } catch { return null }
+    if (!request || typeof request !== 'object' || Array.isArray(request) ||
+        (request as Record<string, unknown>).scenario !== row.scenario ||
+        (request as Record<string, unknown>).accountReadRequested !== true) return null
+    const input = (request as Record<string, unknown>).input
+    if (!input || typeof input !== 'object' || Array.isArray(input) || 'accountAddress' in input) return null
+    sql.exec('DELETE FROM scenario_quotes WHERE token = ? AND telegram_user_id = ? AND consumed = 2', token, String(telegramUserId))
+    delete (request as Record<string, unknown>).accountReadRequested
     return { scenario: row.scenario, request: request as Record<string, unknown>, cost: row.quoted_cost }
   }
 
@@ -532,7 +617,6 @@ export class TelegramBotState extends DurableObject<Env> {
   getPolymarketLatencyReserve(now: number): { reserveMs: number; source: 'cold-start-cap' | 'measured-p999' } | null {
     if (!Number.isSafeInteger(now) || now < 0) throw new TypeError('Invalid latency sample cutoff')
     const sql = this.ctx.storage.sql
-    sql.exec('DELETE FROM polymarket_latency_samples WHERE recorded_at < ?', now - 30 * 86_400)
     const count = sql.exec<{ total: number }>(
       'SELECT COUNT(*) AS total FROM polymarket_latency_samples WHERE recorded_at >= ?', now - 30 * 86_400,
     ).toArray()[0]?.total ?? 0

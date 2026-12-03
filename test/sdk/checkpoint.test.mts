@@ -112,7 +112,7 @@ test('observation timeout before the first response preserves the resumable job 
 test('observation timeout after a response preserves the last known authorization and transaction', async t => {
   let now = 1_000;
   t.mock.method(Date, 'now', () => now);
-  const job = { jobId: 'job-1', input: { authorizationId: 'auth-1', txHash: `0x${'1'.repeat(64)}` }, state: 'RETRY_WAIT', nextAttemptAt: Date.now() + 60_000 };
+  const job = { jobId: 'job-1', input: { authorizationId: 'auth-1', txHash: `0x${'1'.repeat(64)}` }, state: 'RETRY_WAIT', attempts: 1, nextAttemptAt: Date.now() + 60_000 };
   const client = createPriorSealClient({ fetch: async () => {
     now = 2_001;
     return Response.json(job);

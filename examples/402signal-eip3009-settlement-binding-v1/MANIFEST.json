@@ -5,24 +5,9 @@
   "exactRunCommand": "node verify.mjs",
   "files": [
     {
-      "path": "README.md",
-      "bytes": 7738,
-      "sha256": "1231b77b6703acdbaa5009f76c7aa63df361593f68cc2a12dd4b6b2de2939e4f"
-    },
-    {
-      "path": "TEST-RECORD.md",
-      "bytes": 1827,
-      "sha256": "c94cc63131e73fc9357db68a2bbc9c25b6c59afe847b0ebd385371ff088357cf"
-    },
-    {
-      "path": "THIRD_PARTY_NOTICES.md",
-      "bytes": 1605,
-      "sha256": "c75eb53ecff3438da2671783e28eb246b59048359521f98da23865f74b3244a3"
-    },
-    {
       "path": "verify.mjs",
-      "bytes": 212527,
-      "sha256": "056aa376e18da3b5e93b24aa0f6aa82b54425e0de78895f132b778c782542f33"
+      "bytes": 212298,
+      "sha256": "215af060c12a92fe76a4079e96b0cd417359e0d922c228a44ed0672afa7714c5"
     },
     {
       "path": "fixture/generated/cases.json",

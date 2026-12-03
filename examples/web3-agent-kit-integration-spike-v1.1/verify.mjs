@@ -12,11 +12,20 @@ var __require = /* @__PURE__ */ ((x) => typeof require !== "undefined" ? require
   if (typeof require !== "undefined") return require.apply(this, arguments);
   throw Error('Dynamic require of "' + x + '" is not supported');
 });
-var __esm = (fn, res) => function __init() {
-  return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+var __esm = (fn, res, err) => function __init() {
+  if (err) throw err[0];
+  try {
+    return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+  } catch (e) {
+    throw err = [e], e;
+  }
 };
 var __commonJS = (cb, mod2) => function __require2() {
-  return mod2 || (0, cb[__getOwnPropNames(cb)[0]])((mod2 = { exports: {} }).exports, mod2), mod2.exports;
+  try {
+    return mod2 || (0, cb[__getOwnPropNames(cb)[0]])((mod2 = { exports: {} }).exports, mod2), mod2.exports;
+  } catch (e) {
+    throw mod2 = 0, e;
+  }
 };
 var __export = (target, all) => {
   for (var name in all)
@@ -39,28 +48,14 @@ var __toESM = (mod2, isNodeMode, target) => (target = mod2 != null ? __create(__
   mod2
 ));
 
-// node_modules/viem/_esm/utils/data/isHex.js
-function isHex(value, { strict = true } = {}) {
-  if (!value)
-    return false;
-  if (typeof value !== "string")
-    return false;
-  return strict ? /^0x[0-9a-fA-F]*$/.test(value) : value.startsWith("0x");
-}
-var init_isHex = __esm({
-  "node_modules/viem/_esm/utils/data/isHex.js"() {
-  }
-});
-
 // node_modules/viem/_esm/utils/data/size.js
 function size(value) {
-  if (isHex(value, { strict: false }))
+  if (typeof value === "string" && value.startsWith("0x"))
     return Math.ceil((value.length - 2) / 2);
   return value.length;
 }
 var init_size = __esm({
   "node_modules/viem/_esm/utils/data/size.js"() {
-    init_isHex();
   }
 });
 
@@ -68,7 +63,7 @@ var init_size = __esm({
 var version;
 var init_version = __esm({
   "node_modules/viem/_esm/errors/version.js"() {
-    version = "2.56.3";
+    version = "2.58.1";
   }
 });
 
@@ -203,7 +198,7 @@ var init_abi = __esm({
         super([
           `Type "${type}" is not a valid encoding type.`,
           "Please provide a valid ABI type."
-        ].join("\n"), { docsPath, name: "InvalidAbiEncodingType" });
+        ].join("\n"), { docsPath, name: "InvalidAbiEncodingTypeError" });
       }
     };
     InvalidArrayError = class extends BaseError {
@@ -216,16 +211,26 @@ var init_abi = __esm({
   }
 });
 
+// node_modules/viem/_esm/utils/data/isHex.js
+function isHex(value, { even = false, strict = true } = {}) {
+  if (!value)
+    return false;
+  if (typeof value !== "string")
+    return false;
+  if (even && value.length % 2 !== 0)
+    return false;
+  return strict ? /^0x[0-9a-fA-F]*$/.test(value) : value.startsWith("0x");
+}
+var init_isHex = __esm({
+  "node_modules/viem/_esm/utils/data/isHex.js"() {
+  }
+});
+
 // node_modules/viem/_esm/errors/data.js
-var SliceOffsetOutOfBoundsError, SizeExceedsPaddingSizeError;
+var SizeExceedsPaddingSizeError;
 var init_data = __esm({
   "node_modules/viem/_esm/errors/data.js"() {
     init_base();
-    SliceOffsetOutOfBoundsError = class extends BaseError {
-      constructor({ offset, position, size: size2 }) {
-        super(`Slice ${position === "start" ? "starting" : "ending"} at offset "${offset}" is out-of-bounds (size: ${size2}).`, { name: "SliceOffsetOutOfBoundsError" });
-      }
-    };
     SizeExceedsPaddingSizeError = class extends BaseError {
       constructor({ size: size2, targetSize, type }) {
         super(`${type.charAt(0).toUpperCase()}${type.slice(1).toLowerCase()} size (${size2}) exceeds padding size (${targetSize}).`, { name: "SizeExceedsPaddingSizeError" });
@@ -243,7 +248,7 @@ function pad(hexOrBytes, { dir, size: size2 = 32 } = {}) {
 function padHex(hex_, { dir, size: size2 = 32 } = {}) {
   if (size2 === null)
     return hex_;
-  const hex = hex_.replace("0x", "");
+  const hex = hex_.startsWith("0x") ? hex_.slice(2) : hex_.replace("0x", "");
   if (hex.length > size2 * 2)
     throw new SizeExceedsPaddingSizeError({
       size: Math.ceil(hex.length / 2),
@@ -262,6 +267,11 @@ function padBytes(bytes, { dir, size: size2 = 32 } = {}) {
       type: "bytes"
     });
   const paddedBytes = new Uint8Array(size2);
+  if (Number.isSafeInteger(size2)) {
+    if (bytes.length > 0)
+      paddedBytes.set(bytes, dir === "right" ? 0 : size2 - bytes.length);
+    return paddedBytes;
+  }
   for (let i = 0; i < size2; i++) {
     const padEnd = dir === "right";
     paddedBytes[padEnd ? i : size2 - i - 1] = bytes[padEnd ? i : bytes.length - i - 1];
@@ -311,17 +321,25 @@ function hexToBigInt(hex, opts = {}) {
   const max = (1n << BigInt(size2) * 8n - 1n) - 1n;
   if (value <= max)
     return value;
+  if (typeof hex === "string" && hex.startsWith("0x"))
+    return BigInt.asIntN(size2 * 8, value);
   return value - BigInt(`0x${"f".padStart(size2 * 2, "f")}`) - 1n;
 }
 function hexToNumber(hex, opts = {}) {
+  const { signed, size: size2 } = opts;
+  if (!signed && !size2 && typeof hex === "string" && hex.startsWith("0x")) {
+    const number2 = Number(hex);
+    if (Number.isSafeInteger(number2))
+      return number2;
+  }
   const value = hexToBigInt(hex, opts);
   const number = Number(value);
   if (!Number.isSafeInteger(number))
     throw new IntegerOutOfRangeError({
       max: `${Number.MAX_SAFE_INTEGER}`,
       min: `${Number.MIN_SAFE_INTEGER}`,
-      signed: opts.signed,
-      size: opts.size,
+      signed,
+      size: size2,
       value: `${value}n`
     });
   return number;
@@ -354,9 +372,12 @@ function boolToHex(value, opts = {}) {
 }
 function bytesToHex(value, opts = {}) {
   let string = "";
-  for (let i = 0; i < value.length; i++) {
-    string += hexes[value[i]];
-  }
+  if (nativeToHex && value instanceof Uint8Array && value.length > 0)
+    string = nativeToHex.call(value);
+  else
+    for (let i = 0; i < value.length; i++) {
+      string += hexes[value[i]];
+    }
   const hex = `0x${string}`;
   if (typeof opts.size === "number") {
     assertSize(hex, { size: opts.size });
@@ -366,6 +387,13 @@ function bytesToHex(value, opts = {}) {
 }
 function numberToHex(value_, opts = {}) {
   const { signed, size: size2 } = opts;
+  if (!signed && (typeof value_ === "bigint" ? value_ >= 0n : Number.isSafeInteger(value_) && value_ >= 0)) {
+    const hex2 = value_.toString(16);
+    if (!size2)
+      return `0x${hex2}`;
+    if (Number.isSafeInteger(size2) && size2 > 0 && hex2.length <= size2 * 2)
+      return `0x${hex2.padStart(size2 * 2, "0")}`;
+  }
   const value = BigInt(value_);
   let maxValue;
   if (size2) {
@@ -393,17 +421,17 @@ function numberToHex(value_, opts = {}) {
   return hex;
 }
 function stringToHex(value_, opts = {}) {
-  const value = encoder.encode(value_);
-  return bytesToHex(value, opts);
+  return bytesToHex(stringToBytes(value_), opts);
 }
-var hexes, encoder;
+var hexes, nativeToHex;
 var init_toHex = __esm({
   "node_modules/viem/_esm/utils/encoding/toHex.js"() {
     init_encoding();
     init_pad();
     init_fromHex();
+    init_toBytes();
     hexes = /* @__PURE__ */ Array.from({ length: 256 }, (_v, i) => i.toString(16).padStart(2, "0"));
-    encoder = /* @__PURE__ */ new TextEncoder();
+    nativeToHex = /* @__PURE__ */ (() => Uint8Array.prototype.toHex)();
   }
 });
 
@@ -413,6 +441,11 @@ function toBytes(value, opts = {}) {
     return numberToBytes(value, opts);
   if (typeof value === "boolean")
     return boolToBytes(value, opts);
+  if (!opts.size && typeof value === "string" && value.startsWith("0x")) {
+    const bytes = decodeHex(value);
+    if (bytes)
+      return bytes;
+  }
   if (isHex(value))
     return hexToBytes(value, opts);
   return stringToBytes(value, opts);
@@ -426,6 +459,30 @@ function boolToBytes(value, opts = {}) {
   }
   return bytes;
 }
+function decodeHex(hex, size2) {
+  const odd = hex.length & 1;
+  const length = hex.length - 1 >> 1;
+  const bytes = new Uint8Array(size2 || length);
+  let i = 0;
+  let j = 2;
+  if (odd) {
+    const code = hex.charCodeAt(j++);
+    const nibble = code < 128 ? nibbles[code] : -1;
+    if (nibble < 0)
+      return void 0;
+    bytes[i++] = nibble;
+  }
+  for (; i < length; i++) {
+    const a = hex.charCodeAt(j++);
+    const b = hex.charCodeAt(j++);
+    const high = a < 128 ? nibbles[a] : -1;
+    const low = b < 128 ? nibbles[b] : -1;
+    if ((high | low) < 0)
+      return void 0;
+    bytes[i] = high << 4 | low;
+  }
+  return bytes;
+}
 function charCodeToBase16(char) {
   if (char >= charCodeMap.zero && char <= charCodeMap.nine)
     return char - charCodeMap.zero;
@@ -435,15 +492,22 @@ function charCodeToBase16(char) {
     return char - (charCodeMap.a - 10);
   return void 0;
 }
-function hexToBytes(hex_, opts = {}) {
-  let hex = hex_;
-  if (opts.size) {
-    assertSize(hex, { size: opts.size });
-    hex = pad(hex, { dir: "right", size: opts.size });
+function hexToBytes(hex, opts = {}) {
+  const size2 = opts.size;
+  if (typeof hex === "string" && hex.length >= 2 && (!size2 || Number.isSafeInteger(size2) && size2 > 0)) {
+    if (size2)
+      assertSize(hex, { size: size2 });
+    const bytes2 = decodeHex(hex, size2);
+    if (bytes2)
+      return bytes2;
   }
   let hexString = hex.slice(2);
   if (hexString.length % 2)
     hexString = `0${hexString}`;
+  if (opts.size) {
+    assertSize(hex, { size: opts.size });
+    hexString = hexString.padEnd(opts.size * 2, "0");
+  }
   const length = hexString.length / 2;
   const bytes = new Uint8Array(length);
   for (let index = 0, j = 0; index < length; index++) {
@@ -461,14 +525,28 @@ function numberToBytes(value, opts) {
   return hexToBytes(hex);
 }
 function stringToBytes(value, opts = {}) {
-  const bytes = encoder2.encode(value);
+  const bytes = (() => {
+    if (typeof value === "string" && value.length <= 64) {
+      const bytes2 = new Uint8Array(value.length);
+      let i = 0;
+      for (; i < value.length; i++) {
+        const code = value.charCodeAt(i);
+        if (code > 127)
+          break;
+        bytes2[i] = code;
+      }
+      if (i === value.length)
+        return bytes2;
+    }
+    return encoder.encode(value);
+  })();
   if (typeof opts.size === "number") {
     assertSize(bytes, { size: opts.size });
     return pad(bytes, { dir: "right", size: opts.size });
   }
   return bytes;
 }
-var encoder2, charCodeMap;
+var encoder, nibbles, charCodeMap;
 var init_toBytes = __esm({
   "node_modules/viem/_esm/utils/encoding/toBytes.js"() {
     init_base();
@@ -476,7 +554,15 @@ var init_toBytes = __esm({
     init_pad();
     init_fromHex();
     init_toHex();
-    encoder2 = /* @__PURE__ */ new TextEncoder();
+    encoder = /* @__PURE__ */ new TextEncoder();
+    nibbles = /* @__PURE__ */ (() => {
+      const table = new Int8Array(128).fill(-1);
+      for (let i = 0; i < 10; i++)
+        table[48 + i] = i;
+      for (let i = 0; i < 6; i++)
+        table[65 + i] = table[97 + i] = 10 + i;
+      return table;
+    })();
     charCodeMap = {
       zero: 48,
       nine: 57,
@@ -569,11 +655,11 @@ function clean(...arrays) {
 function createView(arr) {
   return new DataView(arr.buffer, arr.byteOffset, arr.byteLength);
 }
-function rotr(word, shift) {
-  return word << 32 - shift | word >>> shift;
+function rotr(word2, shift) {
+  return word2 << 32 - shift | word2 >>> shift;
 }
-function byteSwap(word) {
-  return word << 24 & 4278190080 | word << 8 & 16711680 | word >>> 8 & 65280 | word >>> 24 & 255;
+function byteSwap(word2) {
+  return word2 << 24 & 4278190080 | word2 << 8 & 16711680 | word2 >>> 8 & 65280 | word2 >>> 24 & 255;
 }
 function byteSwap32(arr) {
   for (let i = 0; i < arr.length; i++) {
@@ -841,25 +927,6 @@ var init_keccak256 = __esm({
   }
 });
 
-// node_modules/viem/_esm/errors/address.js
-var InvalidAddressError;
-var init_address = __esm({
-  "node_modules/viem/_esm/errors/address.js"() {
-    init_base();
-    InvalidAddressError = class extends BaseError {
-      constructor({ address }) {
-        super(`Address "${address}" is invalid.`, {
-          metaMessages: [
-            "- Address must be a hex value of 20 bytes (40 hex characters).",
-            "- Address must match its checksum counterpart."
-          ],
-          name: "InvalidAddressError"
-        });
-      }
-    };
-  }
-});
-
 // node_modules/viem/_esm/utils/lru.js
 var LruMap;
 var init_lru = __esm({
@@ -898,11 +965,33 @@ var init_lru = __esm({
   }
 });
 
+// node_modules/viem/_esm/errors/address.js
+var InvalidAddressError;
+var init_address = __esm({
+  "node_modules/viem/_esm/errors/address.js"() {
+    init_base();
+    InvalidAddressError = class extends BaseError {
+      constructor({ address }) {
+        super(`Address "${address}" is invalid.`, {
+          metaMessages: [
+            "- Address must be a hex value of 20 bytes (40 hex characters).",
+            "- Address must match its checksum counterpart."
+          ],
+          name: "InvalidAddressError"
+        });
+      }
+    };
+  }
+});
+
 // node_modules/viem/_esm/utils/address/getAddress.js
 function checksumAddress(address_, chainId2) {
-  if (checksumAddressCache.has(`${address_}.${chainId2}`))
-    return checksumAddressCache.get(`${address_}.${chainId2}`);
-  const hexAddress = chainId2 ? `${chainId2}${address_.toLowerCase()}` : address_.substring(2).toLowerCase();
+  const lower = address_.toLowerCase();
+  const cacheKey = `${lower}.${chainId2}`;
+  const cached = checksumAddressCache.get(cacheKey);
+  if (cached)
+    return cached;
+  const hexAddress = chainId2 ? `${chainId2}${lower}` : lower.substring(2);
   const hash = keccak256(stringToBytes(hexAddress), "bytes");
   const address = (chainId2 ? hexAddress.substring(`${chainId2}0x`.length) : hexAddress).split("");
   for (let i = 0; i < 40; i += 2) {
@@ -914,7 +1003,7 @@ function checksumAddress(address_, chainId2) {
     }
   }
   const result = `0x${address.join("")}`;
-  checksumAddressCache.set(`${address_}.${chainId2}`, result);
+  checksumAddressCache.set(cacheKey, result);
   return result;
 }
 function getAddress(address, chainId2) {
@@ -937,19 +1026,15 @@ var init_getAddress = __esm({
 // node_modules/viem/_esm/utils/address/isAddress.js
 function isAddress(address, options) {
   const { strict = true } = options ?? {};
-  const cacheKey = `${address}.${strict}`;
-  if (isAddressCache.has(cacheKey))
-    return isAddressCache.get(cacheKey);
-  const result = (() => {
-    if (!addressRegex.test(address))
-      return false;
-    if (address.toLowerCase() === address)
-      return true;
-    if (strict)
-      return checksumAddress(address) === address;
+  if (!addressRegex.test(address))
+    return false;
+  if (!strict || address.toLowerCase() === address)
     return true;
-  })();
-  isAddressCache.set(cacheKey, result);
+  let result = isAddressCache.get(address);
+  if (result === void 0) {
+    result = checksumAddress(address) === address;
+    isAddressCache.set(address, result);
+  }
   return result;
 }
 var addressRegex, isAddressCache;
@@ -982,59 +1067,13 @@ function concatBytes2(values) {
   return result;
 }
 function concatHex(values) {
-  return `0x${values.reduce((acc, x) => acc + x.replace("0x", ""), "")}`;
+  let result = "";
+  for (const value of values)
+    result += value.startsWith("0x") ? value.slice(2) : value.replace("0x", "");
+  return `0x${result}`;
 }
 var init_concat = __esm({
   "node_modules/viem/_esm/utils/data/concat.js"() {
-  }
-});
-
-// node_modules/viem/_esm/utils/data/slice.js
-function slice(value, start, end, { strict } = {}) {
-  if (isHex(value, { strict: false }))
-    return sliceHex(value, start, end, {
-      strict
-    });
-  return sliceBytes(value, start, end, {
-    strict
-  });
-}
-function assertStartOffset(value, start) {
-  if (typeof start === "number" && start > 0 && start > size(value) - 1)
-    throw new SliceOffsetOutOfBoundsError({
-      offset: start,
-      position: "start",
-      size: size(value)
-    });
-}
-function assertEndOffset(value, start, end) {
-  if (typeof start === "number" && typeof end === "number" && size(value) !== end - start) {
-    throw new SliceOffsetOutOfBoundsError({
-      offset: end,
-      position: "end",
-      size: size(value)
-    });
-  }
-}
-function sliceBytes(value_, start, end, { strict } = {}) {
-  assertStartOffset(value_, start);
-  const value = value_.slice(start, end);
-  if (strict)
-    assertEndOffset(value, start, end);
-  return value;
-}
-function sliceHex(value_, start, end, { strict } = {}) {
-  assertStartOffset(value_, start);
-  const value = `0x${value_.replace("0x", "").slice((start ?? 0) * 2, (end ?? value_.length) * 2)}`;
-  if (strict)
-    assertEndOffset(value, start, end);
-  return value;
-}
-var init_slice = __esm({
-  "node_modules/viem/_esm/utils/data/slice.js"() {
-    init_data();
-    init_isHex();
-    init_size();
   }
 });
 
@@ -1054,127 +1093,212 @@ function encodeAbiParameters(params, values) {
       expectedLength: params.length,
       givenLength: values.length
     });
-  const preparedParams = prepareParams({
-    params,
-    values
-  });
-  return encodeParams(preparedParams);
-}
-function prepareParams({ params, values }) {
-  const preparedParams = [];
+  const compiled = new Array(params.length);
+  const parts = new Array(params.length);
   for (let i = 0; i < params.length; i++) {
-    preparedParams.push(prepareParam({ param: params[i], value: values[i] }));
+    compiled[i] = compile(params[i]);
+    parts[i] = encode(compiled[i], values[i]);
   }
-  return preparedParams;
+  return ["0x", encodeParts(compiled, parts)].join("");
 }
-function prepareParam({ param, value }) {
-  const arrayComponents = getArrayComponents(param.type);
+function compile(param) {
+  const compiled = {
+    child: void 0,
+    components: void 0,
+    dynamic: false,
+    kind: "other",
+    length: null,
+    max: 0n,
+    min: 0n,
+    param,
+    signed: false,
+    size: 0
+  };
+  if (typeof param !== "object" || param === null)
+    return compiled;
+  const { type } = param;
+  if (typeof type !== "string")
+    return compiled;
+  const arrayComponents = getArrayComponents(type);
   if (arrayComponents) {
-    const [length, type] = arrayComponents;
-    return encodeArray(value, { length, param: { ...param, type } });
+    const [length, innerType] = arrayComponents;
+    const child = compile({ ...param, type: innerType });
+    compiled.kind = "array";
+    compiled.length = length;
+    compiled.child = child;
+    compiled.dynamic = length === null || child.dynamic;
+    return compiled;
   }
-  if (param.type === "tuple") {
-    return encodeTuple(value, {
-      param
-    });
+  if (type === "tuple") {
+    const { components } = param;
+    if (components === void 0 || components === null)
+      return compiled;
+    compiled.kind = "tuple";
+    compiled.components = Array.from({ length: components.length }, (_, i) => compile(components[i]));
+    compiled.dynamic = compiled.components.some(({ dynamic }) => dynamic);
+    return compiled;
   }
-  if (param.type === "address") {
-    return encodeAddress(value);
+  if (type === "address")
+    compiled.kind = "address";
+  else if (type === "bool")
+    compiled.kind = "bool";
+  else if (type.startsWith("uint") || type.startsWith("int")) {
+    const signed = type.startsWith("int");
+    const [, , size2 = "256"] = integerRegex.exec(type) ?? [];
+    const key = signed ? `i${size2}` : size2;
+    let bounds = integerBounds.get(key);
+    if (!bounds) {
+      const max = 2n ** (BigInt(size2) - (signed ? 1n : 0n)) - 1n;
+      bounds = [signed ? -max - 1n : 0n, max];
+      integerBounds.set(key, bounds);
+    }
+    compiled.kind = "number";
+    compiled.signed = signed;
+    compiled.size = Number(size2);
+    compiled.min = bounds[0];
+    compiled.max = bounds[1];
+  } else if (type.startsWith("bytes")) {
+    compiled.kind = "bytes";
+    compiled.size = bytesRegex.test(type) ? Number(type.slice(5)) : -1;
+    compiled.dynamic = !type.split("bytes")[1];
+  } else if (type === "string") {
+    compiled.kind = "string";
+    compiled.dynamic = true;
   }
-  if (param.type === "bool") {
-    return encodeBool(value);
+  return compiled;
+}
+function encode(compiled, value) {
+  const { kind, param } = compiled;
+  if (kind === "array")
+    return encodeArrayValue(compiled, value);
+  if (kind === "tuple")
+    return encodeTupleValue(compiled, value);
+  if (kind === "address") {
+    if (!isAddress(value))
+      throw new InvalidAddressError({ address: value });
+    return `000000000000000000000000${value.toLowerCase().slice(2)}`;
   }
-  if (param.type.startsWith("uint") || param.type.startsWith("int")) {
-    const signed = param.type.startsWith("int");
-    const [, , size2 = "256"] = integerRegex.exec(param.type) ?? [];
-    return encodeNumber(value, {
-      signed,
-      size: Number(size2)
-    });
+  if (kind === "bool") {
+    if (typeof value !== "boolean")
+      throw new BaseError(`Invalid boolean value: "${value}" (type: ${typeof value}). Expected: \`true\` or \`false\`.`);
+    return value ? `${zeros.slice(1)}1` : zeros;
   }
-  if (param.type.startsWith("bytes")) {
-    return encodeBytes(value, { param });
+  if (kind === "bytes") {
+    const { size: size2 } = compiled;
+    if (typeof value === "string" && value.length % 2 === 0 && value.startsWith("0x") && value.indexOf("0x", 2) === -1) {
+      const data = value.slice(2);
+      const length = data.length / 2;
+      if (size2 === 0)
+        return word(length) + data.padEnd(Math.ceil(length / 32) * 64, "0");
+      if (length === size2)
+        return data.padEnd(64, "0");
+    }
+    return encodeBytes(value, { param }).encoded.slice(2);
   }
-  if (param.type === "string") {
-    return encodeString(value);
+  if (kind === "number") {
+    const { max, min, signed, size: size2 } = compiled;
+    if (value > max || value < min)
+      throw new IntegerOutOfRangeError({
+        max: max.toString(),
+        min: min.toString(),
+        signed,
+        size: size2 / 8,
+        value: value.toString()
+      });
+    if (typeof value !== "bigint" && !(typeof value === "number" && Number.isSafeInteger(value)))
+      return numberToHex(value, { size: 32, signed }).slice(2);
+    const hex = (value < 0 ? (1n << 256n) + BigInt(value) : value).toString(16);
+    return zeros.slice(hex.length) + hex;
   }
-  throw new InvalidAbiEncodingTypeError(param.type, {
+  if (kind === "string") {
+    const data = stringToHex(value).slice(2);
+    const remainder = data.length % 64;
+    return word(data.length / 2) + data + (remainder ? zeros.slice(remainder) : "");
+  }
+  const type = param.type;
+  getArrayComponents(type);
+  if (type === "tuple")
+    param.components.length;
+  throw new InvalidAbiEncodingTypeError(type, {
     docsPath: "/docs/contract/encodeAbiParameters"
   });
 }
-function encodeParams(preparedParams) {
-  let staticSize = 0;
-  for (let i = 0; i < preparedParams.length; i++) {
-    const { dynamic, encoded } = preparedParams[i];
-    if (dynamic)
-      staticSize += 32;
-    else
-      staticSize += size(encoded);
-  }
-  const staticParams = [];
-  const dynamicParams = [];
-  let dynamicSize = 0;
-  for (let i = 0; i < preparedParams.length; i++) {
-    const { dynamic, encoded } = preparedParams[i];
-    if (dynamic) {
-      staticParams.push(numberToHex(staticSize + dynamicSize, { size: 32 }));
-      dynamicParams.push(encoded);
-      dynamicSize += size(encoded);
-    } else {
-      staticParams.push(encoded);
-    }
-  }
-  return concatHex([...staticParams, ...dynamicParams]);
-}
-function encodeAddress(value) {
-  if (!isAddress(value))
-    throw new InvalidAddressError({ address: value });
-  return { dynamic: false, encoded: padHex(value.toLowerCase()) };
-}
-function encodeArray(value, { length, param }) {
-  const dynamic = length === null;
+function encodeArrayValue(compiled, value) {
+  const { length } = compiled;
+  const child = compiled.child;
   if (!Array.isArray(value))
     throw new InvalidArrayError(value);
-  if (!dynamic && value.length !== length)
+  if (length !== null && value.length !== length)
     throw new AbiEncodingArrayLengthMismatchError({
       expectedLength: length,
       givenLength: value.length,
-      type: `${param.type}[${length}]`
+      type: `${child.param.type}[${length}]`
     });
-  let dynamicChild = value.length === 0 && isDynamicType(param);
-  const preparedParams = [];
-  for (let i = 0; i < value.length; i++) {
-    const preparedParam = prepareParam({ param, value: value[i] });
-    if (preparedParam.dynamic)
-      dynamicChild = true;
-    preparedParams.push(preparedParam);
-  }
-  if (dynamic || dynamicChild) {
-    const data = encodeParams(preparedParams);
-    if (dynamic) {
-      const length2 = numberToHex(preparedParams.length, { size: 32 });
-      return {
-        dynamic: true,
-        encoded: concatHex([length2, data])
-      };
+  const dynamicChild = value.length === 0 ? isDynamicType(child.param) : child.dynamic;
+  let data = "";
+  if (dynamicChild) {
+    let head = "";
+    let offset = value.length * 32;
+    for (let i = 0; i < value.length; i++) {
+      const part = encode(child, value[i]);
+      head += word(offset);
+      data += part;
+      offset += Math.ceil(part.length / 2);
     }
-    if (dynamicChild)
-      return { dynamic: true, encoded: data };
+    data = head + data;
+  } else
+    for (let i = 0; i < value.length; i++)
+      data += encode(child, value[i]);
+  if (length === null)
+    return word(value.length) + data;
+  return data;
+}
+function encodeTupleValue(compiled, value) {
+  const components = compiled.components;
+  const isArray = Array.isArray(value);
+  const parts = new Array(components.length);
+  for (let i = 0; i < components.length; i++) {
+    const component = components[i];
+    parts[i] = encode(component, value[isArray ? i : component.param.name]);
   }
-  return {
-    dynamic: false,
-    encoded: concatHex(preparedParams.map(({ encoded }) => encoded))
-  };
+  if (compiled.dynamic)
+    return encodeParts(components, parts);
+  let data = "";
+  for (let i = 0; i < parts.length; i++)
+    data += parts[i];
+  return data;
+}
+function encodeParts(compiled, parts) {
+  let offset = 0;
+  for (let i = 0; i < parts.length; i++)
+    offset += compiled[i].dynamic ? 32 : Math.ceil(parts[i].length / 2);
+  let head = "";
+  let tail = "";
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (compiled[i].dynamic) {
+      head += word(offset);
+      tail += part;
+      offset += Math.ceil(part.length / 2);
+    } else
+      head += part;
+  }
+  return head + tail;
+}
+function word(value) {
+  const hex = value.toString(16);
+  return zeros.slice(hex.length) + hex;
 }
 function encodeBytes(value, { param }) {
   const [, paramSize] = param.type.split("bytes");
-  const bytesSize = size(value);
+  const hex = value.length % 2 ? `0x0${value.slice(2)}` : value;
+  const bytesSize = size(hex);
   if (!paramSize) {
-    let value_ = value;
+    let value_ = hex;
     if (bytesSize % 32 !== 0)
       value_ = padHex(value_, {
         dir: "right",
-        size: Math.ceil((value.length - 2) / 2 / 32) * 32
+        size: Math.ceil(bytesSize / 32) * 32
       });
     return {
       dynamic: true,
@@ -1189,69 +1313,7 @@ function encodeBytes(value, { param }) {
       expectedSize: Number.parseInt(paramSize, 10),
       value
     });
-  return { dynamic: false, encoded: padHex(value, { dir: "right" }) };
-}
-function encodeBool(value) {
-  if (typeof value !== "boolean")
-    throw new BaseError(`Invalid boolean value: "${value}" (type: ${typeof value}). Expected: \`true\` or \`false\`.`);
-  return { dynamic: false, encoded: padHex(boolToHex(value)) };
-}
-function encodeNumber(value, { signed, size: size2 = 256 }) {
-  if (typeof size2 === "number") {
-    const max = 2n ** (BigInt(size2) - (signed ? 1n : 0n)) - 1n;
-    const min = signed ? -max - 1n : 0n;
-    if (value > max || value < min)
-      throw new IntegerOutOfRangeError({
-        max: max.toString(),
-        min: min.toString(),
-        signed,
-        size: size2 / 8,
-        value: value.toString()
-      });
-  }
-  return {
-    dynamic: false,
-    encoded: numberToHex(value, {
-      size: 32,
-      signed
-    })
-  };
-}
-function encodeString(value) {
-  const hexValue = stringToHex(value);
-  const partsLength = Math.ceil(size(hexValue) / 32);
-  const parts = [];
-  for (let i = 0; i < partsLength; i++) {
-    parts.push(padHex(slice(hexValue, i * 32, (i + 1) * 32), {
-      dir: "right"
-    }));
-  }
-  return {
-    dynamic: true,
-    encoded: concatHex([
-      padHex(numberToHex(size(hexValue), { size: 32 })),
-      ...parts
-    ])
-  };
-}
-function encodeTuple(value, { param }) {
-  let dynamic = false;
-  const preparedParams = [];
-  for (let i = 0; i < param.components.length; i++) {
-    const param_ = param.components[i];
-    const index = Array.isArray(value) ? i : param_.name;
-    const preparedParam = prepareParam({
-      param: param_,
-      value: value[index]
-    });
-    preparedParams.push(preparedParam);
-    if (preparedParam.dynamic)
-      dynamic = true;
-  }
-  return {
-    dynamic,
-    encoded: dynamic ? encodeParams(preparedParams) : concatHex(preparedParams.map(({ encoded }) => encoded))
-  };
+  return { dynamic: false, encoded: padHex(hex, { dir: "right" }) };
 }
 function getArrayComponents(type) {
   const matches = type.match(/^(.*)\[(\d+)?\]$/);
@@ -1275,6 +1337,7 @@ function isDynamicType(param) {
     return isDynamicType({ ...param, type: arrayComponents[1] });
   return false;
 }
+var zeros, integerBounds;
 var init_encodeAbiParameters = __esm({
   "node_modules/viem/_esm/utils/abi/encodeAbiParameters.js"() {
     init_abi();
@@ -1285,9 +1348,10 @@ var init_encodeAbiParameters = __esm({
     init_concat();
     init_pad();
     init_size();
-    init_slice();
     init_toHex();
     init_regex();
+    zeros = "0".repeat(64);
+    integerBounds = /* @__PURE__ */ new Map();
   }
 });
 
@@ -4639,7 +4703,7 @@ var require_build2 = __commonJS({
       const retView = new Uint8Array(outputLength);
       for (let i = 0; i < buffers.length; i++) {
         const buffer = buffers[i];
-        retView.set(new Uint8Array(buffer), prevLength);
+        retView.set(buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer), prevLength);
         prevLength += buffer.byteLength;
       }
       return retView.buffer;
@@ -4672,14 +4736,14 @@ var require_build2 = __commonJS({
         this.items = [];
       }
       write(buf) {
-        this.items.push(buf);
+        this.items.push(buf instanceof ArrayBuffer ? buf : concat2([buf]));
       }
       final() {
         return concat2(this.items);
       }
     };
-    var powers2 = [new Uint8Array([1])];
-    var digitsString = "0123456789";
+    var ORIGINAL_VIEW_WRITER_WRITE = ViewWriter.prototype.write;
+    var ORIGINAL_VIEW_WRITER_FINAL = ViewWriter.prototype.final;
     var NAME = "name";
     var VALUE_HEX_VIEW = "valueHexView";
     var IS_HEX_ONLY = "isHexOnly";
@@ -4706,13 +4770,13 @@ var require_build2 = __commonJS({
           this.valueHexView = new Uint8Array(value);
         }
         constructor(...args) {
-          var _b;
+          var _b2;
           super(...args);
           const params = args[0] || {};
-          this.isHexOnly = (_b = params.isHexOnly) !== null && _b !== void 0 ? _b : false;
+          this.isHexOnly = (_b2 = params.isHexOnly) !== null && _b2 !== void 0 ? _b2 : false;
           this.valueHexView = params.valueHex ? pvtsutils__namespace.BufferSourceConverter.toUint8Array(params.valueHex) : EMPTY_VIEW;
         }
-        fromBER(inputBuffer, inputOffset, inputLength) {
+        fromBER(inputBuffer, inputOffset, inputLength, _context) {
           const view = inputBuffer instanceof ArrayBuffer ? new Uint8Array(inputBuffer) : inputBuffer;
           if (!checkBufferParams(this, view, inputOffset, inputLength)) {
             return -1;
@@ -4734,7 +4798,10 @@ var require_build2 = __commonJS({
           if (sizeOnly) {
             return new ArrayBuffer(this.valueHexView.byteLength);
           }
-          return this.valueHexView.byteLength === this.valueHexView.buffer.byteLength ? this.valueHexView.buffer : this.valueHexView.slice().buffer;
+          if (this.valueHexView.buffer instanceof ArrayBuffer && this.valueHexView.byteLength === this.valueHexView.buffer.byteLength) {
+            return this.valueHexView.buffer;
+          }
+          return pvtsutils__namespace.BufferSourceConverter.toArrayBuffer(this.valueHexView);
         }
         toJSON() {
           return {
@@ -4773,7 +4840,7 @@ var require_build2 = __commonJS({
     };
     LocalBaseBlock.NAME = "baseBlock";
     var ValueBlock = class extends LocalBaseBlock {
-      fromBER(_inputBuffer, _inputOffset, _inputLength) {
+      fromBER(_inputBuffer, _inputOffset, _inputLength, _context) {
         throw TypeError("User need to make a specific function in a class which extends 'ValueBlock'");
       }
       toBER(_sizeOnly, _writer) {
@@ -4783,13 +4850,13 @@ var require_build2 = __commonJS({
     ValueBlock.NAME = "valueBlock";
     var LocalIdentificationBlock = class extends HexBlock(LocalBaseBlock) {
       constructor({ idBlock = {} } = {}) {
-        var _a2, _b, _c, _d;
+        var _a2, _b2, _c2, _d;
         super();
         if (idBlock) {
           this.isHexOnly = (_a2 = idBlock.isHexOnly) !== null && _a2 !== void 0 ? _a2 : false;
           this.valueHexView = idBlock.valueHex ? pvtsutils__namespace.BufferSourceConverter.toUint8Array(idBlock.valueHex) : EMPTY_VIEW;
-          this.tagClass = (_b = idBlock.tagClass) !== null && _b !== void 0 ? _b : -1;
-          this.tagNumber = (_c = idBlock.tagNumber) !== null && _c !== void 0 ? _c : -1;
+          this.tagClass = (_b2 = idBlock.tagClass) !== null && _b2 !== void 0 ? _b2 : -1;
+          this.tagNumber = (_c2 = idBlock.tagNumber) !== null && _c2 !== void 0 ? _c2 : -1;
           this.isConstructed = (_d = idBlock.isConstructed) !== null && _d !== void 0 ? _d : false;
         } else {
           this.tagClass = -1;
@@ -4856,12 +4923,15 @@ var require_build2 = __commonJS({
         if (!checkBufferParams(this, inputView, inputOffset, inputLength)) {
           return -1;
         }
-        const intBuffer = inputView.subarray(inputOffset, inputOffset + inputLength);
-        if (intBuffer.length === 0) {
+        const fastArgs = Number.isInteger(inputOffset) && Number.isInteger(inputLength);
+        const intBuffer = fastArgs ? inputView : inputView.subarray(inputOffset, inputOffset + inputLength);
+        const baseIndex = fastArgs ? inputOffset : 0;
+        const bufferLength = fastArgs ? inputLength : intBuffer.length;
+        if (bufferLength === 0) {
           this.error = "Zero buffer length";
           return -1;
         }
-        const tagClassMask = intBuffer[0] & 192;
+        const tagClassMask = intBuffer[baseIndex] & 192;
         switch (tagClassMask) {
           case 0:
             this.tagClass = 1;
@@ -4879,38 +4949,28 @@ var require_build2 = __commonJS({
             this.error = "Unknown tag class";
             return -1;
         }
-        this.isConstructed = (intBuffer[0] & 32) === 32;
+        this.isConstructed = (intBuffer[baseIndex] & 32) === 32;
         this.isHexOnly = false;
-        const tagNumberMask = intBuffer[0] & 31;
+        const tagNumberMask = intBuffer[baseIndex] & 31;
         if (tagNumberMask !== 31) {
           this.tagNumber = tagNumberMask;
           this.blockLength = 1;
         } else {
-          let count = 1;
-          let intTagNumberBuffer = this.valueHexView = new Uint8Array(255);
-          let tagNumberBufferMaxLength = 255;
-          while (intBuffer[count] & 128) {
-            intTagNumberBuffer[count - 1] = intBuffer[count] & 127;
-            count++;
-            if (count >= intBuffer.length) {
+          let count = 0;
+          while (true) {
+            const tagByteIndex = count + 1;
+            if (tagByteIndex >= bufferLength) {
               this.error = "End of input reached before message was fully decoded";
               return -1;
             }
-            if (count === tagNumberBufferMaxLength) {
-              tagNumberBufferMaxLength += 255;
-              const tempBufferView2 = new Uint8Array(tagNumberBufferMaxLength);
-              for (let i = 0; i < intTagNumberBuffer.length; i++)
-                tempBufferView2[i] = intTagNumberBuffer[i];
-              intTagNumberBuffer = this.valueHexView = new Uint8Array(tagNumberBufferMaxLength);
-            }
+            count++;
+            if ((intBuffer[baseIndex + tagByteIndex] & 128) === 0)
+              break;
           }
           this.blockLength = count + 1;
-          intTagNumberBuffer[count - 1] = intBuffer[count] & 127;
-          const tempBufferView = new Uint8Array(count);
+          const intTagNumberBuffer = this.valueHexView = new Uint8Array(count);
           for (let i = 0; i < count; i++)
-            tempBufferView[i] = intTagNumberBuffer[i];
-          intTagNumberBuffer = this.valueHexView = new Uint8Array(count);
-          intTagNumberBuffer.set(tempBufferView);
+            intTagNumberBuffer[i] = intBuffer[baseIndex + i + 1] & 127;
           if (this.blockLength <= 9)
             this.tagNumber = pvutils__namespace.utilFromBase(intTagNumberBuffer, 7);
           else {
@@ -4949,45 +5009,50 @@ var require_build2 = __commonJS({
       }
     };
     LocalIdentificationBlock.NAME = "identificationBlock";
+    var ORIGINAL_LOCAL_IDENTIFICATION_TO_BER = LocalIdentificationBlock.prototype.toBER;
+    var ORIGINAL_LOCAL_IDENTIFICATION_FROM_BER = LocalIdentificationBlock.prototype.fromBER;
     var LocalLengthBlock = class extends LocalBaseBlock {
       constructor({ lenBlock = {} } = {}) {
-        var _a2, _b, _c;
+        var _a2, _b2, _c2;
         super();
         this.isIndefiniteForm = (_a2 = lenBlock.isIndefiniteForm) !== null && _a2 !== void 0 ? _a2 : false;
-        this.longFormUsed = (_b = lenBlock.longFormUsed) !== null && _b !== void 0 ? _b : false;
-        this.length = (_c = lenBlock.length) !== null && _c !== void 0 ? _c : 0;
+        this.longFormUsed = (_b2 = lenBlock.longFormUsed) !== null && _b2 !== void 0 ? _b2 : false;
+        this.length = (_c2 = lenBlock.length) !== null && _c2 !== void 0 ? _c2 : 0;
       }
       fromBER(inputBuffer, inputOffset, inputLength) {
         const view = pvtsutils__namespace.BufferSourceConverter.toUint8Array(inputBuffer);
         if (!checkBufferParams(this, view, inputOffset, inputLength)) {
           return -1;
         }
-        const intBuffer = view.subarray(inputOffset, inputOffset + inputLength);
-        if (intBuffer.length === 0) {
+        const fastArgs = Number.isInteger(inputOffset) && Number.isInteger(inputLength);
+        const intBuffer = fastArgs ? view : view.subarray(inputOffset, inputOffset + inputLength);
+        const baseIndex = fastArgs ? inputOffset : 0;
+        const bufferLength = fastArgs ? inputLength : intBuffer.length;
+        if (bufferLength === 0) {
           this.error = "Zero buffer length";
           return -1;
         }
-        if (intBuffer[0] === 255) {
+        if (intBuffer[baseIndex] === 255) {
           this.error = "Length block 0xFF is reserved by standard";
           return -1;
         }
-        this.isIndefiniteForm = intBuffer[0] === 128;
+        this.isIndefiniteForm = intBuffer[baseIndex] === 128;
         if (this.isIndefiniteForm) {
           this.blockLength = 1;
           return inputOffset + this.blockLength;
         }
-        this.longFormUsed = !!(intBuffer[0] & 128);
+        this.longFormUsed = !!(intBuffer[baseIndex] & 128);
         if (this.longFormUsed === false) {
-          this.length = intBuffer[0];
+          this.length = intBuffer[baseIndex];
           this.blockLength = 1;
           return inputOffset + this.blockLength;
         }
-        const count = intBuffer[0] & 127;
+        const count = intBuffer[baseIndex] & 127;
         if (count > 8) {
           this.error = "Too big integer";
           return -1;
         }
-        if (count + 1 > intBuffer.length) {
+        if (count + 1 > bufferLength) {
           this.error = "End of input reached before message was fully decoded";
           return -1;
         }
@@ -5047,7 +5112,375 @@ var require_build2 = __commonJS({
       }
     };
     LocalLengthBlock.NAME = "lengthBlock";
+    var ORIGINAL_LOCAL_LENGTH_TO_BER = LocalLengthBlock.prototype.toBER;
+    var ORIGINAL_LOCAL_LENGTH_FROM_BER = LocalLengthBlock.prototype.fromBER;
     var typeStore = {};
+    var _a$y;
+    var _b;
+    var _c;
+    var originalUint8ArraySliceInfo = findMethod(Uint8Array.prototype, "slice");
+    var originalUint8ArrayConstructor = (_a$y = Object.getOwnPropertyDescriptor(Uint8Array.prototype, "constructor")) === null || _a$y === void 0 ? void 0 : _a$y.value;
+    var originalArrayIterator = (_b = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator)) === null || _b === void 0 ? void 0 : _b.value;
+    var intrinsicTypedArrayByteLength = (_c = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), "byteLength")) === null || _c === void 0 ? void 0 : _c.get;
+    var BUILTIN_DISPATCH_PAYLOAD_THRESHOLD = 16384;
+    var BUILTIN_DISPATCH_MAX_DEPTH = 64;
+    var builtinRegistry;
+    function registerBuiltinEncoder(builtinConstructors, internals) {
+      const current = builtinRegistry;
+      const nextInternals = internals || current;
+      if (!nextInternals) {
+        builtinRegistry = void 0;
+        return;
+      }
+      builtinRegistry = { ...nextInternals, ...builtinConstructors };
+    }
+    function dataProperty(object, name) {
+      const descriptor = Object.getOwnPropertyDescriptor(object, name);
+      if (!descriptor || !("value" in descriptor))
+        return void 0;
+      return descriptor.value;
+    }
+    function intrinsicPayloadByteLength(value) {
+      if (!intrinsicTypedArrayByteLength || !value || typeof value !== "object")
+        return void 0;
+      try {
+        const byteLength = intrinsicTypedArrayByteLength.call(value);
+        return typeof byteLength === "number" ? byteLength : void 0;
+      } catch {
+        return void 0;
+      }
+    }
+    function largePayloadOrChain(block, depth) {
+      if (depth > BUILTIN_DISPATCH_MAX_DEPTH || !block || typeof block !== "object")
+        return false;
+      const valueBlockDescriptor = Object.getOwnPropertyDescriptor(block, "valueBlock");
+      if (!valueBlockDescriptor || !("value" in valueBlockDescriptor))
+        return false;
+      const valueBlock = valueBlockDescriptor.value;
+      if (!valueBlock || typeof valueBlock !== "object")
+        return false;
+      const payloadDescriptor = Object.getOwnPropertyDescriptor(valueBlock, "valueHexView");
+      if (payloadDescriptor) {
+        if (!("value" in payloadDescriptor))
+          return false;
+        const byteLength = intrinsicPayloadByteLength(payloadDescriptor.value);
+        return byteLength !== void 0 && byteLength >= BUILTIN_DISPATCH_PAYLOAD_THRESHOLD;
+      }
+      const valuesDescriptor = Object.getOwnPropertyDescriptor(valueBlock, "value");
+      if (!valuesDescriptor || !("value" in valuesDescriptor) || !Array.isArray(valuesDescriptor.value))
+        return false;
+      const values = valuesDescriptor.value;
+      const lengthDescriptor = Object.getOwnPropertyDescriptor(values, "length");
+      if (!lengthDescriptor || !("value" in lengthDescriptor) || lengthDescriptor.value !== 1)
+        return false;
+      const indexDescriptor = Object.getOwnPropertyDescriptor(values, "0");
+      if (!indexDescriptor || !("value" in indexDescriptor))
+        return false;
+      return largePayloadOrChain(indexDescriptor.value, depth + 1);
+    }
+    function shouldUseBuiltinEncoder(block) {
+      try {
+        return largePayloadOrChain(block, 0);
+      } catch {
+        return false;
+      }
+    }
+    function sameDataMethod(current, original) {
+      return !!current && "value" in current && current.value === original && current.writable === true && current.enumerable === false && current.configurable === true;
+    }
+    function writerMethodsStable(registry) {
+      return sameDataMethod(Object.getOwnPropertyDescriptor(registry.ViewWriter.prototype, "write"), registry.originalWriterWrite) && sameDataMethod(Object.getOwnPropertyDescriptor(registry.ViewWriter.prototype, "final"), registry.originalWriterFinal);
+    }
+    function findMethod(prototype, name) {
+      let current = prototype;
+      while (current) {
+        const descriptor = Object.getOwnPropertyDescriptor(current, name);
+        if (descriptor) {
+          if ("value" in descriptor && typeof descriptor.value === "function") {
+            return { declaringPrototype: current, method: descriptor.value };
+          }
+          return void 0;
+        }
+        current = Object.getPrototypeOf(current);
+      }
+      return void 0;
+    }
+    function stableInheritedMethod(prototype, name, original) {
+      if (!original)
+        return false;
+      let current = prototype;
+      while (current) {
+        const descriptor = Object.getOwnPropertyDescriptor(current, name);
+        if (current === original.declaringPrototype) {
+          return !!descriptor && "value" in descriptor && descriptor.value === original.method;
+        }
+        if (descriptor)
+          return false;
+        current = Object.getPrototypeOf(current);
+      }
+      return false;
+    }
+    function prototypeMethod(object, prototype, name, expected) {
+      if (Object.prototype.hasOwnProperty.call(object, name))
+        return false;
+      if (Object.getPrototypeOf(object) !== prototype)
+        return false;
+      const descriptor = Object.getOwnPropertyDescriptor(prototype, name);
+      return !!descriptor && "value" in descriptor && descriptor.value === expected;
+    }
+    function inheritedMethod(object, name, expected, primitiveConstructor) {
+      if (Object.prototype.hasOwnProperty.call(object, name))
+        return false;
+      const prototype = Object.getPrototypeOf(object);
+      const originalPrimitiveValuePrototype = Object.getPrototypeOf(primitiveConstructor.prototype);
+      if (prototype !== primitiveConstructor.prototype || Object.getPrototypeOf(prototype) !== originalPrimitiveValuePrototype) {
+        return false;
+      }
+      const descriptor = prototype && Object.getOwnPropertyDescriptor(prototype, name);
+      if (descriptor)
+        return false;
+      const parentDescriptor = Object.getOwnPropertyDescriptor(originalPrimitiveValuePrototype, name);
+      return !!parentDescriptor && "value" in parentDescriptor && parentDescriptor.value === expected;
+    }
+    function plainPayload(value, allowEmpty = false) {
+      if (!(value instanceof Uint8Array) || Object.getPrototypeOf(value) !== Uint8Array.prototype)
+        return void 0;
+      for (const name of ["buffer", "byteOffset", "byteLength", "length", "slice", "constructor"]) {
+        if (Object.prototype.hasOwnProperty.call(value, name))
+          return void 0;
+      }
+      const constructorDescriptor = Object.getOwnPropertyDescriptor(Uint8Array.prototype, "constructor");
+      if (!constructorDescriptor || !("value" in constructorDescriptor) || constructorDescriptor.value !== originalUint8ArrayConstructor)
+        return void 0;
+      if (!stableInheritedMethod(Uint8Array.prototype, "slice", originalUint8ArraySliceInfo))
+        return void 0;
+      try {
+        const buffer = value.buffer;
+        if (!(buffer instanceof ArrayBuffer) || Object.getPrototypeOf(buffer) !== ArrayBuffer.prototype)
+          return void 0;
+        if (Object.prototype.hasOwnProperty.call(buffer, "byteLength"))
+          return void 0;
+        if (value.byteLength !== value.length || !allowEmpty && value.byteLength === 0)
+          return void 0;
+        if (value.byteOffset < 0 || value.byteOffset + value.byteLength > buffer.byteLength)
+          return void 0;
+      } catch {
+        return void 0;
+      }
+      return value;
+    }
+    function validIdBlock(block, constructed, registry) {
+      if (Object.getPrototypeOf(block) !== registry.LocalIdentificationBlock.prototype)
+        return false;
+      if (!prototypeMethod(block, registry.LocalIdentificationBlock.prototype, "toBER", registry.originalIdentificationToBER))
+        return false;
+      const tagClass = dataProperty(block, "tagClass");
+      const tagNumber = dataProperty(block, "tagNumber");
+      const isConstructed2 = dataProperty(block, "isConstructed");
+      const isHexOnly = dataProperty(block, "isHexOnly");
+      const valueHexView = dataProperty(block, "valueHexView");
+      if (typeof tagClass !== "number" || !Number.isInteger(tagClass) || tagClass < 1 || tagClass > 4)
+        return false;
+      if (typeof tagNumber !== "number" || !Number.isInteger(tagNumber) || tagNumber < 0)
+        return false;
+      if (isConstructed2 !== constructed || typeof isHexOnly !== "boolean")
+        return false;
+      if (isHexOnly)
+        return !!plainPayload(valueHexView);
+      return Number.isSafeInteger(tagNumber);
+    }
+    function validLengthBlock(block, allowIndefinite, registry) {
+      if (Object.getPrototypeOf(block) !== registry.LocalLengthBlock.prototype)
+        return false;
+      if (!prototypeMethod(block, registry.LocalLengthBlock.prototype, "toBER", registry.originalLengthToBER))
+        return false;
+      const indefinite = dataProperty(block, "isIndefiniteForm");
+      const longForm = dataProperty(block, "longFormUsed");
+      const lengthDescriptor = Object.getOwnPropertyDescriptor(block, "length");
+      const length = lengthDescriptor && "value" in lengthDescriptor ? lengthDescriptor.value : void 0;
+      const longFormDescriptor = Object.getOwnPropertyDescriptor(block, "longFormUsed");
+      return typeof indefinite === "boolean" && (indefinite === false || allowIndefinite) && typeof longForm === "boolean" && !!longFormDescriptor && "value" in longFormDescriptor && longFormDescriptor.writable === true && !!lengthDescriptor && "value" in lengthDescriptor && lengthDescriptor.writable === true && typeof length === "number" && Number.isSafeInteger(length) && length >= 0;
+    }
+    function validBaseBlock(block, isConstructed2, registry) {
+      const idBlock = dataProperty(block, "idBlock");
+      const lenBlock = dataProperty(block, "lenBlock");
+      return !!idBlock && !!lenBlock && validIdBlock(idBlock, isConstructed2, registry) && validLengthBlock(lenBlock, isConstructed2, registry);
+    }
+    function constructedChild(block, registry) {
+      const valueBlock = dataProperty(block, "valueBlock");
+      if (!valueBlock || Object.getPrototypeOf(valueBlock) !== registry.LocalConstructedValueBlock.prototype)
+        return void 0;
+      if (!prototypeMethod(valueBlock, registry.LocalConstructedValueBlock.prototype, "toBER", registry.originalConstructedToBER))
+        return void 0;
+      const values = dataProperty(valueBlock, "value");
+      if (!Array.isArray(values) || Object.getPrototypeOf(values) !== Array.prototype)
+        return void 0;
+      const lengthDescriptor = Object.getOwnPropertyDescriptor(values, "length");
+      if (!lengthDescriptor || !("value" in lengthDescriptor) || lengthDescriptor.value !== 1)
+        return void 0;
+      if (Object.prototype.hasOwnProperty.call(values, Symbol.iterator))
+        return void 0;
+      const iteratorDescriptor = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
+      if (!iteratorDescriptor || !("value" in iteratorDescriptor) || iteratorDescriptor.value !== originalArrayIterator)
+        return void 0;
+      const indexDescriptor = Object.getOwnPropertyDescriptor(values, "0");
+      if (!indexDescriptor || !("value" in indexDescriptor))
+        return void 0;
+      if (Object.getOwnPropertyNames(values).length !== 2)
+        return void 0;
+      return indexDescriptor.value;
+    }
+    function bitPayload(block, registry) {
+      const valueBlock = dataProperty(block, "valueBlock");
+      if (!valueBlock || Object.getPrototypeOf(valueBlock) !== registry.LocalBitStringValueBlock.prototype)
+        return void 0;
+      if (!prototypeMethod(valueBlock, registry.LocalBitStringValueBlock.prototype, "toBER", registry.originalBitStringToBER))
+        return void 0;
+      if (dataProperty(valueBlock, "isConstructed") !== false)
+        return void 0;
+      const unusedBits = dataProperty(valueBlock, "unusedBits");
+      if (typeof unusedBits !== "number" || !Number.isInteger(unusedBits) || unusedBits < 0 || unusedBits > 7)
+        return void 0;
+      const payload = plainPayload(dataProperty(valueBlock, "valueHexView"), true);
+      if (!payload)
+        return void 0;
+      return { payload, prefix: Uint8Array.of(payload.byteLength ? unusedBits : 0) };
+    }
+    function primitivePayload(block, kind, registry) {
+      const valueBlock = dataProperty(block, "valueBlock");
+      if (!valueBlock)
+        return void 0;
+      if (kind === "integer") {
+        if (Object.getPrototypeOf(valueBlock) !== registry.LocalIntegerValueBlock.prototype)
+          return void 0;
+        if (!prototypeMethod(valueBlock, registry.LocalIntegerValueBlock.prototype, "toBER", registry.originalIntegerToBER))
+          return void 0;
+      } else if (kind === "octet") {
+        if (Object.getPrototypeOf(valueBlock) !== registry.LocalOctetStringValueBlock.prototype)
+          return void 0;
+        if (!prototypeMethod(valueBlock, registry.LocalOctetStringValueBlock.prototype, "toBER", registry.originalOctetStringToBER))
+          return void 0;
+        if (dataProperty(valueBlock, "isConstructed") !== false)
+          return void 0;
+      } else {
+        if (Object.getPrototypeOf(valueBlock) !== registry.LocalPrimitiveValueBlock.prototype)
+          return void 0;
+        if (!inheritedMethod(valueBlock, "toBER", registry.originalPrimitiveToBER, registry.LocalPrimitiveValueBlock))
+          return void 0;
+      }
+      if (kind === "primitive" && dataProperty(valueBlock, "isHexOnly") !== true)
+        return void 0;
+      if (typeof dataProperty(valueBlock, "isHexOnly") !== "boolean")
+        return void 0;
+      return plainPayload(dataProperty(valueBlock, "valueHexView"));
+    }
+    function validOuterMethod(block, registry) {
+      if (Object.prototype.hasOwnProperty.call(block, "toBER"))
+        return false;
+      let prototype = block;
+      while (prototype) {
+        const descriptor = Object.getOwnPropertyDescriptor(prototype, "toBER");
+        if (descriptor)
+          return "value" in descriptor && descriptor.value === registry.originalBaseBlockToBER;
+        prototype = Object.getPrototypeOf(prototype);
+      }
+      return false;
+    }
+    function isPrimitive(block, type, registry) {
+      const constructor = registry[type];
+      return !!constructor && Object.getPrototypeOf(block) === constructor.prototype;
+    }
+    function isConstructed(block, registry) {
+      return Object.getPrototypeOf(block) === registry.Sequence.prototype || Object.getPrototypeOf(block) === registry.Set.prototype || Object.getPrototypeOf(block) === registry.Constructed.prototype;
+    }
+    function inspectNode(block, depth, registry) {
+      if (depth > BUILTIN_DISPATCH_MAX_DEPTH || !block || typeof block !== "object")
+        return void 0;
+      try {
+        if (!validOuterMethod(block, registry))
+          return void 0;
+        const primitiveKind = isPrimitive(block, "BitString", registry) ? "bit" : isPrimitive(block, "Integer", registry) ? "integer" : isPrimitive(block, "OctetString", registry) ? "octet" : isPrimitive(block, "Primitive", registry) ? "primitive" : void 0;
+        const constructed = primitiveKind === void 0 && isConstructed(block, registry);
+        if (!primitiveKind && !constructed)
+          return void 0;
+        if (!validBaseBlock(block, constructed, registry))
+          return void 0;
+        const idBlock = dataProperty(block, "idBlock");
+        const lenBlock = dataProperty(block, "lenBlock");
+        if (!idBlock || !lenBlock)
+          return void 0;
+        if (primitiveKind) {
+          const bit = primitiveKind === "bit" ? bitPayload(block, registry) : void 0;
+          const payload = primitiveKind === "bit" ? bit === null || bit === void 0 ? void 0 : bit.payload : primitivePayload(block, primitiveKind, registry);
+          return payload ? { block, kind: primitiveKind, idBlock, lenBlock, indefinite: false, payload, prefix: bit === null || bit === void 0 ? void 0 : bit.prefix } : void 0;
+        }
+        const child = constructedChild(block, registry);
+        const validatedChild = child && inspectNode(child, depth + 1, registry);
+        const indefinite = dataProperty(lenBlock, "isIndefiniteForm");
+        return validatedChild ? { block, kind: "constructed", idBlock, lenBlock, indefinite: indefinite === true, child: validatedChild } : void 0;
+      } catch {
+        return void 0;
+      }
+    }
+    function buildNode(node, sizeOnly, registry) {
+      var _a2, _b2;
+      const id = Reflect.apply(registry.originalIdentificationToBER, node.idBlock, [sizeOnly]);
+      if (!(id instanceof ArrayBuffer) || id.byteLength === 0)
+        throw TypeError("Built-in identifier encoding failed");
+      let payload;
+      if (node.kind === "constructed") {
+        payload = buildNode(node.child, sizeOnly, registry);
+      } else {
+        payload = node.payload;
+      }
+      const length = (payload instanceof Uint8Array ? payload.byteLength : payload.total) + ((_b2 = (_a2 = node.prefix) === null || _a2 === void 0 ? void 0 : _a2.byteLength) !== null && _b2 !== void 0 ? _b2 : 0);
+      let len;
+      if (node.indefinite) {
+        len = Uint8Array.of(128).buffer;
+      } else {
+        node.lenBlock.length = length;
+        len = Reflect.apply(registry.originalLengthToBER, node.lenBlock, [sizeOnly]);
+        if (!(len instanceof ArrayBuffer) || len.byteLength === 0)
+          throw TypeError("Built-in length encoding failed");
+      }
+      const total = id.byteLength + len.byteLength + length + (node.indefinite ? 2 : 0);
+      if (!Number.isSafeInteger(total))
+        throw RangeError("Built-in encoding is too large");
+      return { id, len, payload, length, total, indefinite: node.indefinite, prefix: node.prefix };
+    }
+    function flatten(node, output, offset, sizeOnly) {
+      output.set(new Uint8Array(node.id), offset);
+      offset += node.id.byteLength;
+      output.set(new Uint8Array(node.len), offset);
+      offset += node.len.byteLength;
+      if (node.prefix) {
+        if (!sizeOnly)
+          output.set(node.prefix, offset);
+        offset += node.prefix.byteLength;
+      }
+      if (node.payload instanceof Uint8Array) {
+        if (!sizeOnly)
+          output.set(node.payload, offset);
+        offset += node.payload.byteLength;
+      } else {
+        offset = flatten(node.payload, output, offset, sizeOnly);
+      }
+      if (node.indefinite)
+        offset += 2;
+      return offset;
+    }
+    function tryEncodeBuiltin(block, sizeOnly = false) {
+      const registry = builtinRegistry;
+      if (!registry || !writerMethodsStable(registry))
+        return void 0;
+      const validated = inspectNode(block, 0, registry);
+      if (!validated)
+        return void 0;
+      const node = buildNode(validated, sizeOnly, registry);
+      const output = new Uint8Array(node.total);
+      flatten(node, output, 0, sizeOnly);
+      return output.buffer;
+    }
     var BaseBlock = class extends LocalBaseBlock {
       constructor({ name = EMPTY_STRING, optional = false, primitiveSchema, ...parameters } = {}, valueBlockType) {
         super(parameters);
@@ -5060,8 +5493,8 @@ var require_build2 = __commonJS({
         this.lenBlock = new LocalLengthBlock(parameters);
         this.valueBlock = valueBlockType ? new valueBlockType(parameters) : new ValueBlock(parameters);
       }
-      fromBER(inputBuffer, inputOffset, inputLength) {
-        const resultOffset = this.valueBlock.fromBER(inputBuffer, inputOffset, this.lenBlock.isIndefiniteForm ? inputLength : this.lenBlock.length);
+      fromBER(inputBuffer, inputOffset, inputLength, context) {
+        const resultOffset = this.valueBlock.fromBER(inputBuffer, inputOffset, this.lenBlock.isIndefiniteForm ? inputLength : this.lenBlock.length, context);
         if (resultOffset === -1) {
           this.error = this.valueBlock.error;
           return resultOffset;
@@ -5078,6 +5511,13 @@ var require_build2 = __commonJS({
         const _writer = writer || new ViewWriter();
         if (!writer) {
           prepareIndefiniteForm(this);
+          if (sizeOnly === true || sizeOnly === false || sizeOnly === void 0) {
+            if (shouldUseBuiltinEncoder(this)) {
+              const encoded = tryEncodeBuiltin(this, sizeOnly === true);
+              if (encoded)
+                return encoded;
+            }
+          }
         }
         const idBlockBuf = this.idBlock.toBER(sizeOnly);
         _writer.write(idBlockBuf);
@@ -5134,6 +5574,7 @@ var require_build2 = __commonJS({
       }
     };
     BaseBlock.NAME = "BaseBlock";
+    var ORIGINAL_BASE_BLOCK_TO_BER = BaseBlock.prototype.toBER;
     function prepareIndefiniteForm(baseBlock) {
       var _a2;
       if (baseBlock instanceof typeStore.Constructed) {
@@ -5178,6 +5619,7 @@ var require_build2 = __commonJS({
       }
     };
     BaseStringBlock.NAME = "BaseStringBlock";
+    var _a$x;
     var LocalPrimitiveValueBlock = class extends HexBlock(ValueBlock) {
       constructor({ isHexOnly = true, ...parameters } = {}) {
         super(parameters);
@@ -5185,6 +5627,7 @@ var require_build2 = __commonJS({
       }
     };
     LocalPrimitiveValueBlock.NAME = "PrimitiveValueBlock";
+    var ORIGINAL_LOCAL_PRIMITIVE_TO_BER = (_a$x = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(LocalPrimitiveValueBlock.prototype), "toBER")) === null || _a$x === void 0 ? void 0 : _a$x.value;
     var _a$w;
     var Primitive = class extends BaseBlock {
       constructor(parameters = {}) {
@@ -5197,6 +5640,133 @@ var require_build2 = __commonJS({
       typeStore.Primitive = _a$w;
     })();
     Primitive.NAME = "PRIMITIVE";
+    var fastParserRegistry;
+    function registerFastParser(constructors) {
+      fastParserRegistry = {
+        Integer: constructors.Integer,
+        Null: constructors.Null,
+        Sequence: constructors.Sequence
+      };
+    }
+    function fastParserContext(context) {
+      const nodes = Object.getOwnPropertyDescriptor(context, "nodesCount");
+      const maxNodes = Object.getOwnPropertyDescriptor(context, "maxNodes");
+      const maxContentLength = Object.getOwnPropertyDescriptor(context, "maxContentLength");
+      if (!nodes || !("value" in nodes) || nodes.writable !== true)
+        return false;
+      if (!maxNodes || !("value" in maxNodes) || !maxContentLength || !("value" in maxContentLength))
+        return false;
+      return typeof nodes.value === "number" && Number.isSafeInteger(nodes.value) && nodes.value >= 0 && typeof maxNodes.value === "number" && Number.isSafeInteger(maxNodes.value) && maxNodes.value >= 0 && typeof maxContentLength.value === "number" && Number.isSafeInteger(maxContentLength.value) && maxContentLength.value >= 0 && nodes.value < maxNodes.value;
+    }
+    function fastParserType(store, name, value) {
+      const descriptor = Object.getOwnPropertyDescriptor(store, name);
+      return !!descriptor && "value" in descriptor && descriptor.value === value;
+    }
+    function tryFastFromBER(inputBuffer, inputOffset, inputLength, context) {
+      const registry = fastParserRegistry;
+      if (!registry)
+        return void 0;
+      let Constructor;
+      let length = 0;
+      try {
+        if (Object.getPrototypeOf(inputBuffer) !== Uint8Array.prototype)
+          return void 0;
+        if (!Number.isSafeInteger(inputOffset) || inputOffset < 0 || !Number.isSafeInteger(inputLength) || inputLength < 2) {
+          return void 0;
+        }
+        if (inputOffset > inputBuffer.byteLength || inputLength > inputBuffer.byteLength - inputOffset)
+          return void 0;
+        const tag = inputBuffer[inputOffset];
+        if (tag !== 2 && tag !== 5 && tag !== 48)
+          return void 0;
+        length = inputBuffer[inputOffset + 1];
+        if (length >= 128 || length > inputLength - 2)
+          return void 0;
+        if (tag === 5 && length !== 0)
+          return void 0;
+        if (!fastParserContext(context))
+          return void 0;
+        if (length > Object.getOwnPropertyDescriptor(context, "maxContentLength").value) {
+          return void 0;
+        }
+        const constructorName = tag === 2 ? "Integer" : tag === 5 ? "Null" : "Sequence";
+        Constructor = registry[constructorName];
+        if (!fastParserType(typeStore, constructorName, Constructor))
+          return void 0;
+        const identificationFromBER = Object.getOwnPropertyDescriptor(LocalIdentificationBlock.prototype, "fromBER");
+        const lengthFromBER = Object.getOwnPropertyDescriptor(LocalLengthBlock.prototype, "fromBER");
+        if (!identificationFromBER || !("value" in identificationFromBER) || identificationFromBER.value !== ORIGINAL_LOCAL_IDENTIFICATION_FROM_BER || !lengthFromBER || !("value" in lengthFromBER) || lengthFromBER.value !== ORIGINAL_LOCAL_LENGTH_FROM_BER)
+          return void 0;
+      } catch {
+        return void 0;
+      }
+      if (!Constructor)
+        return void 0;
+      const result = new Constructor();
+      result.idBlock.tagClass = 1;
+      result.idBlock.tagNumber = inputBuffer[inputOffset] & 31;
+      result.idBlock.isConstructed = inputBuffer[inputOffset] === 48;
+      result.idBlock.isHexOnly = false;
+      result.idBlock.blockLength = 1;
+      result.lenBlock.isIndefiniteForm = false;
+      result.lenBlock.longFormUsed = false;
+      result.lenBlock.length = length;
+      result.lenBlock.blockLength = 1;
+      context.nodesCount += 1;
+      const resultOffset = result.fromBER(inputBuffer, inputOffset + 2, length, context);
+      result.valueBeforeDecodeView = inputBuffer.subarray(inputOffset, inputOffset + result.blockLength);
+      return { offset: resultOffset, result };
+    }
+    var DEFAULT_MAX_DEPTH = 100;
+    var DEFAULT_MAX_NODES = 1e4;
+    var DEFAULT_MAX_CONTENT_LENGTH = 16 * 1024 * 1024;
+    var MAX_DEPTH_EXCEEDED_ERROR = "Maximum ASN.1 nesting depth exceeded";
+    var MAX_NODES_EXCEEDED_ERROR = "Maximum ASN.1 node count exceeded";
+    var MAX_CONTENT_LENGTH_EXCEEDED_ERROR = "Maximum ASN.1 content length exceeded";
+    function createFromBerContext(options = {}) {
+      var _a2, _b2, _c2, _d;
+      return {
+        depth: 0,
+        maxDepth: (_a2 = options.maxDepth) !== null && _a2 !== void 0 ? _a2 : DEFAULT_MAX_DEPTH,
+        nodesCount: 0,
+        maxNodes: (_b2 = options.maxNodes) !== null && _b2 !== void 0 ? _b2 : DEFAULT_MAX_NODES,
+        maxContentLength: (_c2 = options.maxContentLength) !== null && _c2 !== void 0 ? _c2 : DEFAULT_MAX_CONTENT_LENGTH,
+        parseEmbedded: (_d = options.parseEmbedded) !== null && _d !== void 0 ? _d : true
+      };
+    }
+    function createErrorResult(error) {
+      const result = new BaseBlock({}, ValueBlock);
+      result.error = error;
+      return {
+        offset: -1,
+        result
+      };
+    }
+    function checkNodesLimit(context) {
+      context.nodesCount += 1;
+      if (context.nodesCount > context.maxNodes) {
+        return MAX_NODES_EXCEEDED_ERROR;
+      }
+      return void 0;
+    }
+    function checkContentLengthLimit(inputLength, context) {
+      if (inputLength > context.maxContentLength) {
+        return MAX_CONTENT_LENGTH_EXCEEDED_ERROR;
+      }
+      return void 0;
+    }
+    function localFromBERWithChildContext(inputBuffer, inputOffset, inputLength, context) {
+      const childDepth = context.depth + 1;
+      if (childDepth > context.maxDepth) {
+        return createErrorResult(MAX_DEPTH_EXCEEDED_ERROR);
+      }
+      context.depth = childDepth;
+      try {
+        return localFromBER(inputBuffer, inputOffset, inputLength, context);
+      } finally {
+        context.depth -= 1;
+      }
+    }
     function localChangeType(inputObject, newType) {
       if (inputObject instanceof newType) {
         return inputObject;
@@ -5208,20 +5778,29 @@ var require_build2 = __commonJS({
       newObject.valueBeforeDecodeView = inputObject.valueBeforeDecodeView;
       return newObject;
     }
-    function localFromBER(inputBuffer, inputOffset = 0, inputLength = inputBuffer.length) {
+    function localFromBER(inputBuffer, inputOffset = 0, inputLength = inputBuffer.length, context = createFromBerContext()) {
+      const fastResult = tryFastFromBER(inputBuffer, inputOffset, inputLength, context);
+      if (fastResult)
+        return fastResult;
       const incomingOffset = inputOffset;
       let returnObject = new BaseBlock({}, ValueBlock);
-      const baseBlock = new LocalBaseBlock();
-      if (!checkBufferParams(baseBlock, inputBuffer, inputOffset, inputLength)) {
-        returnObject.error = baseBlock.error;
+      if (!checkBufferParams(returnObject, inputBuffer, inputOffset, inputLength)) {
         return {
           offset: -1,
           result: returnObject
         };
       }
-      const intBuffer = inputBuffer.subarray(inputOffset, inputOffset + inputLength);
-      if (!intBuffer.length) {
+      const fastArgs = Number.isInteger(inputOffset) && Number.isInteger(inputLength);
+      if (fastArgs ? inputLength === 0 : inputBuffer.subarray(inputOffset, inputOffset + inputLength).length === 0) {
         returnObject.error = "Zero buffer length";
+        return {
+          offset: -1,
+          result: returnObject
+        };
+      }
+      const nodesLimitError = checkNodesLimit(context);
+      if (nodesLimitError) {
+        returnObject.error = nodesLimitError;
         return {
           offset: -1,
           result: returnObject
@@ -5253,6 +5832,15 @@ var require_build2 = __commonJS({
       }
       inputOffset = resultOffset;
       inputLength -= returnObject.lenBlock.blockLength;
+      const valueLength = returnObject.lenBlock.isIndefiniteForm ? inputLength : returnObject.lenBlock.length;
+      const contentLengthError = checkContentLengthLimit(valueLength, context);
+      if (contentLengthError) {
+        returnObject.error = contentLengthError;
+        return {
+          offset: -1,
+          result: returnObject
+        };
+      }
       if (!returnObject.idBlock.isConstructed && returnObject.lenBlock.isIndefiniteForm) {
         returnObject.error = "Indefinite length form used for primitive encoding form";
         return {
@@ -5391,14 +5979,14 @@ var require_build2 = __commonJS({
         }
       }
       returnObject = localChangeType(returnObject, newASN1Type);
-      resultOffset = returnObject.fromBER(inputBuffer, inputOffset, returnObject.lenBlock.isIndefiniteForm ? inputLength : returnObject.lenBlock.length);
+      resultOffset = returnObject.fromBER(inputBuffer, inputOffset, valueLength, context);
       returnObject.valueBeforeDecodeView = inputBuffer.subarray(incomingOffset, incomingOffset + returnObject.blockLength);
       return {
         offset: resultOffset,
         result: returnObject
       };
     }
-    function fromBER2(inputBuffer) {
+    function fromBER2(inputBuffer, options = {}) {
       if (!inputBuffer.byteLength) {
         const result = new BaseBlock({}, ValueBlock);
         result.error = "Input buffer has zero length";
@@ -5407,7 +5995,9 @@ var require_build2 = __commonJS({
           result
         };
       }
-      return localFromBER(pvtsutils__namespace.BufferSourceConverter.toUint8Array(inputBuffer).slice(), 0, inputBuffer.byteLength);
+      const inputView = pvtsutils__namespace.BufferSourceConverter.toUint8Array(inputBuffer);
+      const normalizedInput = options.copyInput === false ? inputView : inputView.slice();
+      return localFromBER(normalizedInput, 0, inputBuffer.byteLength, createFromBerContext(options));
     }
     function checkLen(indefiniteLength, length) {
       if (indefiniteLength) {
@@ -5421,8 +6011,9 @@ var require_build2 = __commonJS({
         this.value = value;
         this.isIndefiniteForm = isIndefiniteForm;
       }
-      fromBER(inputBuffer, inputOffset, inputLength) {
+      fromBER(inputBuffer, inputOffset, inputLength, context) {
         const view = pvtsutils__namespace.BufferSourceConverter.toUint8Array(inputBuffer);
+        const parseContext = context !== null && context !== void 0 ? context : createFromBerContext();
         if (!checkBufferParams(this, view, inputOffset, inputLength)) {
           return -1;
         }
@@ -5433,7 +6024,7 @@ var require_build2 = __commonJS({
         }
         let currentOffset = inputOffset;
         while (checkLen(this.isIndefiniteForm, inputLength) > 0) {
-          const returnObject = localFromBER(view, currentOffset, inputLength);
+          const returnObject = localFromBERWithChildContext(view, currentOffset, inputLength, parseContext);
           if (returnObject.offset === -1) {
             this.error = returnObject.result.error;
             this.warnings.concat(returnObject.result.warnings);
@@ -5479,15 +6070,16 @@ var require_build2 = __commonJS({
       }
     };
     LocalConstructedValueBlock.NAME = "ConstructedValueBlock";
+    var ORIGINAL_LOCAL_CONSTRUCTED_TO_BER = LocalConstructedValueBlock.prototype.toBER;
     var _a$v;
     var Constructed = class extends BaseBlock {
       constructor(parameters = {}) {
         super(parameters, LocalConstructedValueBlock);
         this.idBlock.isConstructed = true;
       }
-      fromBER(inputBuffer, inputOffset, inputLength) {
+      fromBER(inputBuffer, inputOffset, inputLength, context) {
         this.valueBlock.isIndefiniteForm = this.lenBlock.isIndefiniteForm;
-        const resultOffset = this.valueBlock.fromBER(inputBuffer, inputOffset, this.lenBlock.isIndefiniteForm ? inputLength : this.lenBlock.length);
+        const resultOffset = this.valueBlock.fromBER(inputBuffer, inputOffset, this.lenBlock.isIndefiniteForm ? inputLength : this.lenBlock.length, context);
         if (resultOffset === -1) {
           this.error = this.valueBlock.error;
           return resultOffset;
@@ -5616,7 +6208,7 @@ ${values.join("\n")}` : `${blockName} :`;
         return inputOffset + inputLength;
       }
       toBER() {
-        return this.valueHexView.slice();
+        return this.valueHexView.slice().buffer;
       }
       toJSON() {
         return {
@@ -5649,15 +6241,15 @@ ${values.join("\n")}` : `${blockName} :`;
     })();
     Boolean2.NAME = "BOOLEAN";
     var LocalOctetStringValueBlock = class extends HexBlock(LocalConstructedValueBlock) {
-      constructor({ isConstructed = false, ...parameters } = {}) {
+      constructor({ isConstructed: isConstructed2 = false, ...parameters } = {}) {
         super(parameters);
-        this.isConstructed = isConstructed;
+        this.isConstructed = isConstructed2;
       }
-      fromBER(inputBuffer, inputOffset, inputLength) {
+      fromBER(inputBuffer, inputOffset, inputLength, context) {
         let resultOffset = 0;
         if (this.isConstructed) {
           this.isHexOnly = false;
-          resultOffset = LocalConstructedValueBlock.prototype.fromBER.call(this, inputBuffer, inputOffset, inputLength);
+          resultOffset = LocalConstructedValueBlock.prototype.fromBER.call(this, inputBuffer, inputOffset, inputLength, context);
           if (resultOffset === -1)
             return resultOffset;
           for (let i = 0; i < this.value.length; i++) {
@@ -5695,11 +6287,12 @@ ${values.join("\n")}` : `${blockName} :`;
       }
     };
     LocalOctetStringValueBlock.NAME = "OctetStringValueBlock";
+    var ORIGINAL_LOCAL_OCTET_STRING_TO_BER = LocalOctetStringValueBlock.prototype.toBER;
     var _a$r;
     var OctetString2 = class extends BaseBlock {
       constructor({ idBlock = {}, lenBlock = {}, ...parameters } = {}) {
-        var _b, _c;
-        (_b = parameters.isConstructed) !== null && _b !== void 0 ? _b : parameters.isConstructed = !!((_c = parameters.value) === null || _c === void 0 ? void 0 : _c.length);
+        var _b2, _c2;
+        (_b2 = parameters.isConstructed) !== null && _b2 !== void 0 ? _b2 : parameters.isConstructed = !!((_c2 = parameters.value) === null || _c2 === void 0 ? void 0 : _c2.length);
         super({
           idBlock: {
             isConstructed: parameters.isConstructed,
@@ -5714,7 +6307,7 @@ ${values.join("\n")}` : `${blockName} :`;
         this.idBlock.tagClass = 1;
         this.idBlock.tagNumber = 4;
       }
-      fromBER(inputBuffer, inputOffset, inputLength) {
+      fromBER(inputBuffer, inputOffset, inputLength, context) {
         this.valueBlock.isConstructed = this.idBlock.isConstructed;
         this.valueBlock.isIndefiniteForm = this.lenBlock.isIndefiniteForm;
         if (inputLength === 0) {
@@ -5724,12 +6317,13 @@ ${values.join("\n")}` : `${blockName} :`;
             this.blockLength += this.lenBlock.blockLength;
           return inputOffset;
         }
-        if (!this.valueBlock.isConstructed) {
+        if (!this.valueBlock.isConstructed && (context === null || context === void 0 ? void 0 : context.parseEmbedded) !== false) {
           const view = inputBuffer instanceof ArrayBuffer ? new Uint8Array(inputBuffer) : inputBuffer;
           const buf = view.subarray(inputOffset, inputOffset + inputLength);
           try {
             if (buf.byteLength) {
-              const asn = localFromBER(buf, 0, buf.byteLength);
+              const parseContext = context !== null && context !== void 0 ? context : createFromBerContext();
+              const asn = localFromBERWithChildContext(buf, 0, buf.byteLength, parseContext);
               if (asn.offset !== -1 && asn.offset === inputLength) {
                 this.valueBlock.value = [asn.result];
               }
@@ -5737,7 +6331,7 @@ ${values.join("\n")}` : `${blockName} :`;
           } catch {
           }
         }
-        return super.fromBER(inputBuffer, inputOffset, inputLength);
+        return super.fromBER(inputBuffer, inputOffset, inputLength, context);
       }
       onAsciiEncoding() {
         if (this.valueBlock.isConstructed || this.valueBlock.value && this.valueBlock.value.length) {
@@ -5766,19 +6360,19 @@ ${values.join("\n")}` : `${blockName} :`;
     })();
     OctetString2.NAME = OCTET_STRING_NAME;
     var LocalBitStringValueBlock = class extends HexBlock(LocalConstructedValueBlock) {
-      constructor({ unusedBits = 0, isConstructed = false, ...parameters } = {}) {
+      constructor({ unusedBits = 0, isConstructed: isConstructed2 = false, ...parameters } = {}) {
         super(parameters);
         this.unusedBits = unusedBits;
-        this.isConstructed = isConstructed;
+        this.isConstructed = isConstructed2;
         this.blockLength = this.valueHexView.byteLength;
       }
-      fromBER(inputBuffer, inputOffset, inputLength) {
+      fromBER(inputBuffer, inputOffset, inputLength, context) {
         if (!inputLength) {
           return inputOffset;
         }
         let resultOffset = -1;
         if (this.isConstructed) {
-          resultOffset = LocalConstructedValueBlock.prototype.fromBER.call(this, inputBuffer, inputOffset, inputLength);
+          resultOffset = LocalConstructedValueBlock.prototype.fromBER.call(this, inputBuffer, inputOffset, inputLength, context);
           if (resultOffset === -1)
             return resultOffset;
           for (const value of this.value) {
@@ -5814,11 +6408,12 @@ ${values.join("\n")}` : `${blockName} :`;
           this.error = "Unused bits for BitString must be in range 0-7";
           return -1;
         }
-        if (!this.unusedBits) {
+        if (!this.unusedBits && (context === null || context === void 0 ? void 0 : context.parseEmbedded) !== false) {
           const buf = intBuffer.subarray(1);
           try {
             if (buf.byteLength) {
-              const asn = localFromBER(buf, 0, buf.byteLength);
+              const parseContext = context !== null && context !== void 0 ? context : createFromBerContext();
+              const asn = localFromBERWithChildContext(buf, 0, buf.byteLength, parseContext);
               if (asn.offset !== -1 && asn.offset === inputLength - 1) {
                 this.value = [asn.result];
               }
@@ -5838,7 +6433,9 @@ ${values.join("\n")}` : `${blockName} :`;
           return new ArrayBuffer(this.valueHexView.byteLength + 1);
         }
         if (!this.valueHexView.byteLength) {
-          return EMPTY_BUFFER;
+          const empty = new Uint8Array(1);
+          empty[0] = 0;
+          return empty.buffer;
         }
         const retView = new Uint8Array(this.valueHexView.length + 1);
         retView[0] = this.unusedBits;
@@ -5854,11 +6451,12 @@ ${values.join("\n")}` : `${blockName} :`;
       }
     };
     LocalBitStringValueBlock.NAME = "BitStringValueBlock";
+    var ORIGINAL_LOCAL_BIT_STRING_TO_BER = LocalBitStringValueBlock.prototype.toBER;
     var _a$q;
     var BitString = class extends BaseBlock {
       constructor({ idBlock = {}, lenBlock = {}, ...parameters } = {}) {
-        var _b, _c;
-        (_b = parameters.isConstructed) !== null && _b !== void 0 ? _b : parameters.isConstructed = !!((_c = parameters.value) === null || _c === void 0 ? void 0 : _c.length);
+        var _b2, _c2;
+        (_b2 = parameters.isConstructed) !== null && _b2 !== void 0 ? _b2 : parameters.isConstructed = !!((_c2 = parameters.value) === null || _c2 === void 0 ? void 0 : _c2.length);
         super({
           idBlock: {
             isConstructed: parameters.isConstructed,
@@ -5873,10 +6471,10 @@ ${values.join("\n")}` : `${blockName} :`;
         this.idBlock.tagClass = 1;
         this.idBlock.tagNumber = 3;
       }
-      fromBER(inputBuffer, inputOffset, inputLength) {
+      fromBER(inputBuffer, inputOffset, inputLength, context) {
         this.valueBlock.isConstructed = this.idBlock.isConstructed;
         this.valueBlock.isIndefiniteForm = this.lenBlock.isIndefiniteForm;
-        return super.fromBER(inputBuffer, inputOffset, inputLength);
+        return super.fromBER(inputBuffer, inputOffset, inputLength, context);
       }
       onAsciiEncoding() {
         if (this.valueBlock.isConstructed || this.valueBlock.value && this.valueBlock.value.length) {
@@ -5899,93 +6497,52 @@ ${values.join("\n")}` : `${blockName} :`;
       typeStore.BitString = _a$q;
     })();
     BitString.NAME = BIT_STRING_NAME;
+    function bytesToSignedBigInt(view) {
+      if (!view.byteLength)
+        return BigInt(0);
+      const value = BigInt(`0x${pvtsutils__namespace.Convert.ToHex(view)}`);
+      if (view[0] & 128)
+        return value - (BigInt(1) << BigInt(view.byteLength * 8));
+      return value;
+    }
+    function bytesToSignedDecimal(view) {
+      if (typeof BigInt !== "undefined")
+        return bytesToSignedBigInt(view).toString(10);
+      const BASE = 1e7;
+      const DECIMAL_DIGITS = 7;
+      if (!view.byteLength)
+        return "0";
+      const negative = !!(view[0] & 128);
+      let magnitude = view;
+      if (negative) {
+        magnitude = new Uint8Array(view.length);
+        let carry = 1;
+        for (let i = view.length - 1; i >= 0; i--) {
+          const value = (view[i] ^ 255) + carry;
+          magnitude[i] = value & 255;
+          carry = value >> 8;
+        }
+      }
+      const limbs = [0];
+      for (let index = 0; index < magnitude.length; index++) {
+        let carry = magnitude[index];
+        for (let i = 0; i < limbs.length; i++) {
+          const value = limbs[i] * 256 + carry;
+          limbs[i] = value % BASE;
+          carry = Math.floor(value / BASE);
+        }
+        if (carry)
+          limbs.push(carry);
+      }
+      let top = limbs.length - 1;
+      while (top > 0 && limbs[top] === 0)
+        top--;
+      let result = String(limbs[top]);
+      for (let i = top - 1; i >= 0; i--)
+        result += String(limbs[i]).padStart(DECIMAL_DIGITS, "0");
+      return negative && result !== "0" ? `-${result}` : result;
+    }
     var _a$p;
-    function viewAdd(first, second) {
-      const c = new Uint8Array([0]);
-      const firstView = new Uint8Array(first);
-      const secondView = new Uint8Array(second);
-      let firstViewCopy = firstView.slice(0);
-      const firstViewCopyLength = firstViewCopy.length - 1;
-      const secondViewCopy = secondView.slice(0);
-      const secondViewCopyLength = secondViewCopy.length - 1;
-      let value = 0;
-      const max = secondViewCopyLength < firstViewCopyLength ? firstViewCopyLength : secondViewCopyLength;
-      let counter = 0;
-      for (let i = max; i >= 0; i--, counter++) {
-        switch (true) {
-          case counter < secondViewCopy.length:
-            value = firstViewCopy[firstViewCopyLength - counter] + secondViewCopy[secondViewCopyLength - counter] + c[0];
-            break;
-          default:
-            value = firstViewCopy[firstViewCopyLength - counter] + c[0];
-        }
-        c[0] = value / 10;
-        switch (true) {
-          case counter >= firstViewCopy.length:
-            firstViewCopy = pvutils__namespace.utilConcatView(new Uint8Array([value % 10]), firstViewCopy);
-            break;
-          default:
-            firstViewCopy[firstViewCopyLength - counter] = value % 10;
-        }
-      }
-      if (c[0] > 0)
-        firstViewCopy = pvutils__namespace.utilConcatView(c, firstViewCopy);
-      return firstViewCopy;
-    }
-    function power2(n) {
-      if (n >= powers2.length) {
-        for (let p = powers2.length; p <= n; p++) {
-          const c = new Uint8Array([0]);
-          let digits = powers2[p - 1].slice(0);
-          for (let i = digits.length - 1; i >= 0; i--) {
-            const newValue = new Uint8Array([(digits[i] << 1) + c[0]]);
-            c[0] = newValue[0] / 10;
-            digits[i] = newValue[0] % 10;
-          }
-          if (c[0] > 0)
-            digits = pvutils__namespace.utilConcatView(c, digits);
-          powers2.push(digits);
-        }
-      }
-      return powers2[n];
-    }
-    function viewSub(first, second) {
-      let b = 0;
-      const firstView = new Uint8Array(first);
-      const secondView = new Uint8Array(second);
-      const firstViewCopy = firstView.slice(0);
-      const firstViewCopyLength = firstViewCopy.length - 1;
-      const secondViewCopy = secondView.slice(0);
-      const secondViewCopyLength = secondViewCopy.length - 1;
-      let value;
-      let counter = 0;
-      for (let i = secondViewCopyLength; i >= 0; i--, counter++) {
-        value = firstViewCopy[firstViewCopyLength - counter] - secondViewCopy[secondViewCopyLength - counter] - b;
-        switch (true) {
-          case value < 0:
-            b = 1;
-            firstViewCopy[firstViewCopyLength - counter] = value + 10;
-            break;
-          default:
-            b = 0;
-            firstViewCopy[firstViewCopyLength - counter] = value;
-        }
-      }
-      if (b > 0) {
-        for (let i = firstViewCopyLength - secondViewCopyLength + 1; i >= 0; i--, counter++) {
-          value = firstViewCopy[firstViewCopyLength - counter] - b;
-          if (value < 0) {
-            b = 1;
-            firstViewCopy[firstViewCopyLength - counter] = value + 10;
-          } else {
-            b = 0;
-            firstViewCopy[firstViewCopyLength - counter] = value;
-            break;
-          }
-        }
-      }
-      return firstViewCopy.slice();
-    }
     var LocalIntegerValueBlock = class extends HexBlock(ValueBlock) {
       setValueHex() {
         if (this.valueHexView.length >= 4) {
@@ -6072,39 +6629,7 @@ ${values.join("\n")}` : `${blockName} :`;
         };
       }
       toString() {
-        const firstBit = this.valueHexView.length * 8 - 1;
-        let digits = new Uint8Array(this.valueHexView.length * 8 / 3);
-        let bitNumber = 0;
-        let currentByte;
-        const asn1View = this.valueHexView;
-        let result = "";
-        let flag = false;
-        for (let byteNumber = asn1View.byteLength - 1; byteNumber >= 0; byteNumber--) {
-          currentByte = asn1View[byteNumber];
-          for (let i = 0; i < 8; i++) {
-            if ((currentByte & 1) === 1) {
-              switch (bitNumber) {
-                case firstBit:
-                  digits = viewSub(power2(bitNumber), digits);
-                  result = "-";
-                  break;
-                default:
-                  digits = viewAdd(digits, power2(bitNumber));
-              }
-            }
-            bitNumber++;
-            currentByte >>= 1;
-          }
-        }
-        for (let i = 0; i < digits.length; i++) {
-          if (digits[i])
-            flag = true;
-          if (flag)
-            result += digitsString.charAt(digits[i]);
-        }
-        if (flag === false)
-          result += digitsString.charAt(0);
-        return result;
+        return bytesToSignedDecimal(this.valueHexView);
       }
     };
     _a$p = LocalIntegerValueBlock;
@@ -6120,6 +6645,8 @@ ${values.join("\n")}` : `${blockName} :`;
         }
       });
     })();
+    var ORIGINAL_LOCAL_INTEGER_TO_BER = LocalIntegerValueBlock.prototype.toBER;
+    var ORIGINAL_LOCAL_INTEGER_TO_STRING = LocalIntegerValueBlock.prototype.toString;
     var _a$o;
     var Integer2 = class extends BaseBlock {
       constructor(parameters = {}) {
@@ -6129,7 +6656,11 @@ ${values.join("\n")}` : `${blockName} :`;
       }
       toBigInt() {
         assertBigInt();
-        return BigInt(this.valueBlock.toString());
+        const valueBlock = this.valueBlock;
+        const toString = valueBlock.toString;
+        if (toString === ORIGINAL_LOCAL_INTEGER_TO_STRING)
+          return bytesToSignedBigInt(valueBlock.valueHexView);
+        return BigInt(Reflect.apply(toString, valueBlock, []));
       }
       static fromBigInt(value) {
         assertBigInt();
@@ -6201,18 +6732,33 @@ ${values.join("\n")}` : `${blockName} :`;
           return -1;
         }
         const intBuffer = inputView.subarray(inputOffset, inputOffset + inputLength);
-        this.valueHexView = new Uint8Array(inputLength);
-        for (let i = 0; i < inputLength; i++) {
-          this.valueHexView[i] = intBuffer[i] & 127;
-          this.blockLength++;
-          if ((intBuffer[i] & 128) === 0)
-            break;
+        const fastPath = this.blockLength === 0 && Number.isInteger(inputOffset) && Number.isInteger(inputLength);
+        if (fastPath) {
+          let sidLength = 0;
+          while (sidLength < inputLength) {
+            const octet = intBuffer[sidLength];
+            sidLength++;
+            if ((octet & 128) === 0)
+              break;
+          }
+          this.blockLength = sidLength;
+          this.valueHexView = new Uint8Array(sidLength);
+          for (let i = 0; i < sidLength; i++)
+            this.valueHexView[i] = intBuffer[i] & 127;
+        } else {
+          this.valueHexView = new Uint8Array(inputLength);
+          for (let i = 0; i < inputLength; i++) {
+            this.valueHexView[i] = intBuffer[i] & 127;
+            this.blockLength++;
+            if ((intBuffer[i] & 128) === 0)
+              break;
+          }
+          const tempView = new Uint8Array(this.blockLength);
+          for (let i = 0; i < this.blockLength; i++) {
+            tempView[i] = this.valueHexView[i];
+          }
+          this.valueHexView = tempView;
         }
-        const tempView = new Uint8Array(this.blockLength);
-        for (let i = 0; i < this.blockLength; i++) {
-          tempView[i] = this.valueHexView[i];
-        }
-        this.valueHexView = tempView;
         if ((intBuffer[this.blockLength - 1] & 128) !== 0) {
           this.error = "End of input reached before message was fully decoded";
           return -1;
@@ -6248,7 +6794,7 @@ ${values.join("\n")}` : `${blockName} :`;
           for (let i = 0; i < this.blockLength - 1; i++)
             retView2[i] = curView[i] | 128;
           retView2[this.blockLength - 1] = curView[this.blockLength - 1];
-          return retView2.buffer;
+          return pvtsutils__namespace.BufferSourceConverter.toArrayBuffer(retView2);
         }
         const encodedBuf = pvutils__namespace.utilToBase(this.valueDec, 7);
         if (encodedBuf.byteLength === 0) {
@@ -6263,7 +6809,7 @@ ${values.join("\n")}` : `${blockName} :`;
             retView[i] = encodedView[i] | 128;
           retView[len] = encodedView[len];
         }
-        return retView;
+        return pvtsutils__namespace.BufferSourceConverter.toArrayBuffer(retView);
       }
       toString() {
         let result = "";
@@ -6461,17 +7007,32 @@ ${values.join("\n")}` : `${blockName} :`;
         if (!checkBufferParams(this, inputView, inputOffset, inputLength))
           return -1;
         const intBuffer = inputView.subarray(inputOffset, inputOffset + inputLength);
-        this.valueHexView = new Uint8Array(inputLength);
-        for (let i = 0; i < inputLength; i++) {
-          this.valueHexView[i] = intBuffer[i] & 127;
-          this.blockLength++;
-          if ((intBuffer[i] & 128) === 0)
-            break;
+        const fastPath = this.blockLength === 0 && Number.isInteger(inputOffset) && Number.isInteger(inputLength);
+        if (fastPath) {
+          let sidLength = 0;
+          while (sidLength < inputLength) {
+            const octet = intBuffer[sidLength];
+            sidLength++;
+            if ((octet & 128) === 0)
+              break;
+          }
+          this.blockLength = sidLength;
+          this.valueHexView = new Uint8Array(sidLength);
+          for (let i = 0; i < sidLength; i++)
+            this.valueHexView[i] = intBuffer[i] & 127;
+        } else {
+          this.valueHexView = new Uint8Array(inputLength);
+          for (let i = 0; i < inputLength; i++) {
+            this.valueHexView[i] = intBuffer[i] & 127;
+            this.blockLength++;
+            if ((intBuffer[i] & 128) === 0)
+              break;
+          }
+          const tempView = new Uint8Array(this.blockLength);
+          for (let i = 0; i < this.blockLength; i++)
+            tempView[i] = this.valueHexView[i];
+          this.valueHexView = tempView;
         }
-        const tempView = new Uint8Array(this.blockLength);
-        for (let i = 0; i < this.blockLength; i++)
-          tempView[i] = this.valueHexView[i];
-        this.valueHexView = tempView;
         if ((intBuffer[this.blockLength - 1] & 128) !== 0) {
           this.error = "End of input reached before message was fully decoded";
           return -1;
@@ -6957,7 +7518,7 @@ ${values.join("\n")}` : `${blockName} :`;
         return new Date(Date.UTC(this.year, this.month - 1, this.day, this.hour, this.minute, this.second));
       }
       fromString(inputString) {
-        const parser = /(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})Z/ig;
+        const parser = /(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})Z/gi;
         const parserArray = parser.exec(inputString);
         if (parserArray === null) {
           this.error = "Wrong input string for conversion";
@@ -6976,7 +7537,7 @@ ${values.join("\n")}` : `${blockName} :`;
       }
       toString(encoding = "iso") {
         if (encoding === "iso") {
-          const outputArray = new Array(7);
+          const outputArray = Array.from({ length: 7 });
           outputArray[0] = pvutils__namespace.padNumber(this.year < 2e3 ? this.year - 1900 : this.year - 2e3, 2);
           outputArray[1] = pvutils__namespace.padNumber(this.month, 2);
           outputArray[2] = pvutils__namespace.padNumber(this.day, 2);
@@ -7011,9 +7572,9 @@ ${values.join("\n")}` : `${blockName} :`;
     var _a$5;
     var GeneralizedTime = class extends UTCTime {
       constructor(parameters = {}) {
-        var _b;
+        var _b2;
         super(parameters);
-        (_b = this.millisecond) !== null && _b !== void 0 ? _b : this.millisecond = 0;
+        (_b2 = this.millisecond) !== null && _b2 !== void 0 ? _b2 : this.millisecond = 0;
         this.idBlock.tagClass = 1;
         this.idBlock.tagNumber = 24;
       }
@@ -7085,12 +7646,12 @@ ${values.join("\n")}` : `${blockName} :`;
           dateTimeString = timeString;
         switch (true) {
           case dateTimeString.length === 8:
-            parser = /(\d{4})(\d{2})(\d{2})/ig;
+            parser = /(\d{4})(\d{2})(\d{2})/gi;
             if (fractionPointPosition !== -1)
               throw new Error("Wrong input string for conversion");
             break;
           case dateTimeString.length === 10:
-            parser = /(\d{4})(\d{2})(\d{2})(\d{2})/ig;
+            parser = /(\d{4})(\d{2})(\d{2})(\d{2})/gi;
             if (fractionPointPosition !== -1) {
               let fractionResult = 60 * fractionPart;
               this.minute = Math.floor(fractionResult);
@@ -7101,7 +7662,7 @@ ${values.join("\n")}` : `${blockName} :`;
             }
             break;
           case dateTimeString.length === 12:
-            parser = /(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})/ig;
+            parser = /(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})/gi;
             if (fractionPointPosition !== -1) {
               let fractionResult = 60 * fractionPart;
               this.second = Math.floor(fractionResult);
@@ -7110,7 +7671,7 @@ ${values.join("\n")}` : `${blockName} :`;
             }
             break;
           case dateTimeString.length === 14:
-            parser = /(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})/ig;
+            parser = /(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})/gi;
             if (fractionPointPosition !== -1) {
               const fractionResult = 1e3 * fractionPart;
               this.millisecond = Math.floor(fractionResult);
@@ -7168,7 +7729,7 @@ ${values.join("\n")}` : `${blockName} :`;
           outputArray.push(pvutils__namespace.padNumber(this.second, 2));
           if (this.millisecond !== 0) {
             outputArray.push(".");
-            outputArray.push(pvutils__namespace.padNumber(this.millisecond, 3));
+            outputArray.push(pvutils__namespace.padNumber(this.millisecond, 3).replace(/0+$/, ""));
           }
           outputArray.push("Z");
           return outputArray.join("");
@@ -7602,6 +8163,28 @@ ${values.join("\n")}` : `${blockName} :`;
       }
       return compareSchema(asn1.result, asn1.result, inputSchema);
     }
+    registerBuiltinEncoder({ BitString, Integer: Integer2, OctetString: OctetString2, Primitive, Constructed, Sequence, Set: Set2 }, {
+      BaseBlock,
+      ViewWriter,
+      LocalIdentificationBlock,
+      LocalLengthBlock,
+      LocalIntegerValueBlock,
+      LocalOctetStringValueBlock,
+      LocalConstructedValueBlock,
+      LocalBitStringValueBlock,
+      LocalPrimitiveValueBlock,
+      originalBaseBlockToBER: ORIGINAL_BASE_BLOCK_TO_BER,
+      originalWriterWrite: ORIGINAL_VIEW_WRITER_WRITE,
+      originalWriterFinal: ORIGINAL_VIEW_WRITER_FINAL,
+      originalIdentificationToBER: ORIGINAL_LOCAL_IDENTIFICATION_TO_BER,
+      originalLengthToBER: ORIGINAL_LOCAL_LENGTH_TO_BER,
+      originalIntegerToBER: ORIGINAL_LOCAL_INTEGER_TO_BER,
+      originalOctetStringToBER: ORIGINAL_LOCAL_OCTET_STRING_TO_BER,
+      originalBitStringToBER: ORIGINAL_LOCAL_BIT_STRING_TO_BER,
+      originalConstructedToBER: ORIGINAL_LOCAL_CONSTRUCTED_TO_BER,
+      originalPrimitiveToBER: ORIGINAL_LOCAL_PRIMITIVE_TO_BER
+    });
+    registerFastParser({ Integer: Integer2, Null, Sequence });
     exports.Any = Any;
     exports.BaseBlock = BaseBlock;
     exports.BaseStringBlock = BaseStringBlock;
@@ -7612,6 +8195,9 @@ ${values.join("\n")}` : `${blockName} :`;
     exports.Choice = Choice;
     exports.Constructed = Constructed;
     exports.DATE = DATE;
+    exports.DEFAULT_MAX_CONTENT_LENGTH = DEFAULT_MAX_CONTENT_LENGTH;
+    exports.DEFAULT_MAX_DEPTH = DEFAULT_MAX_DEPTH;
+    exports.DEFAULT_MAX_NODES = DEFAULT_MAX_NODES;
     exports.DateTime = DateTime;
     exports.Duration = Duration;
     exports.EndOfContent = EndOfContent;
@@ -9595,131 +10181,151 @@ var require_cjs = __commonJS({
   }
 });
 
-// node_modules/pkijs/node_modules/@noble/hashes/_assert.js
-var require_assert = __commonJS({
-  "node_modules/pkijs/node_modules/@noble/hashes/_assert.js"(exports) {
+// node_modules/@noble/hashes/cryptoNode.js
+var require_cryptoNode = __commonJS({
+  "node_modules/@noble/hashes/cryptoNode.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
-    exports.output = exports.exists = exports.hash = exports.bytes = exports.bool = exports.number = exports.isBytes = void 0;
-    function number(n) {
-      if (!Number.isSafeInteger(n) || n < 0)
-        throw new Error(`positive integer expected, not ${n}`);
-    }
-    exports.number = number;
-    function bool(b) {
-      if (typeof b !== "boolean")
-        throw new Error(`boolean expected, not ${b}`);
-    }
-    exports.bool = bool;
-    function isBytes3(a) {
-      return a instanceof Uint8Array || a != null && typeof a === "object" && a.constructor.name === "Uint8Array";
-    }
+    exports.crypto = void 0;
+    var nc2 = __require("node:crypto");
+    exports.crypto = nc2 && typeof nc2 === "object" && "webcrypto" in nc2 ? nc2.webcrypto : nc2 && typeof nc2 === "object" && "randomBytes" in nc2 ? nc2 : void 0;
+  }
+});
+
+// node_modules/@noble/hashes/utils.js
+var require_utils2 = __commonJS({
+  "node_modules/@noble/hashes/utils.js"(exports) {
+    "use strict";
+    /*! noble-hashes - MIT License (c) 2022 Paul Miller (paulmillr.com) */
+    Object.defineProperty(exports, "__esModule", { value: true });
+    exports.wrapXOFConstructorWithOpts = exports.wrapConstructorWithOpts = exports.wrapConstructor = exports.Hash = exports.nextTick = exports.swap32IfBE = exports.byteSwapIfBE = exports.swap8IfBE = exports.isLE = void 0;
     exports.isBytes = isBytes3;
-    function bytes(b, ...lengths) {
+    exports.anumber = anumber2;
+    exports.abytes = abytes3;
+    exports.ahash = ahash2;
+    exports.aexists = aexists2;
+    exports.aoutput = aoutput2;
+    exports.u8 = u8;
+    exports.u32 = u322;
+    exports.clean = clean2;
+    exports.createView = createView2;
+    exports.rotr = rotr2;
+    exports.rotl = rotl;
+    exports.byteSwap = byteSwap2;
+    exports.byteSwap32 = byteSwap322;
+    exports.bytesToHex = bytesToHex3;
+    exports.hexToBytes = hexToBytes3;
+    exports.asyncLoop = asyncLoop;
+    exports.utf8ToBytes = utf8ToBytes3;
+    exports.bytesToUtf8 = bytesToUtf8;
+    exports.toBytes = toBytes4;
+    exports.kdfInputToBytes = kdfInputToBytes;
+    exports.concatBytes = concatBytes4;
+    exports.checkOpts = checkOpts;
+    exports.createHasher = createHasher3;
+    exports.createOptHasher = createOptHasher;
+    exports.createXOFer = createXOFer2;
+    exports.randomBytes = randomBytes2;
+    var crypto_1 = require_cryptoNode();
+    function isBytes3(a) {
+      return a instanceof Uint8Array || ArrayBuffer.isView(a) && a.constructor.name === "Uint8Array";
+    }
+    function anumber2(n) {
+      if (!Number.isSafeInteger(n) || n < 0)
+        throw new Error("positive integer expected, got " + n);
+    }
+    function abytes3(b, ...lengths) {
       if (!isBytes3(b))
         throw new Error("Uint8Array expected");
       if (lengths.length > 0 && !lengths.includes(b.length))
-        throw new Error(`Uint8Array expected of length ${lengths}, not of length=${b.length}`);
+        throw new Error("Uint8Array expected of length " + lengths + ", got length=" + b.length);
     }
-    exports.bytes = bytes;
-    function hash(h) {
+    function ahash2(h) {
       if (typeof h !== "function" || typeof h.create !== "function")
-        throw new Error("Hash should be wrapped by utils.wrapConstructor");
-      number(h.outputLen);
-      number(h.blockLen);
+        throw new Error("Hash should be wrapped by utils.createHasher");
+      anumber2(h.outputLen);
+      anumber2(h.blockLen);
     }
-    exports.hash = hash;
-    function exists(instance, checkFinished = true) {
+    function aexists2(instance, checkFinished = true) {
       if (instance.destroyed)
         throw new Error("Hash instance has been destroyed");
       if (checkFinished && instance.finished)
         throw new Error("Hash#digest() has already been called");
     }
-    exports.exists = exists;
-    function output(out, instance) {
-      bytes(out);
+    function aoutput2(out, instance) {
+      abytes3(out);
       const min = instance.outputLen;
       if (out.length < min) {
-        throw new Error(`digestInto() expects output buffer of length at least ${min}`);
+        throw new Error("digestInto() expects output buffer of length at least " + min);
       }
     }
-    exports.output = output;
-    var assert = { number, bool, bytes, hash, exists, output };
-    exports.default = assert;
-  }
-});
-
-// node_modules/pkijs/node_modules/@noble/hashes/cryptoNode.js
-var require_cryptoNode = __commonJS({
-  "node_modules/pkijs/node_modules/@noble/hashes/cryptoNode.js"(exports) {
-    "use strict";
-    Object.defineProperty(exports, "__esModule", { value: true });
-    exports.crypto = void 0;
-    var nc2 = __require("node:crypto");
-    exports.crypto = nc2 && typeof nc2 === "object" && "webcrypto" in nc2 ? nc2.webcrypto : void 0;
-  }
-});
-
-// node_modules/pkijs/node_modules/@noble/hashes/utils.js
-var require_utils2 = __commonJS({
-  "node_modules/pkijs/node_modules/@noble/hashes/utils.js"(exports) {
-    "use strict";
-    /*! noble-hashes - MIT License (c) 2022 Paul Miller (paulmillr.com) */
-    Object.defineProperty(exports, "__esModule", { value: true });
-    exports.randomBytes = exports.wrapXOFConstructorWithOpts = exports.wrapConstructorWithOpts = exports.wrapConstructor = exports.checkOpts = exports.Hash = exports.concatBytes = exports.toBytes = exports.utf8ToBytes = exports.asyncLoop = exports.nextTick = exports.hexToBytes = exports.bytesToHex = exports.byteSwap32 = exports.byteSwapIfBE = exports.byteSwap = exports.isLE = exports.rotl = exports.rotr = exports.createView = exports.u32 = exports.u8 = exports.isBytes = void 0;
-    var crypto_1 = require_cryptoNode();
-    var _assert_js_1 = require_assert();
-    function isBytes3(a) {
-      return a instanceof Uint8Array || a != null && typeof a === "object" && a.constructor.name === "Uint8Array";
+    function u8(arr) {
+      return new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength);
     }
-    exports.isBytes = isBytes3;
-    var u8 = (arr) => new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength);
-    exports.u8 = u8;
-    var u322 = (arr) => new Uint32Array(arr.buffer, arr.byteOffset, Math.floor(arr.byteLength / 4));
-    exports.u32 = u322;
-    var createView2 = (arr) => new DataView(arr.buffer, arr.byteOffset, arr.byteLength);
-    exports.createView = createView2;
-    var rotr2 = (word, shift) => word << 32 - shift | word >>> shift;
-    exports.rotr = rotr2;
-    var rotl = (word, shift) => word << shift | word >>> 32 - shift >>> 0;
-    exports.rotl = rotl;
-    exports.isLE = new Uint8Array(new Uint32Array([287454020]).buffer)[0] === 68;
-    var byteSwap2 = (word) => word << 24 & 4278190080 | word << 8 & 16711680 | word >>> 8 & 65280 | word >>> 24 & 255;
-    exports.byteSwap = byteSwap2;
-    exports.byteSwapIfBE = exports.isLE ? (n) => n : (n) => (0, exports.byteSwap)(n);
+    function u322(arr) {
+      return new Uint32Array(arr.buffer, arr.byteOffset, Math.floor(arr.byteLength / 4));
+    }
+    function clean2(...arrays) {
+      for (let i = 0; i < arrays.length; i++) {
+        arrays[i].fill(0);
+      }
+    }
+    function createView2(arr) {
+      return new DataView(arr.buffer, arr.byteOffset, arr.byteLength);
+    }
+    function rotr2(word2, shift) {
+      return word2 << 32 - shift | word2 >>> shift;
+    }
+    function rotl(word2, shift) {
+      return word2 << shift | word2 >>> 32 - shift >>> 0;
+    }
+    exports.isLE = (() => new Uint8Array(new Uint32Array([287454020]).buffer)[0] === 68)();
+    function byteSwap2(word2) {
+      return word2 << 24 & 4278190080 | word2 << 8 & 16711680 | word2 >>> 8 & 65280 | word2 >>> 24 & 255;
+    }
+    exports.swap8IfBE = exports.isLE ? (n) => n : (n) => byteSwap2(n);
+    exports.byteSwapIfBE = exports.swap8IfBE;
     function byteSwap322(arr) {
       for (let i = 0; i < arr.length; i++) {
-        arr[i] = (0, exports.byteSwap)(arr[i]);
+        arr[i] = byteSwap2(arr[i]);
       }
+      return arr;
     }
-    exports.byteSwap32 = byteSwap322;
+    exports.swap32IfBE = exports.isLE ? (u) => u : byteSwap322;
+    var hasHexBuiltin2 = /* @__PURE__ */ (() => (
+      // @ts-ignore
+      typeof Uint8Array.from([]).toHex === "function" && typeof Uint8Array.fromHex === "function"
+    ))();
     var hexes3 = /* @__PURE__ */ Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"));
     function bytesToHex3(bytes) {
-      (0, _assert_js_1.bytes)(bytes);
+      abytes3(bytes);
+      if (hasHexBuiltin2)
+        return bytes.toHex();
       let hex = "";
       for (let i = 0; i < bytes.length; i++) {
         hex += hexes3[bytes[i]];
       }
       return hex;
     }
-    exports.bytesToHex = bytesToHex3;
-    var asciis2 = { _0: 48, _9: 57, _A: 65, _F: 70, _a: 97, _f: 102 };
-    function asciiToBase162(char) {
-      if (char >= asciis2._0 && char <= asciis2._9)
-        return char - asciis2._0;
-      if (char >= asciis2._A && char <= asciis2._F)
-        return char - (asciis2._A - 10);
-      if (char >= asciis2._a && char <= asciis2._f)
-        return char - (asciis2._a - 10);
+    var asciis2 = { _0: 48, _9: 57, A: 65, F: 70, a: 97, f: 102 };
+    function asciiToBase162(ch) {
+      if (ch >= asciis2._0 && ch <= asciis2._9)
+        return ch - asciis2._0;
+      if (ch >= asciis2.A && ch <= asciis2.F)
+        return ch - (asciis2.A - 10);
+      if (ch >= asciis2.a && ch <= asciis2.f)
+        return ch - (asciis2.a - 10);
       return;
     }
     function hexToBytes3(hex) {
       if (typeof hex !== "string")
         throw new Error("hex string expected, got " + typeof hex);
+      if (hasHexBuiltin2)
+        return Uint8Array.fromHex(hex);
       const hl = hex.length;
       const al = hl / 2;
       if (hl % 2)
-        throw new Error("padded hex string expected, got unpadded hex of length " + hl);
+        throw new Error("hex string expected, got unpadded hex of length " + hl);
       const array = new Uint8Array(al);
       for (let ai = 0, hi = 0; ai < al; ai++, hi += 2) {
         const n1 = asciiToBase162(hex.charCodeAt(hi));
@@ -9732,7 +10338,6 @@ var require_utils2 = __commonJS({
       }
       return array;
     }
-    exports.hexToBytes = hexToBytes3;
     var nextTick = async () => {
     };
     exports.nextTick = nextTick;
@@ -9747,25 +10352,31 @@ var require_utils2 = __commonJS({
         ts += diff;
       }
     }
-    exports.asyncLoop = asyncLoop;
     function utf8ToBytes3(str) {
       if (typeof str !== "string")
-        throw new Error(`utf8ToBytes expected string, got ${typeof str}`);
+        throw new Error("string expected");
       return new Uint8Array(new TextEncoder().encode(str));
     }
-    exports.utf8ToBytes = utf8ToBytes3;
+    function bytesToUtf8(bytes) {
+      return new TextDecoder().decode(bytes);
+    }
     function toBytes4(data) {
       if (typeof data === "string")
         data = utf8ToBytes3(data);
-      (0, _assert_js_1.bytes)(data);
+      abytes3(data);
       return data;
     }
-    exports.toBytes = toBytes4;
+    function kdfInputToBytes(data) {
+      if (typeof data === "string")
+        data = utf8ToBytes3(data);
+      abytes3(data);
+      return data;
+    }
     function concatBytes4(...arrays) {
       let sum = 0;
       for (let i = 0; i < arrays.length; i++) {
         const a = arrays[i];
-        (0, _assert_js_1.bytes)(a);
+        abytes3(a);
         sum += a.length;
       }
       const res = new Uint8Array(sum);
@@ -9776,23 +10387,16 @@ var require_utils2 = __commonJS({
       }
       return res;
     }
-    exports.concatBytes = concatBytes4;
-    var Hash2 = class {
-      // Safe version that clones internal state
-      clone() {
-        return this._cloneInto();
-      }
-    };
-    exports.Hash = Hash2;
-    var toStr = {}.toString;
     function checkOpts(defaults, opts) {
-      if (opts !== void 0 && toStr.call(opts) !== "[object Object]")
-        throw new Error("Options should be object or undefined");
+      if (opts !== void 0 && {}.toString.call(opts) !== "[object Object]")
+        throw new Error("options should be object or undefined");
       const merged = Object.assign(defaults, opts);
       return merged;
     }
-    exports.checkOpts = checkOpts;
-    function wrapConstructor(hashCons) {
+    var Hash2 = class {
+    };
+    exports.Hash = Hash2;
+    function createHasher3(hashCons) {
       const hashC = (msg) => hashCons().update(toBytes4(msg)).digest();
       const tmp = hashCons();
       hashC.outputLen = tmp.outputLen;
@@ -9800,8 +10404,7 @@ var require_utils2 = __commonJS({
       hashC.create = () => hashCons();
       return hashC;
     }
-    exports.wrapConstructor = wrapConstructor;
-    function wrapConstructorWithOpts(hashCons) {
+    function createOptHasher(hashCons) {
       const hashC = (msg, opts) => hashCons(opts).update(toBytes4(msg)).digest();
       const tmp = hashCons({});
       hashC.outputLen = tmp.outputLen;
@@ -9809,8 +10412,7 @@ var require_utils2 = __commonJS({
       hashC.create = (opts) => hashCons(opts);
       return hashC;
     }
-    exports.wrapConstructorWithOpts = wrapConstructorWithOpts;
-    function wrapXOFConstructorWithOpts(hashCons) {
+    function createXOFer2(hashCons) {
       const hashC = (msg, opts) => hashCons(opts).update(toBytes4(msg)).digest();
       const tmp = hashCons({});
       hashC.outputLen = tmp.outputLen;
@@ -9818,25 +10420,31 @@ var require_utils2 = __commonJS({
       hashC.create = (opts) => hashCons(opts);
       return hashC;
     }
-    exports.wrapXOFConstructorWithOpts = wrapXOFConstructorWithOpts;
+    exports.wrapConstructor = createHasher3;
+    exports.wrapConstructorWithOpts = createOptHasher;
+    exports.wrapXOFConstructorWithOpts = createXOFer2;
     function randomBytes2(bytesLength = 32) {
       if (crypto_1.crypto && typeof crypto_1.crypto.getRandomValues === "function") {
         return crypto_1.crypto.getRandomValues(new Uint8Array(bytesLength));
       }
+      if (crypto_1.crypto && typeof crypto_1.crypto.randomBytes === "function") {
+        return Uint8Array.from(crypto_1.crypto.randomBytes(bytesLength));
+      }
       throw new Error("crypto.getRandomValues must be defined");
     }
-    exports.randomBytes = randomBytes2;
   }
 });
 
-// node_modules/pkijs/node_modules/@noble/hashes/_md.js
+// node_modules/@noble/hashes/_md.js
 var require_md = __commonJS({
-  "node_modules/pkijs/node_modules/@noble/hashes/_md.js"(exports) {
+  "node_modules/@noble/hashes/_md.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
-    exports.HashMD = exports.Maj = exports.Chi = void 0;
-    var _assert_js_1 = require_assert();
-    var utils_js_1 = require_utils2();
+    exports.SHA512_IV = exports.SHA384_IV = exports.SHA224_IV = exports.SHA256_IV = exports.HashMD = void 0;
+    exports.setBigUint64 = setBigUint642;
+    exports.Chi = Chi2;
+    exports.Maj = Maj2;
+    var utils_ts_1 = require_utils2();
     function setBigUint642(view, byteOffset, value, isLE2) {
       if (typeof view.setBigUint64 === "function")
         return view.setBigUint64(byteOffset, value, isLE2);
@@ -9849,33 +10457,36 @@ var require_md = __commonJS({
       view.setUint32(byteOffset + h, wh, isLE2);
       view.setUint32(byteOffset + l, wl, isLE2);
     }
-    var Chi2 = (a, b, c) => a & b ^ ~a & c;
-    exports.Chi = Chi2;
-    var Maj2 = (a, b, c) => a & b ^ a & c ^ b & c;
-    exports.Maj = Maj2;
-    var HashMD2 = class extends utils_js_1.Hash {
+    function Chi2(a, b, c) {
+      return a & b ^ ~a & c;
+    }
+    function Maj2(a, b, c) {
+      return a & b ^ a & c ^ b & c;
+    }
+    var HashMD2 = class extends utils_ts_1.Hash {
       constructor(blockLen, outputLen, padOffset, isLE2) {
         super();
-        this.blockLen = blockLen;
-        this.outputLen = outputLen;
-        this.padOffset = padOffset;
-        this.isLE = isLE2;
         this.finished = false;
         this.length = 0;
         this.pos = 0;
         this.destroyed = false;
+        this.blockLen = blockLen;
+        this.outputLen = outputLen;
+        this.padOffset = padOffset;
+        this.isLE = isLE2;
         this.buffer = new Uint8Array(blockLen);
-        this.view = (0, utils_js_1.createView)(this.buffer);
+        this.view = (0, utils_ts_1.createView)(this.buffer);
       }
       update(data) {
-        (0, _assert_js_1.exists)(this);
+        (0, utils_ts_1.aexists)(this);
+        data = (0, utils_ts_1.toBytes)(data);
+        (0, utils_ts_1.abytes)(data);
         const { view, buffer, blockLen } = this;
-        data = (0, utils_js_1.toBytes)(data);
         const len = data.length;
         for (let pos = 0; pos < len; ) {
           const take = Math.min(blockLen - this.pos, len - pos);
           if (take === blockLen) {
-            const dataView = (0, utils_js_1.createView)(data);
+            const dataView = (0, utils_ts_1.createView)(data);
             for (; blockLen <= len - pos; pos += blockLen)
               this.process(dataView, pos);
             continue;
@@ -9893,13 +10504,13 @@ var require_md = __commonJS({
         return this;
       }
       digestInto(out) {
-        (0, _assert_js_1.exists)(this);
-        (0, _assert_js_1.output)(out, this);
+        (0, utils_ts_1.aexists)(this);
+        (0, utils_ts_1.aoutput)(out, this);
         this.finished = true;
         const { buffer, view, blockLen, isLE: isLE2 } = this;
         let { pos } = this;
         buffer[pos++] = 128;
-        this.buffer.subarray(pos).fill(0);
+        (0, utils_ts_1.clean)(this.buffer.subarray(pos));
         if (this.padOffset > blockLen - pos) {
           this.process(view, 0);
           pos = 0;
@@ -9908,7 +10519,7 @@ var require_md = __commonJS({
           buffer[i] = 0;
         setBigUint642(view, blockLen - 8, BigInt(this.length * 8), isLE2);
         this.process(view, 0);
-        const oview = (0, utils_js_1.createView)(out);
+        const oview = (0, utils_ts_1.createView)(out);
         const len = this.outputLen;
         if (len % 4)
           throw new Error("_sha2: outputLen should be aligned to 32bit");
@@ -9930,28 +10541,87 @@ var require_md = __commonJS({
         to || (to = new this.constructor());
         to.set(...this.get());
         const { blockLen, buffer, length, finished, destroyed, pos } = this;
+        to.destroyed = destroyed;
+        to.finished = finished;
         to.length = length;
         to.pos = pos;
-        to.finished = finished;
-        to.destroyed = destroyed;
         if (length % blockLen)
           to.buffer.set(buffer);
         return to;
       }
+      clone() {
+        return this._cloneInto();
+      }
     };
     exports.HashMD = HashMD2;
+    exports.SHA256_IV = Uint32Array.from([
+      1779033703,
+      3144134277,
+      1013904242,
+      2773480762,
+      1359893119,
+      2600822924,
+      528734635,
+      1541459225
+    ]);
+    exports.SHA224_IV = Uint32Array.from([
+      3238371032,
+      914150663,
+      812702999,
+      4144912697,
+      4290775857,
+      1750603025,
+      1694076839,
+      3204075428
+    ]);
+    exports.SHA384_IV = Uint32Array.from([
+      3418070365,
+      3238371032,
+      1654270250,
+      914150663,
+      2438529370,
+      812702999,
+      355462360,
+      4144912697,
+      1731405415,
+      4290775857,
+      2394180231,
+      1750603025,
+      3675008525,
+      1694076839,
+      1203062813,
+      3204075428
+    ]);
+    exports.SHA512_IV = Uint32Array.from([
+      1779033703,
+      4089235720,
+      3144134277,
+      2227873595,
+      1013904242,
+      4271175723,
+      2773480762,
+      1595750129,
+      1359893119,
+      2917565137,
+      2600822924,
+      725511199,
+      528734635,
+      4215389547,
+      1541459225,
+      327033209
+    ]);
   }
 });
 
-// node_modules/pkijs/node_modules/@noble/hashes/sha1.js
-var require_sha1 = __commonJS({
-  "node_modules/pkijs/node_modules/@noble/hashes/sha1.js"(exports) {
+// node_modules/@noble/hashes/legacy.js
+var require_legacy = __commonJS({
+  "node_modules/@noble/hashes/legacy.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
-    exports.sha1 = void 0;
-    var _md_js_1 = require_md();
-    var utils_js_1 = require_utils2();
-    var SHA1_IV = /* @__PURE__ */ new Uint32Array([
+    exports.ripemd160 = exports.RIPEMD160 = exports.md5 = exports.MD5 = exports.sha1 = exports.SHA1 = void 0;
+    var _md_ts_1 = require_md();
+    var utils_ts_1 = require_utils2();
+    var SHA1_IV = /* @__PURE__ */ Uint32Array.from([
       1732584193,
       4023233417,
       2562383102,
@@ -9959,7 +10629,7 @@ var require_sha1 = __commonJS({
       3285377520
     ]);
     var SHA1_W = /* @__PURE__ */ new Uint32Array(80);
-    var SHA1 = class extends _md_js_1.HashMD {
+    var SHA1 = class extends _md_ts_1.HashMD {
       constructor() {
         super(64, 20, 8, false);
         this.A = SHA1_IV[0] | 0;
@@ -9983,27 +10653,27 @@ var require_sha1 = __commonJS({
         for (let i = 0; i < 16; i++, offset += 4)
           SHA1_W[i] = view.getUint32(offset, false);
         for (let i = 16; i < 80; i++)
-          SHA1_W[i] = (0, utils_js_1.rotl)(SHA1_W[i - 3] ^ SHA1_W[i - 8] ^ SHA1_W[i - 14] ^ SHA1_W[i - 16], 1);
+          SHA1_W[i] = (0, utils_ts_1.rotl)(SHA1_W[i - 3] ^ SHA1_W[i - 8] ^ SHA1_W[i - 14] ^ SHA1_W[i - 16], 1);
         let { A, B, C, D, E } = this;
         for (let i = 0; i < 80; i++) {
-          let F, K;
+          let F, K2;
           if (i < 20) {
-            F = (0, _md_js_1.Chi)(B, C, D);
-            K = 1518500249;
+            F = (0, _md_ts_1.Chi)(B, C, D);
+            K2 = 1518500249;
           } else if (i < 40) {
             F = B ^ C ^ D;
-            K = 1859775393;
+            K2 = 1859775393;
           } else if (i < 60) {
-            F = (0, _md_js_1.Maj)(B, C, D);
-            K = 2400959708;
+            F = (0, _md_ts_1.Maj)(B, C, D);
+            K2 = 2400959708;
           } else {
             F = B ^ C ^ D;
-            K = 3395469782;
+            K2 = 3395469782;
           }
-          const T = (0, utils_js_1.rotl)(A, 5) + F + E + K + SHA1_W[i] | 0;
+          const T = (0, utils_ts_1.rotl)(A, 5) + F + E + K2 + SHA1_W[i] | 0;
           E = D;
           D = C;
-          C = (0, utils_js_1.rotl)(B, 30);
+          C = (0, utils_ts_1.rotl)(B, 30);
           B = A;
           A = T;
         }
@@ -10015,26 +10685,320 @@ var require_sha1 = __commonJS({
         this.set(A, B, C, D, E);
       }
       roundClean() {
-        SHA1_W.fill(0);
+        (0, utils_ts_1.clean)(SHA1_W);
       }
       destroy() {
         this.set(0, 0, 0, 0, 0);
-        this.buffer.fill(0);
+        (0, utils_ts_1.clean)(this.buffer);
       }
     };
-    exports.sha1 = (0, utils_js_1.wrapConstructor)(() => new SHA1());
+    exports.SHA1 = SHA1;
+    exports.sha1 = (0, utils_ts_1.createHasher)(() => new SHA1());
+    var p32 = /* @__PURE__ */ Math.pow(2, 32);
+    var K = /* @__PURE__ */ Array.from({ length: 64 }, (_, i) => Math.floor(p32 * Math.abs(Math.sin(i + 1))));
+    var MD5_IV = /* @__PURE__ */ SHA1_IV.slice(0, 4);
+    var MD5_W = /* @__PURE__ */ new Uint32Array(16);
+    var MD5 = class extends _md_ts_1.HashMD {
+      constructor() {
+        super(64, 16, 8, true);
+        this.A = MD5_IV[0] | 0;
+        this.B = MD5_IV[1] | 0;
+        this.C = MD5_IV[2] | 0;
+        this.D = MD5_IV[3] | 0;
+      }
+      get() {
+        const { A, B, C, D } = this;
+        return [A, B, C, D];
+      }
+      set(A, B, C, D) {
+        this.A = A | 0;
+        this.B = B | 0;
+        this.C = C | 0;
+        this.D = D | 0;
+      }
+      process(view, offset) {
+        for (let i = 0; i < 16; i++, offset += 4)
+          MD5_W[i] = view.getUint32(offset, true);
+        let { A, B, C, D } = this;
+        for (let i = 0; i < 64; i++) {
+          let F, g, s;
+          if (i < 16) {
+            F = (0, _md_ts_1.Chi)(B, C, D);
+            g = i;
+            s = [7, 12, 17, 22];
+          } else if (i < 32) {
+            F = (0, _md_ts_1.Chi)(D, B, C);
+            g = (5 * i + 1) % 16;
+            s = [5, 9, 14, 20];
+          } else if (i < 48) {
+            F = B ^ C ^ D;
+            g = (3 * i + 5) % 16;
+            s = [4, 11, 16, 23];
+          } else {
+            F = C ^ (B | ~D);
+            g = 7 * i % 16;
+            s = [6, 10, 15, 21];
+          }
+          F = F + A + K[i] + MD5_W[g];
+          A = D;
+          D = C;
+          C = B;
+          B = B + (0, utils_ts_1.rotl)(F, s[i % 4]);
+        }
+        A = A + this.A | 0;
+        B = B + this.B | 0;
+        C = C + this.C | 0;
+        D = D + this.D | 0;
+        this.set(A, B, C, D);
+      }
+      roundClean() {
+        (0, utils_ts_1.clean)(MD5_W);
+      }
+      destroy() {
+        this.set(0, 0, 0, 0);
+        (0, utils_ts_1.clean)(this.buffer);
+      }
+    };
+    exports.MD5 = MD5;
+    exports.md5 = (0, utils_ts_1.createHasher)(() => new MD5());
+    var Rho160 = /* @__PURE__ */ Uint8Array.from([
+      7,
+      4,
+      13,
+      1,
+      10,
+      6,
+      15,
+      3,
+      12,
+      0,
+      9,
+      5,
+      2,
+      14,
+      11,
+      8
+    ]);
+    var Id160 = /* @__PURE__ */ (() => Uint8Array.from(new Array(16).fill(0).map((_, i) => i)))();
+    var Pi160 = /* @__PURE__ */ (() => Id160.map((i) => (9 * i + 5) % 16))();
+    var idxLR = /* @__PURE__ */ (() => {
+      const L = [Id160];
+      const R = [Pi160];
+      const res = [L, R];
+      for (let i = 0; i < 4; i++)
+        for (let j of res)
+          j.push(j[i].map((k) => Rho160[k]));
+      return res;
+    })();
+    var idxL = /* @__PURE__ */ (() => idxLR[0])();
+    var idxR = /* @__PURE__ */ (() => idxLR[1])();
+    var shifts160 = /* @__PURE__ */ [
+      [11, 14, 15, 12, 5, 8, 7, 9, 11, 13, 14, 15, 6, 7, 9, 8],
+      [12, 13, 11, 15, 6, 9, 9, 7, 12, 15, 11, 13, 7, 8, 7, 7],
+      [13, 15, 14, 11, 7, 7, 6, 8, 13, 14, 13, 12, 5, 5, 6, 9],
+      [14, 11, 12, 14, 8, 6, 5, 5, 15, 12, 15, 14, 9, 9, 8, 6],
+      [15, 12, 13, 13, 9, 5, 8, 6, 14, 11, 12, 11, 8, 6, 5, 5]
+    ].map((i) => Uint8Array.from(i));
+    var shiftsL160 = /* @__PURE__ */ idxL.map((idx, i) => idx.map((j) => shifts160[i][j]));
+    var shiftsR160 = /* @__PURE__ */ idxR.map((idx, i) => idx.map((j) => shifts160[i][j]));
+    var Kl160 = /* @__PURE__ */ Uint32Array.from([
+      0,
+      1518500249,
+      1859775393,
+      2400959708,
+      2840853838
+    ]);
+    var Kr160 = /* @__PURE__ */ Uint32Array.from([
+      1352829926,
+      1548603684,
+      1836072691,
+      2053994217,
+      0
+    ]);
+    function ripemd_f(group, x, y, z) {
+      if (group === 0)
+        return x ^ y ^ z;
+      if (group === 1)
+        return x & y | ~x & z;
+      if (group === 2)
+        return (x | ~y) ^ z;
+      if (group === 3)
+        return x & z | y & ~z;
+      return x ^ (y | ~z);
+    }
+    var BUF_160 = /* @__PURE__ */ new Uint32Array(16);
+    var RIPEMD160 = class extends _md_ts_1.HashMD {
+      constructor() {
+        super(64, 20, 8, true);
+        this.h0 = 1732584193 | 0;
+        this.h1 = 4023233417 | 0;
+        this.h2 = 2562383102 | 0;
+        this.h3 = 271733878 | 0;
+        this.h4 = 3285377520 | 0;
+      }
+      get() {
+        const { h0, h1, h2, h3, h4 } = this;
+        return [h0, h1, h2, h3, h4];
+      }
+      set(h0, h1, h2, h3, h4) {
+        this.h0 = h0 | 0;
+        this.h1 = h1 | 0;
+        this.h2 = h2 | 0;
+        this.h3 = h3 | 0;
+        this.h4 = h4 | 0;
+      }
+      process(view, offset) {
+        for (let i = 0; i < 16; i++, offset += 4)
+          BUF_160[i] = view.getUint32(offset, true);
+        let al = this.h0 | 0, ar = al, bl = this.h1 | 0, br = bl, cl = this.h2 | 0, cr = cl, dl = this.h3 | 0, dr = dl, el = this.h4 | 0, er = el;
+        for (let group = 0; group < 5; group++) {
+          const rGroup = 4 - group;
+          const hbl = Kl160[group], hbr = Kr160[group];
+          const rl = idxL[group], rr = idxR[group];
+          const sl = shiftsL160[group], sr = shiftsR160[group];
+          for (let i = 0; i < 16; i++) {
+            const tl = (0, utils_ts_1.rotl)(al + ripemd_f(group, bl, cl, dl) + BUF_160[rl[i]] + hbl, sl[i]) + el | 0;
+            al = el, el = dl, dl = (0, utils_ts_1.rotl)(cl, 10) | 0, cl = bl, bl = tl;
+          }
+          for (let i = 0; i < 16; i++) {
+            const tr = (0, utils_ts_1.rotl)(ar + ripemd_f(rGroup, br, cr, dr) + BUF_160[rr[i]] + hbr, sr[i]) + er | 0;
+            ar = er, er = dr, dr = (0, utils_ts_1.rotl)(cr, 10) | 0, cr = br, br = tr;
+          }
+        }
+        this.set(this.h1 + cl + dr | 0, this.h2 + dl + er | 0, this.h3 + el + ar | 0, this.h4 + al + br | 0, this.h0 + bl + cr | 0);
+      }
+      roundClean() {
+        (0, utils_ts_1.clean)(BUF_160);
+      }
+      destroy() {
+        this.destroyed = true;
+        (0, utils_ts_1.clean)(this.buffer);
+        this.set(0, 0, 0, 0, 0);
+      }
+    };
+    exports.RIPEMD160 = RIPEMD160;
+    exports.ripemd160 = (0, utils_ts_1.createHasher)(() => new RIPEMD160());
   }
 });
 
-// node_modules/pkijs/node_modules/@noble/hashes/sha256.js
-var require_sha256 = __commonJS({
-  "node_modules/pkijs/node_modules/@noble/hashes/sha256.js"(exports) {
+// node_modules/@noble/hashes/sha1.js
+var require_sha1 = __commonJS({
+  "node_modules/@noble/hashes/sha1.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
-    exports.sha224 = exports.sha256 = void 0;
-    var _md_js_1 = require_md();
-    var utils_js_1 = require_utils2();
-    var SHA256_K2 = /* @__PURE__ */ new Uint32Array([
+    exports.sha1 = exports.SHA1 = void 0;
+    var legacy_ts_1 = require_legacy();
+    exports.SHA1 = legacy_ts_1.SHA1;
+    exports.sha1 = legacy_ts_1.sha1;
+  }
+});
+
+// node_modules/@noble/hashes/_u64.js
+var require_u64 = __commonJS({
+  "node_modules/@noble/hashes/_u64.js"(exports) {
+    "use strict";
+    Object.defineProperty(exports, "__esModule", { value: true });
+    exports.toBig = exports.shrSL = exports.shrSH = exports.rotrSL = exports.rotrSH = exports.rotrBL = exports.rotrBH = exports.rotr32L = exports.rotr32H = exports.rotlSL = exports.rotlSH = exports.rotlBL = exports.rotlBH = exports.add5L = exports.add5H = exports.add4L = exports.add4H = exports.add3L = exports.add3H = void 0;
+    exports.add = add;
+    exports.fromBig = fromBig2;
+    exports.split = split2;
+    var U32_MASK642 = /* @__PURE__ */ BigInt(2 ** 32 - 1);
+    var _32n2 = /* @__PURE__ */ BigInt(32);
+    function fromBig2(n, le = false) {
+      if (le)
+        return { h: Number(n & U32_MASK642), l: Number(n >> _32n2 & U32_MASK642) };
+      return { h: Number(n >> _32n2 & U32_MASK642) | 0, l: Number(n & U32_MASK642) | 0 };
+    }
+    function split2(lst, le = false) {
+      const len = lst.length;
+      let Ah = new Uint32Array(len);
+      let Al = new Uint32Array(len);
+      for (let i = 0; i < len; i++) {
+        const { h, l } = fromBig2(lst[i], le);
+        [Ah[i], Al[i]] = [h, l];
+      }
+      return [Ah, Al];
+    }
+    var toBig = (h, l) => BigInt(h >>> 0) << _32n2 | BigInt(l >>> 0);
+    exports.toBig = toBig;
+    var shrSH = (h, _l, s) => h >>> s;
+    exports.shrSH = shrSH;
+    var shrSL = (h, l, s) => h << 32 - s | l >>> s;
+    exports.shrSL = shrSL;
+    var rotrSH = (h, l, s) => h >>> s | l << 32 - s;
+    exports.rotrSH = rotrSH;
+    var rotrSL = (h, l, s) => h << 32 - s | l >>> s;
+    exports.rotrSL = rotrSL;
+    var rotrBH = (h, l, s) => h << 64 - s | l >>> s - 32;
+    exports.rotrBH = rotrBH;
+    var rotrBL = (h, l, s) => h >>> s - 32 | l << 64 - s;
+    exports.rotrBL = rotrBL;
+    var rotr32H = (_h, l) => l;
+    exports.rotr32H = rotr32H;
+    var rotr32L = (h, _l) => h;
+    exports.rotr32L = rotr32L;
+    var rotlSH2 = (h, l, s) => h << s | l >>> 32 - s;
+    exports.rotlSH = rotlSH2;
+    var rotlSL2 = (h, l, s) => l << s | h >>> 32 - s;
+    exports.rotlSL = rotlSL2;
+    var rotlBH2 = (h, l, s) => l << s - 32 | h >>> 64 - s;
+    exports.rotlBH = rotlBH2;
+    var rotlBL2 = (h, l, s) => h << s - 32 | l >>> 64 - s;
+    exports.rotlBL = rotlBL2;
+    function add(Ah, Al, Bh, Bl) {
+      const l = (Al >>> 0) + (Bl >>> 0);
+      return { h: Ah + Bh + (l / 2 ** 32 | 0) | 0, l: l | 0 };
+    }
+    var add3L = (Al, Bl, Cl) => (Al >>> 0) + (Bl >>> 0) + (Cl >>> 0);
+    exports.add3L = add3L;
+    var add3H = (low, Ah, Bh, Ch) => Ah + Bh + Ch + (low / 2 ** 32 | 0) | 0;
+    exports.add3H = add3H;
+    var add4L = (Al, Bl, Cl, Dl) => (Al >>> 0) + (Bl >>> 0) + (Cl >>> 0) + (Dl >>> 0);
+    exports.add4L = add4L;
+    var add4H = (low, Ah, Bh, Ch, Dh) => Ah + Bh + Ch + Dh + (low / 2 ** 32 | 0) | 0;
+    exports.add4H = add4H;
+    var add5L = (Al, Bl, Cl, Dl, El) => (Al >>> 0) + (Bl >>> 0) + (Cl >>> 0) + (Dl >>> 0) + (El >>> 0);
+    exports.add5L = add5L;
+    var add5H = (low, Ah, Bh, Ch, Dh, Eh) => Ah + Bh + Ch + Dh + Eh + (low / 2 ** 32 | 0) | 0;
+    exports.add5H = add5H;
+    var u64 = {
+      fromBig: fromBig2,
+      split: split2,
+      toBig,
+      shrSH,
+      shrSL,
+      rotrSH,
+      rotrSL,
+      rotrBH,
+      rotrBL,
+      rotr32H,
+      rotr32L,
+      rotlSH: rotlSH2,
+      rotlSL: rotlSL2,
+      rotlBH: rotlBH2,
+      rotlBL: rotlBL2,
+      add,
+      add3L,
+      add3H,
+      add4L,
+      add4H,
+      add5H,
+      add5L
+    };
+    exports.default = u64;
+  }
+});
+
+// node_modules/@noble/hashes/sha2.js
+var require_sha2 = __commonJS({
+  "node_modules/@noble/hashes/sha2.js"(exports) {
+    "use strict";
+    Object.defineProperty(exports, "__esModule", { value: true });
+    exports.sha512_224 = exports.sha512_256 = exports.sha384 = exports.sha512 = exports.sha224 = exports.sha256 = exports.SHA512_256 = exports.SHA512_224 = exports.SHA384 = exports.SHA512 = exports.SHA224 = exports.SHA256 = void 0;
+    var _md_ts_1 = require_md();
+    var u64 = require_u64();
+    var utils_ts_1 = require_utils2();
+    var SHA256_K2 = /* @__PURE__ */ Uint32Array.from([
       1116352408,
       1899447441,
       3049323471,
@@ -10100,28 +11064,18 @@ var require_sha256 = __commonJS({
       3204031479,
       3329325298
     ]);
-    var SHA256_IV2 = /* @__PURE__ */ new Uint32Array([
-      1779033703,
-      3144134277,
-      1013904242,
-      2773480762,
-      1359893119,
-      2600822924,
-      528734635,
-      1541459225
-    ]);
     var SHA256_W2 = /* @__PURE__ */ new Uint32Array(64);
-    var SHA2562 = class extends _md_js_1.HashMD {
-      constructor() {
-        super(64, 32, 8, false);
-        this.A = SHA256_IV2[0] | 0;
-        this.B = SHA256_IV2[1] | 0;
-        this.C = SHA256_IV2[2] | 0;
-        this.D = SHA256_IV2[3] | 0;
-        this.E = SHA256_IV2[4] | 0;
-        this.F = SHA256_IV2[5] | 0;
-        this.G = SHA256_IV2[6] | 0;
-        this.H = SHA256_IV2[7] | 0;
+    var SHA2562 = class extends _md_ts_1.HashMD {
+      constructor(outputLen = 32) {
+        super(64, outputLen, 8, false);
+        this.A = _md_ts_1.SHA256_IV[0] | 0;
+        this.B = _md_ts_1.SHA256_IV[1] | 0;
+        this.C = _md_ts_1.SHA256_IV[2] | 0;
+        this.D = _md_ts_1.SHA256_IV[3] | 0;
+        this.E = _md_ts_1.SHA256_IV[4] | 0;
+        this.F = _md_ts_1.SHA256_IV[5] | 0;
+        this.G = _md_ts_1.SHA256_IV[6] | 0;
+        this.H = _md_ts_1.SHA256_IV[7] | 0;
       }
       get() {
         const { A, B, C, D, E, F, G, H } = this;
@@ -10144,16 +11098,16 @@ var require_sha256 = __commonJS({
         for (let i = 16; i < 64; i++) {
           const W15 = SHA256_W2[i - 15];
           const W2 = SHA256_W2[i - 2];
-          const s0 = (0, utils_js_1.rotr)(W15, 7) ^ (0, utils_js_1.rotr)(W15, 18) ^ W15 >>> 3;
-          const s1 = (0, utils_js_1.rotr)(W2, 17) ^ (0, utils_js_1.rotr)(W2, 19) ^ W2 >>> 10;
+          const s0 = (0, utils_ts_1.rotr)(W15, 7) ^ (0, utils_ts_1.rotr)(W15, 18) ^ W15 >>> 3;
+          const s1 = (0, utils_ts_1.rotr)(W2, 17) ^ (0, utils_ts_1.rotr)(W2, 19) ^ W2 >>> 10;
           SHA256_W2[i] = s1 + SHA256_W2[i - 7] + s0 + SHA256_W2[i - 16] | 0;
         }
         let { A, B, C, D, E, F, G, H } = this;
         for (let i = 0; i < 64; i++) {
-          const sigma1 = (0, utils_js_1.rotr)(E, 6) ^ (0, utils_js_1.rotr)(E, 11) ^ (0, utils_js_1.rotr)(E, 25);
-          const T1 = H + sigma1 + (0, _md_js_1.Chi)(E, F, G) + SHA256_K2[i] + SHA256_W2[i] | 0;
-          const sigma0 = (0, utils_js_1.rotr)(A, 2) ^ (0, utils_js_1.rotr)(A, 13) ^ (0, utils_js_1.rotr)(A, 22);
-          const T2 = sigma0 + (0, _md_js_1.Maj)(A, B, C) | 0;
+          const sigma1 = (0, utils_ts_1.rotr)(E, 6) ^ (0, utils_ts_1.rotr)(E, 11) ^ (0, utils_ts_1.rotr)(E, 25);
+          const T1 = H + sigma1 + (0, _md_ts_1.Chi)(E, F, G) + SHA256_K2[i] + SHA256_W2[i] | 0;
+          const sigma0 = (0, utils_ts_1.rotr)(A, 2) ^ (0, utils_ts_1.rotr)(A, 13) ^ (0, utils_ts_1.rotr)(A, 22);
+          const T2 = sigma0 + (0, _md_ts_1.Maj)(A, B, C) | 0;
           H = G;
           G = F;
           F = E;
@@ -10174,137 +11128,29 @@ var require_sha256 = __commonJS({
         this.set(A, B, C, D, E, F, G, H);
       }
       roundClean() {
-        SHA256_W2.fill(0);
+        (0, utils_ts_1.clean)(SHA256_W2);
       }
       destroy() {
         this.set(0, 0, 0, 0, 0, 0, 0, 0);
-        this.buffer.fill(0);
+        (0, utils_ts_1.clean)(this.buffer);
       }
     };
+    exports.SHA256 = SHA2562;
     var SHA224 = class extends SHA2562 {
       constructor() {
-        super();
-        this.A = 3238371032 | 0;
-        this.B = 914150663 | 0;
-        this.C = 812702999 | 0;
-        this.D = 4144912697 | 0;
-        this.E = 4290775857 | 0;
-        this.F = 1750603025 | 0;
-        this.G = 1694076839 | 0;
-        this.H = 3204075428 | 0;
-        this.outputLen = 28;
+        super(28);
+        this.A = _md_ts_1.SHA224_IV[0] | 0;
+        this.B = _md_ts_1.SHA224_IV[1] | 0;
+        this.C = _md_ts_1.SHA224_IV[2] | 0;
+        this.D = _md_ts_1.SHA224_IV[3] | 0;
+        this.E = _md_ts_1.SHA224_IV[4] | 0;
+        this.F = _md_ts_1.SHA224_IV[5] | 0;
+        this.G = _md_ts_1.SHA224_IV[6] | 0;
+        this.H = _md_ts_1.SHA224_IV[7] | 0;
       }
     };
-    exports.sha256 = (0, utils_js_1.wrapConstructor)(() => new SHA2562());
-    exports.sha224 = (0, utils_js_1.wrapConstructor)(() => new SHA224());
-  }
-});
-
-// node_modules/pkijs/node_modules/@noble/hashes/_u64.js
-var require_u64 = __commonJS({
-  "node_modules/pkijs/node_modules/@noble/hashes/_u64.js"(exports) {
-    "use strict";
-    Object.defineProperty(exports, "__esModule", { value: true });
-    exports.add5L = exports.add5H = exports.add4H = exports.add4L = exports.add3H = exports.add3L = exports.add = exports.rotlBL = exports.rotlBH = exports.rotlSL = exports.rotlSH = exports.rotr32L = exports.rotr32H = exports.rotrBL = exports.rotrBH = exports.rotrSL = exports.rotrSH = exports.shrSL = exports.shrSH = exports.toBig = exports.split = exports.fromBig = void 0;
-    var U32_MASK642 = /* @__PURE__ */ BigInt(2 ** 32 - 1);
-    var _32n2 = /* @__PURE__ */ BigInt(32);
-    function fromBig2(n, le = false) {
-      if (le)
-        return { h: Number(n & U32_MASK642), l: Number(n >> _32n2 & U32_MASK642) };
-      return { h: Number(n >> _32n2 & U32_MASK642) | 0, l: Number(n & U32_MASK642) | 0 };
-    }
-    exports.fromBig = fromBig2;
-    function split2(lst, le = false) {
-      let Ah = new Uint32Array(lst.length);
-      let Al = new Uint32Array(lst.length);
-      for (let i = 0; i < lst.length; i++) {
-        const { h, l } = fromBig2(lst[i], le);
-        [Ah[i], Al[i]] = [h, l];
-      }
-      return [Ah, Al];
-    }
-    exports.split = split2;
-    var toBig = (h, l) => BigInt(h >>> 0) << _32n2 | BigInt(l >>> 0);
-    exports.toBig = toBig;
-    var shrSH = (h, _l, s) => h >>> s;
-    exports.shrSH = shrSH;
-    var shrSL = (h, l, s) => h << 32 - s | l >>> s;
-    exports.shrSL = shrSL;
-    var rotrSH = (h, l, s) => h >>> s | l << 32 - s;
-    exports.rotrSH = rotrSH;
-    var rotrSL = (h, l, s) => h << 32 - s | l >>> s;
-    exports.rotrSL = rotrSL;
-    var rotrBH = (h, l, s) => h << 64 - s | l >>> s - 32;
-    exports.rotrBH = rotrBH;
-    var rotrBL = (h, l, s) => h >>> s - 32 | l << 64 - s;
-    exports.rotrBL = rotrBL;
-    var rotr32H = (_h, l) => l;
-    exports.rotr32H = rotr32H;
-    var rotr32L = (h, _l) => h;
-    exports.rotr32L = rotr32L;
-    var rotlSH2 = (h, l, s) => h << s | l >>> 32 - s;
-    exports.rotlSH = rotlSH2;
-    var rotlSL2 = (h, l, s) => l << s | h >>> 32 - s;
-    exports.rotlSL = rotlSL2;
-    var rotlBH2 = (h, l, s) => l << s - 32 | h >>> 64 - s;
-    exports.rotlBH = rotlBH2;
-    var rotlBL2 = (h, l, s) => h << s - 32 | l >>> 64 - s;
-    exports.rotlBL = rotlBL2;
-    function add(Ah, Al, Bh, Bl) {
-      const l = (Al >>> 0) + (Bl >>> 0);
-      return { h: Ah + Bh + (l / 2 ** 32 | 0) | 0, l: l | 0 };
-    }
-    exports.add = add;
-    var add3L = (Al, Bl, Cl) => (Al >>> 0) + (Bl >>> 0) + (Cl >>> 0);
-    exports.add3L = add3L;
-    var add3H = (low, Ah, Bh, Ch) => Ah + Bh + Ch + (low / 2 ** 32 | 0) | 0;
-    exports.add3H = add3H;
-    var add4L = (Al, Bl, Cl, Dl) => (Al >>> 0) + (Bl >>> 0) + (Cl >>> 0) + (Dl >>> 0);
-    exports.add4L = add4L;
-    var add4H = (low, Ah, Bh, Ch, Dh) => Ah + Bh + Ch + Dh + (low / 2 ** 32 | 0) | 0;
-    exports.add4H = add4H;
-    var add5L = (Al, Bl, Cl, Dl, El) => (Al >>> 0) + (Bl >>> 0) + (Cl >>> 0) + (Dl >>> 0) + (El >>> 0);
-    exports.add5L = add5L;
-    var add5H = (low, Ah, Bh, Ch, Dh, Eh) => Ah + Bh + Ch + Dh + Eh + (low / 2 ** 32 | 0) | 0;
-    exports.add5H = add5H;
-    var u64 = {
-      fromBig: fromBig2,
-      split: split2,
-      toBig,
-      shrSH,
-      shrSL,
-      rotrSH,
-      rotrSL,
-      rotrBH,
-      rotrBL,
-      rotr32H,
-      rotr32L,
-      rotlSH: rotlSH2,
-      rotlSL: rotlSL2,
-      rotlBH: rotlBH2,
-      rotlBL: rotlBL2,
-      add,
-      add3L,
-      add3H,
-      add4L,
-      add4H,
-      add5H,
-      add5L
-    };
-    exports.default = u64;
-  }
-});
-
-// node_modules/pkijs/node_modules/@noble/hashes/sha512.js
-var require_sha512 = __commonJS({
-  "node_modules/pkijs/node_modules/@noble/hashes/sha512.js"(exports) {
-    "use strict";
-    Object.defineProperty(exports, "__esModule", { value: true });
-    exports.sha384 = exports.sha512_256 = exports.sha512_224 = exports.sha512 = exports.SHA512 = void 0;
-    var _md_js_1 = require_md();
-    var _u64_js_1 = require_u64();
-    var utils_js_1 = require_utils2();
-    var [SHA512_Kh, SHA512_Kl] = /* @__PURE__ */ (() => _u64_js_1.default.split([
+    exports.SHA224 = SHA224;
+    var K512 = /* @__PURE__ */ (() => u64.split([
       "0x428a2f98d728ae22",
       "0x7137449123ef65cd",
       "0xb5c0fbcfec4d3b2f",
@@ -10386,27 +11232,29 @@ var require_sha512 = __commonJS({
       "0x5fcb6fab3ad6faec",
       "0x6c44198c4a475817"
     ].map((n) => BigInt(n))))();
+    var SHA512_Kh = /* @__PURE__ */ (() => K512[0])();
+    var SHA512_Kl = /* @__PURE__ */ (() => K512[1])();
     var SHA512_W_H = /* @__PURE__ */ new Uint32Array(80);
     var SHA512_W_L = /* @__PURE__ */ new Uint32Array(80);
-    var SHA512 = class extends _md_js_1.HashMD {
-      constructor() {
-        super(128, 64, 16, false);
-        this.Ah = 1779033703 | 0;
-        this.Al = 4089235720 | 0;
-        this.Bh = 3144134277 | 0;
-        this.Bl = 2227873595 | 0;
-        this.Ch = 1013904242 | 0;
-        this.Cl = 4271175723 | 0;
-        this.Dh = 2773480762 | 0;
-        this.Dl = 1595750129 | 0;
-        this.Eh = 1359893119 | 0;
-        this.El = 2917565137 | 0;
-        this.Fh = 2600822924 | 0;
-        this.Fl = 725511199 | 0;
-        this.Gh = 528734635 | 0;
-        this.Gl = 4215389547 | 0;
-        this.Hh = 1541459225 | 0;
-        this.Hl = 327033209 | 0;
+    var SHA512 = class extends _md_ts_1.HashMD {
+      constructor(outputLen = 64) {
+        super(128, outputLen, 16, false);
+        this.Ah = _md_ts_1.SHA512_IV[0] | 0;
+        this.Al = _md_ts_1.SHA512_IV[1] | 0;
+        this.Bh = _md_ts_1.SHA512_IV[2] | 0;
+        this.Bl = _md_ts_1.SHA512_IV[3] | 0;
+        this.Ch = _md_ts_1.SHA512_IV[4] | 0;
+        this.Cl = _md_ts_1.SHA512_IV[5] | 0;
+        this.Dh = _md_ts_1.SHA512_IV[6] | 0;
+        this.Dl = _md_ts_1.SHA512_IV[7] | 0;
+        this.Eh = _md_ts_1.SHA512_IV[8] | 0;
+        this.El = _md_ts_1.SHA512_IV[9] | 0;
+        this.Fh = _md_ts_1.SHA512_IV[10] | 0;
+        this.Fl = _md_ts_1.SHA512_IV[11] | 0;
+        this.Gh = _md_ts_1.SHA512_IV[12] | 0;
+        this.Gl = _md_ts_1.SHA512_IV[13] | 0;
+        this.Hh = _md_ts_1.SHA512_IV[14] | 0;
+        this.Hl = _md_ts_1.SHA512_IV[15] | 0;
       }
       // prettier-ignore
       get() {
@@ -10440,28 +11288,28 @@ var require_sha512 = __commonJS({
         for (let i = 16; i < 80; i++) {
           const W15h = SHA512_W_H[i - 15] | 0;
           const W15l = SHA512_W_L[i - 15] | 0;
-          const s0h = _u64_js_1.default.rotrSH(W15h, W15l, 1) ^ _u64_js_1.default.rotrSH(W15h, W15l, 8) ^ _u64_js_1.default.shrSH(W15h, W15l, 7);
-          const s0l = _u64_js_1.default.rotrSL(W15h, W15l, 1) ^ _u64_js_1.default.rotrSL(W15h, W15l, 8) ^ _u64_js_1.default.shrSL(W15h, W15l, 7);
+          const s0h = u64.rotrSH(W15h, W15l, 1) ^ u64.rotrSH(W15h, W15l, 8) ^ u64.shrSH(W15h, W15l, 7);
+          const s0l = u64.rotrSL(W15h, W15l, 1) ^ u64.rotrSL(W15h, W15l, 8) ^ u64.shrSL(W15h, W15l, 7);
           const W2h = SHA512_W_H[i - 2] | 0;
           const W2l = SHA512_W_L[i - 2] | 0;
-          const s1h = _u64_js_1.default.rotrSH(W2h, W2l, 19) ^ _u64_js_1.default.rotrBH(W2h, W2l, 61) ^ _u64_js_1.default.shrSH(W2h, W2l, 6);
-          const s1l = _u64_js_1.default.rotrSL(W2h, W2l, 19) ^ _u64_js_1.default.rotrBL(W2h, W2l, 61) ^ _u64_js_1.default.shrSL(W2h, W2l, 6);
-          const SUMl = _u64_js_1.default.add4L(s0l, s1l, SHA512_W_L[i - 7], SHA512_W_L[i - 16]);
-          const SUMh = _u64_js_1.default.add4H(SUMl, s0h, s1h, SHA512_W_H[i - 7], SHA512_W_H[i - 16]);
+          const s1h = u64.rotrSH(W2h, W2l, 19) ^ u64.rotrBH(W2h, W2l, 61) ^ u64.shrSH(W2h, W2l, 6);
+          const s1l = u64.rotrSL(W2h, W2l, 19) ^ u64.rotrBL(W2h, W2l, 61) ^ u64.shrSL(W2h, W2l, 6);
+          const SUMl = u64.add4L(s0l, s1l, SHA512_W_L[i - 7], SHA512_W_L[i - 16]);
+          const SUMh = u64.add4H(SUMl, s0h, s1h, SHA512_W_H[i - 7], SHA512_W_H[i - 16]);
           SHA512_W_H[i] = SUMh | 0;
           SHA512_W_L[i] = SUMl | 0;
         }
         let { Ah, Al, Bh, Bl, Ch, Cl, Dh, Dl, Eh, El, Fh, Fl, Gh, Gl, Hh, Hl } = this;
         for (let i = 0; i < 80; i++) {
-          const sigma1h = _u64_js_1.default.rotrSH(Eh, El, 14) ^ _u64_js_1.default.rotrSH(Eh, El, 18) ^ _u64_js_1.default.rotrBH(Eh, El, 41);
-          const sigma1l = _u64_js_1.default.rotrSL(Eh, El, 14) ^ _u64_js_1.default.rotrSL(Eh, El, 18) ^ _u64_js_1.default.rotrBL(Eh, El, 41);
+          const sigma1h = u64.rotrSH(Eh, El, 14) ^ u64.rotrSH(Eh, El, 18) ^ u64.rotrBH(Eh, El, 41);
+          const sigma1l = u64.rotrSL(Eh, El, 14) ^ u64.rotrSL(Eh, El, 18) ^ u64.rotrBL(Eh, El, 41);
           const CHIh = Eh & Fh ^ ~Eh & Gh;
           const CHIl = El & Fl ^ ~El & Gl;
-          const T1ll = _u64_js_1.default.add5L(Hl, sigma1l, CHIl, SHA512_Kl[i], SHA512_W_L[i]);
-          const T1h = _u64_js_1.default.add5H(T1ll, Hh, sigma1h, CHIh, SHA512_Kh[i], SHA512_W_H[i]);
+          const T1ll = u64.add5L(Hl, sigma1l, CHIl, SHA512_Kl[i], SHA512_W_L[i]);
+          const T1h = u64.add5H(T1ll, Hh, sigma1h, CHIh, SHA512_Kh[i], SHA512_W_H[i]);
           const T1l = T1ll | 0;
-          const sigma0h = _u64_js_1.default.rotrSH(Ah, Al, 28) ^ _u64_js_1.default.rotrBH(Ah, Al, 34) ^ _u64_js_1.default.rotrBH(Ah, Al, 39);
-          const sigma0l = _u64_js_1.default.rotrSL(Ah, Al, 28) ^ _u64_js_1.default.rotrBL(Ah, Al, 34) ^ _u64_js_1.default.rotrBL(Ah, Al, 39);
+          const sigma0h = u64.rotrSH(Ah, Al, 28) ^ u64.rotrBH(Ah, Al, 34) ^ u64.rotrBH(Ah, Al, 39);
+          const sigma0l = u64.rotrSL(Ah, Al, 28) ^ u64.rotrBL(Ah, Al, 34) ^ u64.rotrBL(Ah, Al, 39);
           const MAJh = Ah & Bh ^ Ah & Ch ^ Bh & Ch;
           const MAJl = Al & Bl ^ Al & Cl ^ Bl & Cl;
           Hh = Gh | 0;
@@ -10470,136 +11318,144 @@ var require_sha512 = __commonJS({
           Gl = Fl | 0;
           Fh = Eh | 0;
           Fl = El | 0;
-          ({ h: Eh, l: El } = _u64_js_1.default.add(Dh | 0, Dl | 0, T1h | 0, T1l | 0));
+          ({ h: Eh, l: El } = u64.add(Dh | 0, Dl | 0, T1h | 0, T1l | 0));
           Dh = Ch | 0;
           Dl = Cl | 0;
           Ch = Bh | 0;
           Cl = Bl | 0;
           Bh = Ah | 0;
           Bl = Al | 0;
-          const All = _u64_js_1.default.add3L(T1l, sigma0l, MAJl);
-          Ah = _u64_js_1.default.add3H(All, T1h, sigma0h, MAJh);
+          const All = u64.add3L(T1l, sigma0l, MAJl);
+          Ah = u64.add3H(All, T1h, sigma0h, MAJh);
           Al = All | 0;
         }
-        ({ h: Ah, l: Al } = _u64_js_1.default.add(this.Ah | 0, this.Al | 0, Ah | 0, Al | 0));
-        ({ h: Bh, l: Bl } = _u64_js_1.default.add(this.Bh | 0, this.Bl | 0, Bh | 0, Bl | 0));
-        ({ h: Ch, l: Cl } = _u64_js_1.default.add(this.Ch | 0, this.Cl | 0, Ch | 0, Cl | 0));
-        ({ h: Dh, l: Dl } = _u64_js_1.default.add(this.Dh | 0, this.Dl | 0, Dh | 0, Dl | 0));
-        ({ h: Eh, l: El } = _u64_js_1.default.add(this.Eh | 0, this.El | 0, Eh | 0, El | 0));
-        ({ h: Fh, l: Fl } = _u64_js_1.default.add(this.Fh | 0, this.Fl | 0, Fh | 0, Fl | 0));
-        ({ h: Gh, l: Gl } = _u64_js_1.default.add(this.Gh | 0, this.Gl | 0, Gh | 0, Gl | 0));
-        ({ h: Hh, l: Hl } = _u64_js_1.default.add(this.Hh | 0, this.Hl | 0, Hh | 0, Hl | 0));
+        ({ h: Ah, l: Al } = u64.add(this.Ah | 0, this.Al | 0, Ah | 0, Al | 0));
+        ({ h: Bh, l: Bl } = u64.add(this.Bh | 0, this.Bl | 0, Bh | 0, Bl | 0));
+        ({ h: Ch, l: Cl } = u64.add(this.Ch | 0, this.Cl | 0, Ch | 0, Cl | 0));
+        ({ h: Dh, l: Dl } = u64.add(this.Dh | 0, this.Dl | 0, Dh | 0, Dl | 0));
+        ({ h: Eh, l: El } = u64.add(this.Eh | 0, this.El | 0, Eh | 0, El | 0));
+        ({ h: Fh, l: Fl } = u64.add(this.Fh | 0, this.Fl | 0, Fh | 0, Fl | 0));
+        ({ h: Gh, l: Gl } = u64.add(this.Gh | 0, this.Gl | 0, Gh | 0, Gl | 0));
+        ({ h: Hh, l: Hl } = u64.add(this.Hh | 0, this.Hl | 0, Hh | 0, Hl | 0));
         this.set(Ah, Al, Bh, Bl, Ch, Cl, Dh, Dl, Eh, El, Fh, Fl, Gh, Gl, Hh, Hl);
       }
       roundClean() {
-        SHA512_W_H.fill(0);
-        SHA512_W_L.fill(0);
+        (0, utils_ts_1.clean)(SHA512_W_H, SHA512_W_L);
       }
       destroy() {
-        this.buffer.fill(0);
+        (0, utils_ts_1.clean)(this.buffer);
         this.set(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
       }
     };
     exports.SHA512 = SHA512;
-    var SHA512_224 = class extends SHA512 {
-      constructor() {
-        super();
-        this.Ah = 2352822216 | 0;
-        this.Al = 424955298 | 0;
-        this.Bh = 1944164710 | 0;
-        this.Bl = 2312950998 | 0;
-        this.Ch = 502970286 | 0;
-        this.Cl = 855612546 | 0;
-        this.Dh = 1738396948 | 0;
-        this.Dl = 1479516111 | 0;
-        this.Eh = 258812777 | 0;
-        this.El = 2077511080 | 0;
-        this.Fh = 2011393907 | 0;
-        this.Fl = 79989058 | 0;
-        this.Gh = 1067287976 | 0;
-        this.Gl = 1780299464 | 0;
-        this.Hh = 286451373 | 0;
-        this.Hl = 2446758561 | 0;
-        this.outputLen = 28;
-      }
-    };
-    var SHA512_256 = class extends SHA512 {
-      constructor() {
-        super();
-        this.Ah = 573645204 | 0;
-        this.Al = 4230739756 | 0;
-        this.Bh = 2673172387 | 0;
-        this.Bl = 3360449730 | 0;
-        this.Ch = 596883563 | 0;
-        this.Cl = 1867755857 | 0;
-        this.Dh = 2520282905 | 0;
-        this.Dl = 1497426621 | 0;
-        this.Eh = 2519219938 | 0;
-        this.El = 2827943907 | 0;
-        this.Fh = 3193839141 | 0;
-        this.Fl = 1401305490 | 0;
-        this.Gh = 721525244 | 0;
-        this.Gl = 746961066 | 0;
-        this.Hh = 246885852 | 0;
-        this.Hl = 2177182882 | 0;
-        this.outputLen = 32;
-      }
-    };
     var SHA384 = class extends SHA512 {
       constructor() {
-        super();
-        this.Ah = 3418070365 | 0;
-        this.Al = 3238371032 | 0;
-        this.Bh = 1654270250 | 0;
-        this.Bl = 914150663 | 0;
-        this.Ch = 2438529370 | 0;
-        this.Cl = 812702999 | 0;
-        this.Dh = 355462360 | 0;
-        this.Dl = 4144912697 | 0;
-        this.Eh = 1731405415 | 0;
-        this.El = 4290775857 | 0;
-        this.Fh = 2394180231 | 0;
-        this.Fl = 1750603025 | 0;
-        this.Gh = 3675008525 | 0;
-        this.Gl = 1694076839 | 0;
-        this.Hh = 1203062813 | 0;
-        this.Hl = 3204075428 | 0;
-        this.outputLen = 48;
+        super(48);
+        this.Ah = _md_ts_1.SHA384_IV[0] | 0;
+        this.Al = _md_ts_1.SHA384_IV[1] | 0;
+        this.Bh = _md_ts_1.SHA384_IV[2] | 0;
+        this.Bl = _md_ts_1.SHA384_IV[3] | 0;
+        this.Ch = _md_ts_1.SHA384_IV[4] | 0;
+        this.Cl = _md_ts_1.SHA384_IV[5] | 0;
+        this.Dh = _md_ts_1.SHA384_IV[6] | 0;
+        this.Dl = _md_ts_1.SHA384_IV[7] | 0;
+        this.Eh = _md_ts_1.SHA384_IV[8] | 0;
+        this.El = _md_ts_1.SHA384_IV[9] | 0;
+        this.Fh = _md_ts_1.SHA384_IV[10] | 0;
+        this.Fl = _md_ts_1.SHA384_IV[11] | 0;
+        this.Gh = _md_ts_1.SHA384_IV[12] | 0;
+        this.Gl = _md_ts_1.SHA384_IV[13] | 0;
+        this.Hh = _md_ts_1.SHA384_IV[14] | 0;
+        this.Hl = _md_ts_1.SHA384_IV[15] | 0;
       }
     };
-    exports.sha512 = (0, utils_js_1.wrapConstructor)(() => new SHA512());
-    exports.sha512_224 = (0, utils_js_1.wrapConstructor)(() => new SHA512_224());
-    exports.sha512_256 = (0, utils_js_1.wrapConstructor)(() => new SHA512_256());
-    exports.sha384 = (0, utils_js_1.wrapConstructor)(() => new SHA384());
-  }
-});
-
-// node_modules/pkijs/node_modules/@noble/hashes/sha2.js
-var require_sha2 = __commonJS({
-  "node_modules/pkijs/node_modules/@noble/hashes/sha2.js"(exports) {
-    "use strict";
-    Object.defineProperty(exports, "__esModule", { value: true });
-    exports.sha384 = exports.sha512_256 = exports.sha512_224 = exports.sha512 = exports.sha224 = exports.sha256 = void 0;
-    var sha256_js_1 = require_sha256();
-    Object.defineProperty(exports, "sha256", { enumerable: true, get: function() {
-      return sha256_js_1.sha256;
-    } });
-    Object.defineProperty(exports, "sha224", { enumerable: true, get: function() {
-      return sha256_js_1.sha224;
-    } });
-    var sha512_js_1 = require_sha512();
-    Object.defineProperty(exports, "sha512", { enumerable: true, get: function() {
-      return sha512_js_1.sha512;
-    } });
-    Object.defineProperty(exports, "sha512_224", { enumerable: true, get: function() {
-      return sha512_js_1.sha512_224;
-    } });
-    Object.defineProperty(exports, "sha512_256", { enumerable: true, get: function() {
-      return sha512_js_1.sha512_256;
-    } });
-    Object.defineProperty(exports, "sha384", { enumerable: true, get: function() {
-      return sha512_js_1.sha384;
-    } });
+    exports.SHA384 = SHA384;
+    var T224_IV = /* @__PURE__ */ Uint32Array.from([
+      2352822216,
+      424955298,
+      1944164710,
+      2312950998,
+      502970286,
+      855612546,
+      1738396948,
+      1479516111,
+      258812777,
+      2077511080,
+      2011393907,
+      79989058,
+      1067287976,
+      1780299464,
+      286451373,
+      2446758561
+    ]);
+    var T256_IV = /* @__PURE__ */ Uint32Array.from([
+      573645204,
+      4230739756,
+      2673172387,
+      3360449730,
+      596883563,
+      1867755857,
+      2520282905,
+      1497426621,
+      2519219938,
+      2827943907,
+      3193839141,
+      1401305490,
+      721525244,
+      746961066,
+      246885852,
+      2177182882
+    ]);
+    var SHA512_224 = class extends SHA512 {
+      constructor() {
+        super(28);
+        this.Ah = T224_IV[0] | 0;
+        this.Al = T224_IV[1] | 0;
+        this.Bh = T224_IV[2] | 0;
+        this.Bl = T224_IV[3] | 0;
+        this.Ch = T224_IV[4] | 0;
+        this.Cl = T224_IV[5] | 0;
+        this.Dh = T224_IV[6] | 0;
+        this.Dl = T224_IV[7] | 0;
+        this.Eh = T224_IV[8] | 0;
+        this.El = T224_IV[9] | 0;
+        this.Fh = T224_IV[10] | 0;
+        this.Fl = T224_IV[11] | 0;
+        this.Gh = T224_IV[12] | 0;
+        this.Gl = T224_IV[13] | 0;
+        this.Hh = T224_IV[14] | 0;
+        this.Hl = T224_IV[15] | 0;
+      }
+    };
+    exports.SHA512_224 = SHA512_224;
+    var SHA512_256 = class extends SHA512 {
+      constructor() {
+        super(32);
+        this.Ah = T256_IV[0] | 0;
+        this.Al = T256_IV[1] | 0;
+        this.Bh = T256_IV[2] | 0;
+        this.Bl = T256_IV[3] | 0;
+        this.Ch = T256_IV[4] | 0;
+        this.Cl = T256_IV[5] | 0;
+        this.Dh = T256_IV[6] | 0;
+        this.Dl = T256_IV[7] | 0;
+        this.Eh = T256_IV[8] | 0;
+        this.El = T256_IV[9] | 0;
+        this.Fh = T256_IV[10] | 0;
+        this.Fl = T256_IV[11] | 0;
+        this.Gh = T256_IV[12] | 0;
+        this.Gl = T256_IV[13] | 0;
+        this.Hh = T256_IV[14] | 0;
+        this.Hl = T256_IV[15] | 0;
+      }
+    };
+    exports.SHA512_256 = SHA512_256;
+    exports.sha256 = (0, utils_ts_1.createHasher)(() => new SHA2562());
+    exports.sha224 = (0, utils_ts_1.createHasher)(() => new SHA224());
+    exports.sha512 = (0, utils_ts_1.createHasher)(() => new SHA512());
+    exports.sha384 = (0, utils_ts_1.createHasher)(() => new SHA384());
+    exports.sha512_256 = (0, utils_ts_1.createHasher)(() => new SHA512_256());
+    exports.sha512_224 = (0, utils_ts_1.createHasher)(() => new SHA512_224());
   }
 });
 
@@ -10835,17 +11691,11 @@ var require_build3 = __commonJS({
         const names = pvutils__namespace.getParametersValue(parameters, "names", {});
         return new asn1js__namespace.Sequence({
           name: names.blockName || EMPTY_STRING,
-          value: [
-            new asn1js__namespace.ObjectIdentifier({ name: names.type || EMPTY_STRING }),
-            new asn1js__namespace.Any({ name: names.value || EMPTY_STRING })
-          ]
+          value: [new asn1js__namespace.ObjectIdentifier({ name: names.type || EMPTY_STRING }), new asn1js__namespace.Any({ name: names.value || EMPTY_STRING })]
         });
       }
       fromSchema(schema) {
-        pvutils__namespace.clearProps(schema, [
-          TYPE$5,
-          "typeValue"
-        ]);
+        pvutils__namespace.clearProps(schema, [TYPE$5, "typeValue"]);
         const asn1 = asn1js__namespace.compareSchema(schema, schema, _AttributeTypeAndValue.schema({
           names: {
             type: TYPE$5,
@@ -10858,10 +11708,7 @@ var require_build3 = __commonJS({
       }
       toSchema() {
         return new asn1js__namespace.Sequence({
-          value: [
-            new asn1js__namespace.ObjectIdentifier({ value: this.type }),
-            this.value
-          ]
+          value: [new asn1js__namespace.ObjectIdentifier({ value: this.type }), this.value]
         });
       }
       toJSON() {
@@ -10977,10 +11824,7 @@ var require_build3 = __commonJS({
         });
       }
       fromSchema(schema) {
-        pvutils__namespace.clearProps(schema, [
-          RDN,
-          TYPE_AND_VALUES
-        ]);
+        pvutils__namespace.clearProps(schema, [RDN, TYPE_AND_VALUES]);
         const asn1 = asn1js__namespace.compareSchema(schema, schema, _RelativeDistinguishedNames.schema({
           names: {
             blockName: RDN,
@@ -10996,9 +11840,11 @@ var require_build3 = __commonJS({
       toSchema() {
         if (this.valueBeforeDecode.byteLength === 0) {
           return new asn1js__namespace.Sequence({
-            value: [new asn1js__namespace.Set({
-              value: Array.from(this.typesAndValues, (o) => o.toSchema())
-            })]
+            value: [
+              new asn1js__namespace.Set({
+                value: Array.from(this.typesAndValues, (o) => o.toSchema())
+              })
+            ]
           });
         }
         const asn1 = asn1js__namespace.fromBER(this.valueBeforeDecode);
@@ -11046,10 +11892,7 @@ var require_build3 = __commonJS({
             name: names.country_name || EMPTY_STRING,
             value: [
               new asn1js__namespace.Choice({
-                value: [
-                  new asn1js__namespace.NumericString(),
-                  new asn1js__namespace.PrintableString()
-                ]
+                value: [new asn1js__namespace.NumericString(), new asn1js__namespace.PrintableString()]
               })
             ]
           }),
@@ -11062,10 +11905,7 @@ var require_build3 = __commonJS({
             name: names.administration_domain_name || EMPTY_STRING,
             value: [
               new asn1js__namespace.Choice({
-                value: [
-                  new asn1js__namespace.NumericString(),
-                  new asn1js__namespace.PrintableString()
-                ]
+                value: [new asn1js__namespace.NumericString(), new asn1js__namespace.PrintableString()]
               })
             ]
           }),
@@ -11096,10 +11936,7 @@ var require_build3 = __commonJS({
             name: names.private_domain_name || EMPTY_STRING,
             value: [
               new asn1js__namespace.Choice({
-                value: [
-                  new asn1js__namespace.NumericString(),
-                  new asn1js__namespace.PrintableString()
-                ]
+                value: [new asn1js__namespace.NumericString(), new asn1js__namespace.PrintableString()]
               })
             ]
           }),
@@ -11181,10 +12018,7 @@ var require_build3 = __commonJS({
     function builtInDomainDefinedAttributes(optional = false) {
       return new asn1js__namespace.Sequence({
         optional,
-        value: [
-          new asn1js__namespace.PrintableString(),
-          new asn1js__namespace.PrintableString()
-        ]
+        value: [new asn1js__namespace.PrintableString(), new asn1js__namespace.PrintableString()]
       });
     }
     function extensionAttributes(optional = false) {
@@ -11280,11 +12114,7 @@ var require_build3 = __commonJS({
                 tagNumber: 3
               },
               name: names.blockName || EMPTY_STRING,
-              value: [
-                builtInStandardAttributes(names.builtInStandardAttributes || {}, false),
-                builtInDomainDefinedAttributes(true),
-                extensionAttributes(true)
-              ]
+              value: [builtInStandardAttributes(names.builtInStandardAttributes || {}, false), builtInDomainDefinedAttributes(true), extensionAttributes(true)]
             }),
             new asn1js__namespace.Constructed({
               idBlock: {
@@ -11309,13 +12139,7 @@ var require_build3 = __commonJS({
                   },
                   value: [
                     new asn1js__namespace.Choice({
-                      value: [
-                        new asn1js__namespace.TeletexString(),
-                        new asn1js__namespace.PrintableString(),
-                        new asn1js__namespace.UniversalString(),
-                        new asn1js__namespace.Utf8String(),
-                        new asn1js__namespace.BmpString()
-                      ]
+                      value: [new asn1js__namespace.TeletexString(), new asn1js__namespace.PrintableString(), new asn1js__namespace.UniversalString(), new asn1js__namespace.Utf8String(), new asn1js__namespace.BmpString()]
                     })
                   ]
                 }),
@@ -11326,13 +12150,7 @@ var require_build3 = __commonJS({
                   },
                   value: [
                     new asn1js__namespace.Choice({
-                      value: [
-                        new asn1js__namespace.TeletexString(),
-                        new asn1js__namespace.PrintableString(),
-                        new asn1js__namespace.UniversalString(),
-                        new asn1js__namespace.Utf8String(),
-                        new asn1js__namespace.BmpString()
-                      ]
+                      value: [new asn1js__namespace.TeletexString(), new asn1js__namespace.PrintableString(), new asn1js__namespace.UniversalString(), new asn1js__namespace.Utf8String(), new asn1js__namespace.BmpString()]
                     })
                   ]
                 })
@@ -11363,18 +12181,7 @@ var require_build3 = __commonJS({
         });
       }
       fromSchema(schema) {
-        pvutils__namespace.clearProps(schema, [
-          "blockName",
-          "otherName",
-          "rfc822Name",
-          "dNSName",
-          "x400Address",
-          "directoryName",
-          "ediPartyName",
-          "uniformResourceIdentifier",
-          "iPAddress",
-          "registeredID"
-        ]);
+        pvutils__namespace.clearProps(schema, ["blockName", "otherName", "rfc822Name", "dNSName", "x400Address", "directoryName", "ediPartyName", "uniformResourceIdentifier", "iPAddress", "registeredID"]);
         const asn1 = asn1js__namespace.compareSchema(schema, schema, _GeneralName.schema({
           names: {
             blockName: "blockName",
@@ -11422,7 +12229,9 @@ var require_build3 = __commonJS({
             this.value = asn1.result.ediPartyName;
             break;
           case 7:
-            this.value = new asn1js__namespace.OctetString({ valueHex: asn1.result.blockName.valueBlock.valueHex });
+            this.value = new asn1js__namespace.OctetString({
+              valueHex: asn1.result.blockName.valueBlock.valueHex
+            });
             break;
           case 8:
             {
@@ -11447,9 +12256,7 @@ var require_build3 = __commonJS({
                 tagClass: 3,
                 tagNumber: this.type
               },
-              value: [
-                this.value
-              ]
+              value: [this.value]
             });
           case 1:
           case 2:
@@ -11502,10 +12309,7 @@ var require_build3 = __commonJS({
     GeneralName.CLASS_NAME = "GeneralName";
     var ACCESS_METHOD = "accessMethod";
     var ACCESS_LOCATION = "accessLocation";
-    var CLEAR_PROPS$1v = [
-      ACCESS_METHOD,
-      ACCESS_LOCATION
-    ];
+    var CLEAR_PROPS$1v = [ACCESS_METHOD, ACCESS_LOCATION];
     var AccessDescription = class _AccessDescription extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -11529,10 +12333,7 @@ var require_build3 = __commonJS({
         const names = pvutils__namespace.getParametersValue(parameters, "names", {});
         return new asn1js__namespace.Sequence({
           name: names.blockName || EMPTY_STRING,
-          value: [
-            new asn1js__namespace.ObjectIdentifier({ name: names.accessMethod || EMPTY_STRING }),
-            GeneralName.schema(names.accessLocation || {})
-          ]
+          value: [new asn1js__namespace.ObjectIdentifier({ name: names.accessMethod || EMPTY_STRING }), GeneralName.schema(names.accessLocation || {})]
         });
       }
       fromSchema(schema) {
@@ -11553,10 +12354,7 @@ var require_build3 = __commonJS({
       }
       toSchema() {
         return new asn1js__namespace.Sequence({
-          value: [
-            new asn1js__namespace.ObjectIdentifier({ value: this.accessMethod }),
-            this.accessLocation.toSchema()
-          ]
+          value: [new asn1js__namespace.ObjectIdentifier({ value: this.accessMethod }), this.accessLocation.toSchema()]
         });
       }
       toJSON() {
@@ -11636,11 +12434,7 @@ var require_build3 = __commonJS({
         });
       }
       fromSchema(schema) {
-        pvutils__namespace.clearProps(schema, [
-          SECONDS,
-          MILLIS,
-          MICROS
-        ]);
+        pvutils__namespace.clearProps(schema, [SECONDS, MILLIS, MICROS]);
         const asn1 = asn1js__namespace.compareSchema(schema, schema, _Accuracy.schema({
           names: {
             seconds: SECONDS,
@@ -11705,10 +12499,7 @@ var require_build3 = __commonJS({
     var ALGORITHM_PARAMS = "algorithmParams";
     var ALGORITHM$2 = "algorithm";
     var PARAMS = "params";
-    var CLEAR_PROPS$1u = [
-      ALGORITHM$2,
-      PARAMS
-    ];
+    var CLEAR_PROPS$1u = [ALGORITHM$2, PARAMS];
     var AlgorithmIdentifier2 = class _AlgorithmIdentifier extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -11745,10 +12536,7 @@ var require_build3 = __commonJS({
         return new asn1js__namespace.Sequence({
           name: names.blockName || EMPTY_STRING,
           optional: names.optional || false,
-          value: [
-            new asn1js__namespace.ObjectIdentifier({ name: names.algorithmIdentifier || EMPTY_STRING }),
-            new asn1js__namespace.Any({ name: names.algorithmParams || EMPTY_STRING, optional: true })
-          ]
+          value: [new asn1js__namespace.ObjectIdentifier({ name: names.algorithmIdentifier || EMPTY_STRING }), new asn1js__namespace.Any({ name: names.algorithmParams || EMPTY_STRING, optional: true })]
         });
       }
       fromSchema(schema) {
@@ -11805,9 +12593,7 @@ var require_build3 = __commonJS({
     };
     AlgorithmIdentifier2.CLASS_NAME = "AlgorithmIdentifier";
     var ALT_NAMES = "altNames";
-    var CLEAR_PROPS$1t = [
-      ALT_NAMES
-    ];
+    var CLEAR_PROPS$1t = [ALT_NAMES];
     var AltName = class _AltName extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -11862,10 +12648,7 @@ var require_build3 = __commonJS({
     AltName.CLASS_NAME = "AltName";
     var TYPE$3 = "type";
     var VALUES$1 = "values";
-    var CLEAR_PROPS$1s = [
-      TYPE$3,
-      VALUES$1
-    ];
+    var CLEAR_PROPS$1s = [TYPE$3, VALUES$1];
     var Attribute = class _Attribute extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -11945,10 +12728,7 @@ var require_build3 = __commonJS({
     Attribute.CLASS_NAME = "Attribute";
     var NOT_BEFORE_TIME = "notBeforeTime";
     var NOT_AFTER_TIME = "notAfterTime";
-    var CLEAR_PROPS$1r = [
-      NOT_BEFORE_TIME,
-      NOT_AFTER_TIME
-    ];
+    var CLEAR_PROPS$1r = [NOT_BEFORE_TIME, NOT_AFTER_TIME];
     var AttCertValidityPeriod = class _AttCertValidityPeriod extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -11971,10 +12751,7 @@ var require_build3 = __commonJS({
         const names = pvutils__namespace.getParametersValue(parameters, "names", {});
         return new asn1js__namespace.Sequence({
           name: names.blockName || EMPTY_STRING,
-          value: [
-            new asn1js__namespace.GeneralizedTime({ name: names.notBeforeTime || EMPTY_STRING }),
-            new asn1js__namespace.GeneralizedTime({ name: names.notAfterTime || EMPTY_STRING })
-          ]
+          value: [new asn1js__namespace.GeneralizedTime({ name: names.notBeforeTime || EMPTY_STRING }), new asn1js__namespace.GeneralizedTime({ name: names.notAfterTime || EMPTY_STRING })]
         });
       }
       fromSchema(schema) {
@@ -11991,10 +12768,7 @@ var require_build3 = __commonJS({
       }
       toSchema() {
         return new asn1js__namespace.Sequence({
-          value: [
-            new asn1js__namespace.GeneralizedTime({ valueDate: this.notBeforeTime }),
-            new asn1js__namespace.GeneralizedTime({ valueDate: this.notAfterTime })
-          ]
+          value: [new asn1js__namespace.GeneralizedTime({ valueDate: this.notBeforeTime }), new asn1js__namespace.GeneralizedTime({ valueDate: this.notAfterTime })]
         });
       }
       toJSON() {
@@ -12037,10 +12811,7 @@ var require_build3 = __commonJS({
         });
       }
       fromSchema(schema) {
-        pvutils__namespace.clearProps(schema, [
-          NAMES,
-          GENERAL_NAMES
-        ]);
+        pvutils__namespace.clearProps(schema, [NAMES, GENERAL_NAMES]);
         const asn1 = asn1js__namespace.compareSchema(schema, schema, _GeneralNames.schema({
           names: {
             blockName: NAMES,
@@ -12115,11 +12886,7 @@ var require_build3 = __commonJS({
     var KEY_IDENTIFIER$1 = "keyIdentifier";
     var AUTHORITY_CERT_ISSUER = "authorityCertIssuer";
     var AUTHORITY_CERT_SERIAL_NUMBER = "authorityCertSerialNumber";
-    var CLEAR_PROPS$1q = [
-      KEY_IDENTIFIER$1,
-      AUTHORITY_CERT_ISSUER,
-      AUTHORITY_CERT_SERIAL_NUMBER
-    ];
+    var CLEAR_PROPS$1q = [KEY_IDENTIFIER$1, AUTHORITY_CERT_ISSUER, AUTHORITY_CERT_SERIAL_NUMBER];
     var AuthorityKeyIdentifier = class _AuthorityKeyIdentifier extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -12196,11 +12963,15 @@ var require_build3 = __commonJS({
         }));
         AsnError.assertSchema(asn1, this.className);
         if (KEY_IDENTIFIER$1 in asn1.result)
-          this.keyIdentifier = new asn1js__namespace.OctetString({ valueHex: asn1.result.keyIdentifier.valueBlock.valueHex });
+          this.keyIdentifier = new asn1js__namespace.OctetString({
+            valueHex: asn1.result.keyIdentifier.valueBlock.valueHex
+          });
         if (AUTHORITY_CERT_ISSUER in asn1.result)
           this.authorityCertIssuer = Array.from(asn1.result.authorityCertIssuer, (o) => new GeneralName({ schema: o }));
         if (AUTHORITY_CERT_SERIAL_NUMBER in asn1.result)
-          this.authorityCertSerialNumber = new asn1js__namespace.Integer({ valueHex: asn1.result.authorityCertSerialNumber.valueBlock.valueHex });
+          this.authorityCertSerialNumber = new asn1js__namespace.Integer({
+            valueHex: asn1.result.authorityCertSerialNumber.valueBlock.valueHex
+          });
       }
       toSchema() {
         const outputArray = [];
@@ -12288,10 +13059,7 @@ var require_build3 = __commonJS({
         });
       }
       fromSchema(schema) {
-        pvutils__namespace.clearProps(schema, [
-          CA,
-          PATH_LENGTH_CONSTRAINT
-        ]);
+        pvutils__namespace.clearProps(schema, [CA, PATH_LENGTH_CONSTRAINT]);
         const asn1 = asn1js__namespace.compareSchema(schema, schema, _BasicConstraints.schema({
           names: {
             cA: CA,
@@ -12432,10 +13200,7 @@ var require_build3 = __commonJS({
     CAVersion.CLASS_NAME = "CAVersion";
     var POLICY_QUALIFIER_ID = "policyQualifierId";
     var QUALIFIER = "qualifier";
-    var CLEAR_PROPS$1p = [
-      POLICY_QUALIFIER_ID,
-      QUALIFIER
-    ];
+    var CLEAR_PROPS$1p = [POLICY_QUALIFIER_ID, QUALIFIER];
     var PolicyQualifierInfo = class _PolicyQualifierInfo extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -12459,10 +13224,7 @@ var require_build3 = __commonJS({
         const names = pvutils__namespace.getParametersValue(parameters, "names", {});
         return new asn1js__namespace.Sequence({
           name: names.blockName || EMPTY_STRING,
-          value: [
-            new asn1js__namespace.ObjectIdentifier({ name: names.policyQualifierId || EMPTY_STRING }),
-            new asn1js__namespace.Any({ name: names.qualifier || EMPTY_STRING })
-          ]
+          value: [new asn1js__namespace.ObjectIdentifier({ name: names.policyQualifierId || EMPTY_STRING }), new asn1js__namespace.Any({ name: names.qualifier || EMPTY_STRING })]
         });
       }
       fromSchema(schema) {
@@ -12479,10 +13241,7 @@ var require_build3 = __commonJS({
       }
       toSchema() {
         return new asn1js__namespace.Sequence({
-          value: [
-            new asn1js__namespace.ObjectIdentifier({ value: this.policyQualifierId }),
-            this.qualifier
-          ]
+          value: [new asn1js__namespace.ObjectIdentifier({ value: this.policyQualifierId }), this.qualifier]
         });
       }
       toJSON() {
@@ -12495,10 +13254,7 @@ var require_build3 = __commonJS({
     PolicyQualifierInfo.CLASS_NAME = "PolicyQualifierInfo";
     var POLICY_IDENTIFIER = "policyIdentifier";
     var POLICY_QUALIFIERS = "policyQualifiers";
-    var CLEAR_PROPS$1o = [
-      POLICY_IDENTIFIER,
-      POLICY_QUALIFIERS
-    ];
+    var CLEAR_PROPS$1o = [POLICY_IDENTIFIER, POLICY_QUALIFIERS];
     var PolicyInformation = class _PolicyInformation extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -12575,9 +13331,7 @@ var require_build3 = __commonJS({
     };
     PolicyInformation.CLASS_NAME = "PolicyInformation";
     var CERTIFICATE_POLICIES = "certificatePolicies";
-    var CLEAR_PROPS$1n = [
-      CERTIFICATE_POLICIES
-    ];
+    var CLEAR_PROPS$1n = [CERTIFICATE_POLICIES];
     var CertificatePolicies = class _CertificatePolicies extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -12631,11 +13385,7 @@ var require_build3 = __commonJS({
     var TEMPLATE_ID = "templateID";
     var TEMPLATE_MAJOR_VERSION = "templateMajorVersion";
     var TEMPLATE_MINOR_VERSION = "templateMinorVersion";
-    var CLEAR_PROPS$1m = [
-      TEMPLATE_ID,
-      TEMPLATE_MAJOR_VERSION,
-      TEMPLATE_MINOR_VERSION
-    ];
+    var CLEAR_PROPS$1m = [TEMPLATE_ID, TEMPLATE_MAJOR_VERSION, TEMPLATE_MINOR_VERSION];
     var CertificateTemplate = class _CertificateTemplate extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -12725,13 +13475,7 @@ var require_build3 = __commonJS({
     var REASONS = "reasons";
     var CRL_ISSUER = "cRLIssuer";
     var CRL_ISSUER_NAMES = "cRLIssuerNames";
-    var CLEAR_PROPS$1l = [
-      DISTRIBUTION_POINT$1,
-      DISTRIBUTION_POINT_NAMES$1,
-      REASONS,
-      CRL_ISSUER,
-      CRL_ISSUER_NAMES
-    ];
+    var CLEAR_PROPS$1l = [DISTRIBUTION_POINT$1, DISTRIBUTION_POINT_NAMES$1, REASONS, CRL_ISSUER, CRL_ISSUER_NAMES];
     var DistributionPoint = class _DistributionPoint extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -12928,9 +13672,7 @@ var require_build3 = __commonJS({
     };
     DistributionPoint.CLASS_NAME = "DistributionPoint";
     var DISTRIBUTION_POINTS = "distributionPoints";
-    var CLEAR_PROPS$1k = [
-      DISTRIBUTION_POINTS
-    ];
+    var CLEAR_PROPS$1k = [DISTRIBUTION_POINTS];
     var CRLDistributionPoints = class _CRLDistributionPoints extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -12982,9 +13724,7 @@ var require_build3 = __commonJS({
     };
     CRLDistributionPoints.CLASS_NAME = "CRLDistributionPoints";
     var KEY_PURPOSES = "keyPurposes";
-    var CLEAR_PROPS$1j = [
-      KEY_PURPOSES
-    ];
+    var CLEAR_PROPS$1j = [KEY_PURPOSES];
     var ExtKeyUsage = class _ExtKeyUsage extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -13065,9 +13805,7 @@ var require_build3 = __commonJS({
         });
       }
       fromSchema(schema) {
-        pvutils__namespace.clearProps(schema, [
-          ACCESS_DESCRIPTIONS
-        ]);
+        pvutils__namespace.clearProps(schema, [ACCESS_DESCRIPTIONS]);
         const asn1 = asn1js__namespace.compareSchema(schema, schema, _InfoAccess.schema({
           names: {
             accessDescriptions: ACCESS_DESCRIPTIONS
@@ -13095,15 +13833,7 @@ var require_build3 = __commonJS({
     var ONLY_SOME_REASON = "onlySomeReasons";
     var INDIRECT_CRL = "indirectCRL";
     var ONLY_CONTAINS_ATTRIBUTE_CERTS = "onlyContainsAttributeCerts";
-    var CLEAR_PROPS$1i = [
-      DISTRIBUTION_POINT,
-      DISTRIBUTION_POINT_NAMES,
-      ONLY_CONTAINS_USER_CERTS,
-      ONLY_CONTAINS_CA_CERTS,
-      ONLY_SOME_REASON,
-      INDIRECT_CRL,
-      ONLY_CONTAINS_ATTRIBUTE_CERTS
-    ];
+    var CLEAR_PROPS$1i = [DISTRIBUTION_POINT, DISTRIBUTION_POINT_NAMES, ONLY_CONTAINS_USER_CERTS, ONLY_CONTAINS_CA_CERTS, ONLY_SOME_REASON, INDIRECT_CRL, ONLY_CONTAINS_ATTRIBUTE_CERTS];
     var IssuingDistributionPoint = class _IssuingDistributionPoint extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -13382,11 +14112,7 @@ var require_build3 = __commonJS({
     var BASE = "base";
     var MINIMUM = "minimum";
     var MAXIMUM = "maximum";
-    var CLEAR_PROPS$1h = [
-      BASE,
-      MINIMUM,
-      MAXIMUM
-    ];
+    var CLEAR_PROPS$1h = [BASE, MINIMUM, MAXIMUM];
     var GeneralSubtree = class _GeneralSubtree extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -13527,10 +14253,7 @@ var require_build3 = __commonJS({
     GeneralSubtree.CLASS_NAME = "GeneralSubtree";
     var PERMITTED_SUBTREES = "permittedSubtrees";
     var EXCLUDED_SUBTREES = "excludedSubtrees";
-    var CLEAR_PROPS$1g = [
-      PERMITTED_SUBTREES,
-      EXCLUDED_SUBTREES
-    ];
+    var CLEAR_PROPS$1g = [PERMITTED_SUBTREES, EXCLUDED_SUBTREES];
     var NameConstraints = class _NameConstraints extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -13639,10 +14362,7 @@ var require_build3 = __commonJS({
     NameConstraints.CLASS_NAME = "NameConstraints";
     var REQUIRE_EXPLICIT_POLICY = "requireExplicitPolicy";
     var INHIBIT_POLICY_MAPPING = "inhibitPolicyMapping";
-    var CLEAR_PROPS$1f = [
-      REQUIRE_EXPLICIT_POLICY,
-      INHIBIT_POLICY_MAPPING
-    ];
+    var CLEAR_PROPS$1f = [REQUIRE_EXPLICIT_POLICY, INHIBIT_POLICY_MAPPING];
     var PolicyConstraints = class _PolicyConstraints extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -13750,10 +14470,7 @@ var require_build3 = __commonJS({
     PolicyConstraints.CLASS_NAME = "PolicyConstraints";
     var ISSUER_DOMAIN_POLICY = "issuerDomainPolicy";
     var SUBJECT_DOMAIN_POLICY = "subjectDomainPolicy";
-    var CLEAR_PROPS$1e = [
-      ISSUER_DOMAIN_POLICY,
-      SUBJECT_DOMAIN_POLICY
-    ];
+    var CLEAR_PROPS$1e = [ISSUER_DOMAIN_POLICY, SUBJECT_DOMAIN_POLICY];
     var PolicyMapping = class _PolicyMapping extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -13777,10 +14494,7 @@ var require_build3 = __commonJS({
         const names = pvutils__namespace.getParametersValue(parameters, "names", {});
         return new asn1js__namespace.Sequence({
           name: names.blockName || EMPTY_STRING,
-          value: [
-            new asn1js__namespace.ObjectIdentifier({ name: names.issuerDomainPolicy || EMPTY_STRING }),
-            new asn1js__namespace.ObjectIdentifier({ name: names.subjectDomainPolicy || EMPTY_STRING })
-          ]
+          value: [new asn1js__namespace.ObjectIdentifier({ name: names.issuerDomainPolicy || EMPTY_STRING }), new asn1js__namespace.ObjectIdentifier({ name: names.subjectDomainPolicy || EMPTY_STRING })]
         });
       }
       fromSchema(schema) {
@@ -13797,10 +14511,7 @@ var require_build3 = __commonJS({
       }
       toSchema() {
         return new asn1js__namespace.Sequence({
-          value: [
-            new asn1js__namespace.ObjectIdentifier({ value: this.issuerDomainPolicy }),
-            new asn1js__namespace.ObjectIdentifier({ value: this.subjectDomainPolicy })
-          ]
+          value: [new asn1js__namespace.ObjectIdentifier({ value: this.issuerDomainPolicy }), new asn1js__namespace.ObjectIdentifier({ value: this.subjectDomainPolicy })]
         });
       }
       toJSON() {
@@ -13812,9 +14523,7 @@ var require_build3 = __commonJS({
     };
     PolicyMapping.CLASS_NAME = "PolicyMapping";
     var MAPPINGS = "mappings";
-    var CLEAR_PROPS$1d = [
-      MAPPINGS
-    ];
+    var CLEAR_PROPS$1d = [MAPPINGS];
     var PolicyMappings = class _PolicyMappings extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -13867,10 +14576,7 @@ var require_build3 = __commonJS({
     PolicyMappings.CLASS_NAME = "PolicyMappings";
     var NOT_BEFORE$1 = "notBefore";
     var NOT_AFTER$1 = "notAfter";
-    var CLEAR_PROPS$1c = [
-      NOT_BEFORE$1,
-      NOT_AFTER$1
-    ];
+    var CLEAR_PROPS$1c = [NOT_BEFORE$1, NOT_AFTER$1];
     var PrivateKeyUsagePeriod = class _PrivateKeyUsagePeriod extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -13933,7 +14639,9 @@ var require_build3 = __commonJS({
           this.notBefore = localNotBefore.toDate();
         }
         if (NOT_AFTER$1 in asn1.result) {
-          const localNotAfter = new asn1js__namespace.GeneralizedTime({ valueHex: asn1.result.notAfter.valueBlock.valueHex });
+          const localNotAfter = new asn1js__namespace.GeneralizedTime({
+            valueHex: asn1.result.notAfter.valueBlock.valueHex
+          });
           localNotAfter.fromBuffer(asn1.result.notAfter.valueBlock.valueHex);
           this.notAfter = localNotAfter.toDate();
         }
@@ -13977,13 +14685,8 @@ var require_build3 = __commonJS({
     var ID = "id";
     var TYPE$2 = "type";
     var VALUES = "values";
-    var QC_STATEMENT_CLEAR_PROPS = [
-      ID,
-      TYPE$2
-    ];
-    var QC_STATEMENTS_CLEAR_PROPS = [
-      VALUES
-    ];
+    var QC_STATEMENT_CLEAR_PROPS = [ID, TYPE$2];
+    var QC_STATEMENTS_CLEAR_PROPS = [VALUES];
     var QCStatement = class _QCStatement extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -14042,9 +14745,7 @@ var require_build3 = __commonJS({
           this.type = asn1.result.type;
       }
       toSchema() {
-        const value = [
-          new asn1js__namespace.ObjectIdentifier({ value: this.id })
-        ];
+        const value = [new asn1js__namespace.ObjectIdentifier({ value: this.id })];
         if (TYPE$2 in this)
           value.push(this.type);
         return new asn1js__namespace.Sequence({
@@ -14268,10 +14969,7 @@ var require_build3 = __commonJS({
         const names = pvutils__namespace.getParametersValue(parameters, "names", {});
         return new asn1js__namespace.Sequence({
           name: names.blockName || EMPTY_STRING,
-          value: [
-            new asn1js__namespace.Integer({ name: names.modulus || EMPTY_STRING }),
-            new asn1js__namespace.Integer({ name: names.publicExponent || EMPTY_STRING })
-          ]
+          value: [new asn1js__namespace.Integer({ name: names.modulus || EMPTY_STRING }), new asn1js__namespace.Integer({ name: names.publicExponent || EMPTY_STRING })]
         });
       }
       fromSchema(schema) {
@@ -14288,10 +14986,7 @@ var require_build3 = __commonJS({
       }
       toSchema() {
         return new asn1js__namespace.Sequence({
-          value: [
-            this.modulus.convertToDER(),
-            this.publicExponent
-          ]
+          value: [this.modulus.convertToDER(), this.publicExponent]
         });
       }
       toJSON() {
@@ -14303,8 +14998,12 @@ var require_build3 = __commonJS({
       fromJSON(json) {
         ParameterError.assert("json", json, "n", "e");
         const array = pvutils__namespace.stringToArrayBuffer(pvutils__namespace.fromBase64(json.n, true));
-        this.modulus = new asn1js__namespace.Integer({ valueHex: array.slice(0, Math.pow(2, pvutils__namespace.nearestPowerOf2(array.byteLength))) });
-        this.publicExponent = new asn1js__namespace.Integer({ valueHex: pvutils__namespace.stringToArrayBuffer(pvutils__namespace.fromBase64(json.e, true)).slice(0, 3) });
+        this.modulus = new asn1js__namespace.Integer({
+          valueHex: array.slice(0, Math.pow(2, pvutils__namespace.nearestPowerOf2(array.byteLength)))
+        });
+        this.publicExponent = new asn1js__namespace.Integer({
+          valueHex: pvutils__namespace.stringToArrayBuffer(pvutils__namespace.fromBase64(json.e, true)).slice(0, 3)
+        });
       }
     };
     RSAPublicKey.CLASS_NAME = "RSAPublicKey";
@@ -14377,10 +15076,7 @@ var require_build3 = __commonJS({
         const names = pvutils__namespace.getParametersValue(parameters, "names", {});
         return new asn1js__namespace.Sequence({
           name: names.blockName || EMPTY_STRING,
-          value: [
-            AlgorithmIdentifier2.schema(names.algorithm || {}),
-            new asn1js__namespace.BitString({ name: names.subjectPublicKey || EMPTY_STRING })
-          ]
+          value: [AlgorithmIdentifier2.schema(names.algorithm || {}), new asn1js__namespace.BitString({ name: names.subjectPublicKey || EMPTY_STRING })]
         });
       }
       fromSchema(schema) {
@@ -14401,10 +15097,7 @@ var require_build3 = __commonJS({
       }
       toSchema() {
         return new asn1js__namespace.Sequence({
-          value: [
-            this.algorithm.toSchema(),
-            this.subjectPublicKey
-          ]
+          value: [this.algorithm.toSchema(), this.subjectPublicKey]
         });
       }
       toJSON() {
@@ -14448,7 +15141,9 @@ var require_build3 = __commonJS({
             default:
               throw new Error(`Invalid value for "kty" parameter: ${json.kty}`);
           }
-          this.subjectPublicKey = new asn1js__namespace.BitString({ valueHex: this.parsedKey.toSchema().toBER(false) });
+          this.subjectPublicKey = new asn1js__namespace.BitString({
+            valueHex: this.parsedKey.toSchema().toBER(false)
+          });
         }
       }
       async importKey(publicKey, crypto3 = getCrypto(true)) {
@@ -14474,12 +15169,7 @@ var require_build3 = __commonJS({
     var PRIVATE_KEY$1 = "privateKey";
     var NAMED_CURVE = "namedCurve";
     var PUBLIC_KEY$1 = "publicKey";
-    var CLEAR_PROPS$19 = [
-      VERSION$l,
-      PRIVATE_KEY$1,
-      NAMED_CURVE,
-      PUBLIC_KEY$1
-    ];
+    var CLEAR_PROPS$19 = [VERSION$l, PRIVATE_KEY$1, NAMED_CURVE, PUBLIC_KEY$1];
     var ECPrivateKey = class _ECPrivateKey extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -14539,9 +15229,7 @@ var require_build3 = __commonJS({
                 tagClass: 3,
                 tagNumber: 0
               },
-              value: [
-                new asn1js__namespace.ObjectIdentifier({ name: names.namedCurve || EMPTY_STRING })
-              ]
+              value: [new asn1js__namespace.ObjectIdentifier({ name: names.namedCurve || EMPTY_STRING })]
             }),
             new asn1js__namespace.Constructed({
               optional: true,
@@ -14549,9 +15237,7 @@ var require_build3 = __commonJS({
                 tagClass: 3,
                 tagNumber: 1
               },
-              value: [
-                new asn1js__namespace.BitString({ name: names.publicKey || EMPTY_STRING })
-              ]
+              value: [new asn1js__namespace.BitString({ name: names.publicKey || EMPTY_STRING })]
             })
           ]
         });
@@ -14573,7 +15259,9 @@ var require_build3 = __commonJS({
           this.namedCurve = asn1.result.namedCurve.valueBlock.toString();
         }
         if (PUBLIC_KEY$1 in asn1.result) {
-          const publicKeyData = { schema: asn1.result.publicKey.valueBlock.valueHex };
+          const publicKeyData = {
+            schema: asn1.result.publicKey.valueBlock.valueHex
+          };
           if (NAMED_CURVE in this) {
             publicKeyData.namedCurve = this.namedCurve;
           }
@@ -14581,19 +15269,14 @@ var require_build3 = __commonJS({
         }
       }
       toSchema() {
-        const outputArray = [
-          new asn1js__namespace.Integer({ value: this.version }),
-          this.privateKey
-        ];
+        const outputArray = [new asn1js__namespace.Integer({ value: this.version }), this.privateKey];
         if (this.namedCurve) {
           outputArray.push(new asn1js__namespace.Constructed({
             idBlock: {
               tagClass: 3,
               tagNumber: 0
             },
-            value: [
-              new asn1js__namespace.ObjectIdentifier({ value: this.namedCurve })
-            ]
+            value: [new asn1js__namespace.ObjectIdentifier({ value: this.namedCurve })]
           }));
         }
         if (this.publicKey) {
@@ -14602,9 +15285,7 @@ var require_build3 = __commonJS({
               tagClass: 3,
               tagNumber: 1
             },
-            value: [
-              new asn1js__namespace.BitString({ valueHex: this.publicKey.toSchema().toBER(false) })
-            ]
+            value: [new asn1js__namespace.BitString({ valueHex: this.publicKey.toSchema().toBER(false) })]
           }));
         }
         return new asn1js__namespace.Sequence({
@@ -14643,7 +15324,9 @@ var require_build3 = __commonJS({
           view.set(convertBufferView, 1);
           this.privateKey = new asn1js__namespace.OctetString({ valueHex: buffer });
         } else {
-          this.privateKey = new asn1js__namespace.OctetString({ valueHex: convertBuffer.slice(0, coordinateLength) });
+          this.privateKey = new asn1js__namespace.OctetString({
+            valueHex: convertBuffer.slice(0, coordinateLength)
+          });
         }
         if (json.x && json.y) {
           this.publicKey = new ECPublicKey({ json });
@@ -14654,11 +15337,7 @@ var require_build3 = __commonJS({
     var PRIME = "prime";
     var EXPONENT = "exponent";
     var COEFFICIENT$1 = "coefficient";
-    var CLEAR_PROPS$18 = [
-      PRIME,
-      EXPONENT,
-      COEFFICIENT$1
-    ];
+    var CLEAR_PROPS$18 = [PRIME, EXPONENT, COEFFICIENT$1];
     var OtherPrimeInfo = class _OtherPrimeInfo extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -14688,11 +15367,7 @@ var require_build3 = __commonJS({
         const names = pvutils__namespace.getParametersValue(parameters, "names", {});
         return new asn1js__namespace.Sequence({
           name: names.blockName || EMPTY_STRING,
-          value: [
-            new asn1js__namespace.Integer({ name: names.prime || EMPTY_STRING }),
-            new asn1js__namespace.Integer({ name: names.exponent || EMPTY_STRING }),
-            new asn1js__namespace.Integer({ name: names.coefficient || EMPTY_STRING })
-          ]
+          value: [new asn1js__namespace.Integer({ name: names.prime || EMPTY_STRING }), new asn1js__namespace.Integer({ name: names.exponent || EMPTY_STRING }), new asn1js__namespace.Integer({ name: names.coefficient || EMPTY_STRING })]
         });
       }
       fromSchema(schema) {
@@ -14711,11 +15386,7 @@ var require_build3 = __commonJS({
       }
       toSchema() {
         return new asn1js__namespace.Sequence({
-          value: [
-            this.prime.convertToDER(),
-            this.exponent.convertToDER(),
-            this.coefficient.convertToDER()
-          ]
+          value: [this.prime.convertToDER(), this.exponent.convertToDER(), this.coefficient.convertToDER()]
         });
       }
       toJSON() {
@@ -14743,18 +15414,7 @@ var require_build3 = __commonJS({
     var EXPONENT2 = "exponent2";
     var COEFFICIENT = "coefficient";
     var OTHER_PRIME_INFOS = "otherPrimeInfos";
-    var CLEAR_PROPS$17 = [
-      VERSION$k,
-      MODULUS,
-      PUBLIC_EXPONENT,
-      PRIVATE_EXPONENT,
-      PRIME1,
-      PRIME2,
-      EXPONENT1,
-      EXPONENT2,
-      COEFFICIENT,
-      OTHER_PRIME_INFOS
-    ];
+    var CLEAR_PROPS$17 = [VERSION$k, MODULUS, PUBLIC_EXPONENT, PRIVATE_EXPONENT, PRIME1, PRIME2, EXPONENT1, EXPONENT2, COEFFICIENT, OTHER_PRIME_INFOS];
     var RSAPrivateKey = class _RSAPrivateKey extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -14902,7 +15562,9 @@ var require_build3 = __commonJS({
         ParameterError.assert("json", json, "n", "e", "d", "p", "q", "dp", "dq", "qi");
         this.modulus = new asn1js__namespace.Integer({ valueHex: pvtsutils__namespace.Convert.FromBase64Url(json.n) });
         this.publicExponent = new asn1js__namespace.Integer({ valueHex: pvtsutils__namespace.Convert.FromBase64Url(json.e) });
-        this.privateExponent = new asn1js__namespace.Integer({ valueHex: pvtsutils__namespace.Convert.FromBase64Url(json.d) });
+        this.privateExponent = new asn1js__namespace.Integer({
+          valueHex: pvtsutils__namespace.Convert.FromBase64Url(json.d)
+        });
         this.prime1 = new asn1js__namespace.Integer({ valueHex: pvtsutils__namespace.Convert.FromBase64Url(json.p) });
         this.prime2 = new asn1js__namespace.Integer({ valueHex: pvtsutils__namespace.Convert.FromBase64Url(json.q) });
         this.exponent1 = new asn1js__namespace.Integer({ valueHex: pvtsutils__namespace.Convert.FromBase64Url(json.dp) });
@@ -14919,12 +15581,7 @@ var require_build3 = __commonJS({
     var PRIVATE_KEY = "privateKey";
     var ATTRIBUTES$5 = "attributes";
     var PARSED_KEY = "parsedKey";
-    var CLEAR_PROPS$16 = [
-      VERSION$j,
-      PRIVATE_KEY_ALGORITHM,
-      PRIVATE_KEY,
-      ATTRIBUTES$5
-    ];
+    var CLEAR_PROPS$16 = [VERSION$j, PRIVATE_KEY_ALGORITHM, PRIVATE_KEY, ATTRIBUTES$5];
     var PrivateKeyInfo = class _PrivateKeyInfo extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -15028,11 +15685,7 @@ var require_build3 = __commonJS({
         }
       }
       toSchema() {
-        const outputArray = [
-          new asn1js__namespace.Integer({ value: this.version }),
-          this.privateKeyAlgorithm.toSchema(),
-          this.privateKey
-        ];
+        const outputArray = [new asn1js__namespace.Integer({ value: this.version }), this.privateKeyAlgorithm.toSchema(), this.privateKey];
         if (this.attributes) {
           outputArray.push(new asn1js__namespace.Constructed({
             optional: true,
@@ -15092,7 +15745,9 @@ var require_build3 = __commonJS({
             default:
               throw new Error(`Invalid value for "kty" parameter: ${json.kty}`);
           }
-          this.privateKey = new asn1js__namespace.OctetString({ valueHex: this.parsedKey.toSchema().toBER(false) });
+          this.privateKey = new asn1js__namespace.OctetString({
+            valueHex: this.parsedKey.toSchema().toBER(false)
+          });
         }
       }
     };
@@ -15100,11 +15755,7 @@ var require_build3 = __commonJS({
     var CONTENT_TYPE$1 = "contentType";
     var CONTENT_ENCRYPTION_ALGORITHM = "contentEncryptionAlgorithm";
     var ENCRYPTED_CONTENT = "encryptedContent";
-    var CLEAR_PROPS$15 = [
-      CONTENT_TYPE$1,
-      CONTENT_ENCRYPTION_ALGORITHM,
-      ENCRYPTED_CONTENT
-    ];
+    var CLEAR_PROPS$15 = [CONTENT_TYPE$1, CONTENT_ENCRYPTION_ALGORITHM, ENCRYPTED_CONTENT];
     var PIECE_SIZE = 1024;
     var EncryptedContentInfo = class _EncryptedContentInfo extends PkiObject {
       constructor(parameters = {}) {
@@ -15212,7 +15863,9 @@ var require_build3 = __commonJS({
         }));
         AsnError.assertSchema(asn1, this.className);
         this.contentType = asn1.result.contentType.valueBlock.toString();
-        this.contentEncryptionAlgorithm = new AlgorithmIdentifier2({ schema: asn1.result.contentEncryptionAlgorithm });
+        this.contentEncryptionAlgorithm = new AlgorithmIdentifier2({
+          schema: asn1.result.contentEncryptionAlgorithm
+        });
         if (ENCRYPTED_CONTENT in asn1.result) {
           this.encryptedContent = asn1.result.encryptedContent;
           this.encryptedContent.idBlock.tagClass = 1;
@@ -15261,12 +15914,7 @@ var require_build3 = __commonJS({
     var MASK_GEN_ALGORITHM$1 = "maskGenAlgorithm";
     var SALT_LENGTH = "saltLength";
     var TRAILER_FIELD = "trailerField";
-    var CLEAR_PROPS$14 = [
-      HASH_ALGORITHM$4,
-      MASK_GEN_ALGORITHM$1,
-      SALT_LENGTH,
-      TRAILER_FIELD
-    ];
+    var CLEAR_PROPS$14 = [HASH_ALGORITHM$4, MASK_GEN_ALGORITHM$1, SALT_LENGTH, TRAILER_FIELD];
     var RSASSAPSSParams = class _RSASSAPSSParams extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -15433,12 +16081,7 @@ var require_build3 = __commonJS({
     var ITERATION_COUNT = "iterationCount";
     var KEY_LENGTH = "keyLength";
     var PRF = "prf";
-    var CLEAR_PROPS$13 = [
-      SALT,
-      ITERATION_COUNT,
-      KEY_LENGTH,
-      PRF
-    ];
+    var CLEAR_PROPS$13 = [SALT, ITERATION_COUNT, KEY_LENGTH, PRF];
     var PBKDF2Params = class _PBKDF2Params extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -15477,10 +16120,7 @@ var require_build3 = __commonJS({
           name: names.blockName || EMPTY_STRING,
           value: [
             new asn1js__namespace.Choice({
-              value: [
-                new asn1js__namespace.OctetString({ name: names.saltPrimitive || EMPTY_STRING }),
-                AlgorithmIdentifier2.schema(names.saltConstructed || {})
-              ]
+              value: [new asn1js__namespace.OctetString({ name: names.saltPrimitive || EMPTY_STRING }), AlgorithmIdentifier2.schema(names.saltConstructed || {})]
             }),
             new asn1js__namespace.Integer({ name: names.iterationCount || EMPTY_STRING }),
             new asn1js__namespace.Integer({
@@ -15558,10 +16198,7 @@ var require_build3 = __commonJS({
     PBKDF2Params.CLASS_NAME = "PBKDF2Params";
     var KEY_DERIVATION_FUNC = "keyDerivationFunc";
     var ENCRYPTION_SCHEME = "encryptionScheme";
-    var CLEAR_PROPS$12 = [
-      KEY_DERIVATION_FUNC,
-      ENCRYPTION_SCHEME
-    ];
+    var CLEAR_PROPS$12 = [KEY_DERIVATION_FUNC, ENCRYPTION_SCHEME];
     var PBES2Params = class _PBES2Params extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -15585,10 +16222,7 @@ var require_build3 = __commonJS({
         const names = pvutils__namespace.getParametersValue(parameters, "names", {});
         return new asn1js__namespace.Sequence({
           name: names.blockName || EMPTY_STRING,
-          value: [
-            AlgorithmIdentifier2.schema(names.keyDerivationFunc || {}),
-            AlgorithmIdentifier2.schema(names.encryptionScheme || {})
-          ]
+          value: [AlgorithmIdentifier2.schema(names.keyDerivationFunc || {}), AlgorithmIdentifier2.schema(names.encryptionScheme || {})]
         });
       }
       fromSchema(schema) {
@@ -15613,10 +16247,7 @@ var require_build3 = __commonJS({
       }
       toSchema() {
         return new asn1js__namespace.Sequence({
-          value: [
-            this.keyDerivationFunc.toSchema(),
-            this.encryptionScheme.toSchema()
-          ]
+          value: [this.keyDerivationFunc.toSchema(), this.encryptionScheme.toSchema()]
         });
       }
       toJSON() {
@@ -16991,13 +17622,17 @@ var require_build3 = __commonJS({
           throw new Error(`Unknown "contentEncryptionAlgorithm": ${parameters.encryptedContentInfo.contentEncryptionAlgorithm.algorithmId}`);
         let pbes2Parameters;
         try {
-          pbes2Parameters = new PBES2Params({ schema: parameters.encryptedContentInfo.contentEncryptionAlgorithm.algorithmParams });
+          pbes2Parameters = new PBES2Params({
+            schema: parameters.encryptedContentInfo.contentEncryptionAlgorithm.algorithmParams
+          });
         } catch {
           throw new Error('Incorrectly encoded "pbes2Parameters"');
         }
         let pbkdf2Params;
         try {
-          pbkdf2Params = new PBKDF2Params({ schema: pbes2Parameters.keyDerivationFunc.algorithmParams });
+          pbkdf2Params = new PBKDF2Params({
+            schema: pbes2Parameters.keyDerivationFunc.algorithmParams
+          });
         } catch {
           throw new Error('Incorrectly encoded "pbkdf2Params"');
         }
@@ -17261,6 +17896,9 @@ var require_build3 = __commonJS({
     function isCryptoEngine(engine) {
       return engine && typeof engine === "object" && "crypto" in engine ? true : false;
     }
+    function getEngineGlobalKey() {
+      return typeof process !== "undefined" && Number.isInteger(process.pid) ? process.pid : /* @__PURE__ */ Symbol.for("pkijs.engine");
+    }
     function setEngine2(name, ...args) {
       let crypto3 = null;
       if (args.length < 2) {
@@ -17283,21 +17921,22 @@ var require_build3 = __commonJS({
         }
       }
       if (typeof process !== "undefined" && "pid" in process && typeof global !== "undefined" && typeof window === "undefined") {
-        if (typeof global[process.pid] === "undefined") {
-          global[process.pid] = {};
+        const engineKey = getEngineGlobalKey();
+        if (typeof global[engineKey] === "undefined") {
+          global[engineKey] = {};
         } else {
-          if (typeof global[process.pid] !== "object") {
-            throw new Error(`Name global.${process.pid} already exists and it is not an object`);
+          if (typeof global[engineKey] !== "object") {
+            throw new Error(`Name global.${String(engineKey)} already exists and it is not an object`);
           }
         }
-        if (typeof global[process.pid].pkijs === "undefined") {
-          global[process.pid].pkijs = {};
+        if (typeof global[engineKey].pkijs === "undefined") {
+          global[engineKey].pkijs = {};
         } else {
-          if (typeof global[process.pid].pkijs !== "object") {
-            throw new Error(`Name global.${process.pid}.pkijs already exists and it is not an object`);
+          if (typeof global[engineKey].pkijs !== "object") {
+            throw new Error(`Name global.${String(engineKey)}.pkijs already exists and it is not an object`);
           }
         }
-        global[process.pid].pkijs.engine = {
+        global[engineKey].pkijs.engine = {
           name,
           crypto: crypto3
         };
@@ -17312,7 +17951,7 @@ var require_build3 = __commonJS({
       if (typeof process !== "undefined" && "pid" in process && typeof global !== "undefined" && typeof window === "undefined") {
         let _engine;
         try {
-          _engine = global[process.pid].pkijs.engine;
+          _engine = global[getEngineGlobalKey()].pkijs.engine;
         } catch {
           throw new Error("Please call 'setEngine' before call to 'getEngine'");
         }
@@ -17340,19 +17979,10 @@ var require_build3 = __commonJS({
       if (signatureBuffer.byteLength % 2 !== 0)
         return EMPTY_BUFFER;
       const length = signatureBuffer.byteLength / 2;
-      const rBuffer = new ArrayBuffer(length);
-      const rView = new Uint8Array(rBuffer);
-      rView.set(new Uint8Array(signatureBuffer, 0, length));
-      const rInteger = new asn1js__namespace.Integer({ valueHex: rBuffer });
-      const sBuffer = new ArrayBuffer(length);
-      const sView = new Uint8Array(sBuffer);
-      sView.set(new Uint8Array(signatureBuffer, length, length));
-      const sInteger = new asn1js__namespace.Integer({ valueHex: sBuffer });
+      const rInteger = new asn1js__namespace.Integer({ valueHex: toMinimalUnsignedInteger(new Uint8Array(signatureBuffer, 0, length)) });
+      const sInteger = new asn1js__namespace.Integer({ valueHex: toMinimalUnsignedInteger(new Uint8Array(signatureBuffer, length, length)) });
       return new asn1js__namespace.Sequence({
-        value: [
-          rInteger.convertToDER(),
-          sInteger.convertToDER()
-        ]
+        value: [rInteger, sInteger]
       }).toBER(false);
     }
     function createECDSASignatureFromCMS(cmsSignature, pointSize) {
@@ -17404,7 +18034,7 @@ var require_build3 = __commonJS({
       };
     }
     async function kdf(hashFunction, Zbuffer, keydatalen, SharedInfo, crypto3 = getCrypto(true)) {
-      let hashLength = 0;
+      let hashLength;
       let maxCounter = 1;
       switch (hashFunction.toUpperCase()) {
         case "SHA-1":
@@ -17460,13 +18090,501 @@ var require_build3 = __commonJS({
       }
       return combinedBuffer;
     }
+    function toMinimalUnsignedInteger(view) {
+      let start = 0;
+      while (start < view.length - 1 && view[start] === 0)
+        start++;
+      const value = view.subarray(start);
+      if (value.length && value[0] & 128) {
+        const res = new Uint8Array(value.length + 1);
+        res.set(value, 1);
+        return res;
+      }
+      return value.slice();
+    }
+    var TYPE$1 = "type";
+    var VALUE$4 = "value";
+    var UTC_TIME_NAME = "utcTimeName";
+    var GENERAL_TIME_NAME = "generalTimeName";
+    var CLEAR_PROPS$11 = [UTC_TIME_NAME, GENERAL_TIME_NAME];
+    exports.TimeType = void 0;
+    (function(TimeType) {
+      TimeType[TimeType["UTCTime"] = 0] = "UTCTime";
+      TimeType[TimeType["GeneralizedTime"] = 1] = "GeneralizedTime";
+      TimeType[TimeType["empty"] = 2] = "empty";
+    })(exports.TimeType || (exports.TimeType = {}));
+    var Time = class _Time extends PkiObject {
+      constructor(parameters = {}) {
+        super();
+        this.type = pvutils__namespace.getParametersValue(parameters, TYPE$1, _Time.defaultValues(TYPE$1));
+        this.value = pvutils__namespace.getParametersValue(parameters, VALUE$4, _Time.defaultValues(VALUE$4));
+        if (parameters.schema) {
+          this.fromSchema(parameters.schema);
+        }
+      }
+      static defaultValues(memberName) {
+        switch (memberName) {
+          case TYPE$1:
+            return 0;
+          case VALUE$4:
+            return new Date(0, 0, 0);
+          default:
+            return super.defaultValues(memberName);
+        }
+      }
+      static schema(parameters = {}, optional = false) {
+        const names = pvutils__namespace.getParametersValue(parameters, "names", {});
+        return new asn1js__namespace.Choice({
+          optional,
+          value: [new asn1js__namespace.UTCTime({ name: names.utcTimeName || EMPTY_STRING }), new asn1js__namespace.GeneralizedTime({ name: names.generalTimeName || EMPTY_STRING })]
+        });
+      }
+      fromSchema(schema) {
+        pvutils__namespace.clearProps(schema, CLEAR_PROPS$11);
+        const asn1 = asn1js__namespace.compareSchema(schema, schema, _Time.schema({
+          names: {
+            utcTimeName: UTC_TIME_NAME,
+            generalTimeName: GENERAL_TIME_NAME
+          }
+        }));
+        AsnError.assertSchema(asn1, this.className);
+        if (UTC_TIME_NAME in asn1.result) {
+          this.type = 0;
+          this.value = asn1.result.utcTimeName.toDate();
+        }
+        if (GENERAL_TIME_NAME in asn1.result) {
+          this.type = 1;
+          this.value = asn1.result.generalTimeName.toDate();
+        }
+      }
+      toSchema() {
+        if (this.type === 0) {
+          return new asn1js__namespace.UTCTime({ valueDate: this.value });
+        } else if (this.type === 1) {
+          return new asn1js__namespace.GeneralizedTime({ valueDate: this.value });
+        }
+        return {};
+      }
+      toJSON() {
+        return {
+          type: this.type,
+          value: this.value
+        };
+      }
+    };
+    Time.CLASS_NAME = "Time";
+    var TBS$4 = "tbs";
     var VERSION$i = "version";
-    var LOG_ID = "logID";
+    var SERIAL_NUMBER$6 = "serialNumber";
+    var SIGNATURE$7 = "signature";
+    var ISSUER$5 = "issuer";
+    var NOT_BEFORE = "notBefore";
+    var NOT_AFTER = "notAfter";
+    var SUBJECT$1 = "subject";
+    var SUBJECT_PUBLIC_KEY_INFO = "subjectPublicKeyInfo";
+    var ISSUER_UNIQUE_ID$2 = "issuerUniqueID";
+    var SUBJECT_UNIQUE_ID = "subjectUniqueID";
     var EXTENSIONS$6 = "extensions";
+    var SIGNATURE_ALGORITHM$8 = "signatureAlgorithm";
+    var SIGNATURE_VALUE$4 = "signatureValue";
+    var TBS_CERTIFICATE = "tbsCertificate";
+    var TBS_CERTIFICATE_VERSION = `${TBS_CERTIFICATE}.${VERSION$i}`;
+    var TBS_CERTIFICATE_SERIAL_NUMBER = `${TBS_CERTIFICATE}.${SERIAL_NUMBER$6}`;
+    var TBS_CERTIFICATE_SIGNATURE = `${TBS_CERTIFICATE}.${SIGNATURE$7}`;
+    var TBS_CERTIFICATE_ISSUER = `${TBS_CERTIFICATE}.${ISSUER$5}`;
+    var TBS_CERTIFICATE_NOT_BEFORE = `${TBS_CERTIFICATE}.${NOT_BEFORE}`;
+    var TBS_CERTIFICATE_NOT_AFTER = `${TBS_CERTIFICATE}.${NOT_AFTER}`;
+    var TBS_CERTIFICATE_SUBJECT = `${TBS_CERTIFICATE}.${SUBJECT$1}`;
+    var TBS_CERTIFICATE_SUBJECT_PUBLIC_KEY = `${TBS_CERTIFICATE}.${SUBJECT_PUBLIC_KEY_INFO}`;
+    var TBS_CERTIFICATE_ISSUER_UNIQUE_ID = `${TBS_CERTIFICATE}.${ISSUER_UNIQUE_ID$2}`;
+    var TBS_CERTIFICATE_SUBJECT_UNIQUE_ID = `${TBS_CERTIFICATE}.${SUBJECT_UNIQUE_ID}`;
+    var TBS_CERTIFICATE_EXTENSIONS = `${TBS_CERTIFICATE}.${EXTENSIONS$6}`;
+    var CLEAR_PROPS$10 = [
+      TBS_CERTIFICATE,
+      TBS_CERTIFICATE_VERSION,
+      TBS_CERTIFICATE_SERIAL_NUMBER,
+      TBS_CERTIFICATE_SIGNATURE,
+      TBS_CERTIFICATE_ISSUER,
+      TBS_CERTIFICATE_NOT_BEFORE,
+      TBS_CERTIFICATE_NOT_AFTER,
+      TBS_CERTIFICATE_SUBJECT,
+      TBS_CERTIFICATE_SUBJECT_PUBLIC_KEY,
+      TBS_CERTIFICATE_ISSUER_UNIQUE_ID,
+      TBS_CERTIFICATE_SUBJECT_UNIQUE_ID,
+      TBS_CERTIFICATE_EXTENSIONS,
+      SIGNATURE_ALGORITHM$8,
+      SIGNATURE_VALUE$4
+    ];
+    function tbsCertificate(parameters = {}) {
+      const names = pvutils__namespace.getParametersValue(parameters, "names", {});
+      return new asn1js__namespace.Sequence({
+        name: names.blockName || TBS_CERTIFICATE,
+        value: [
+          new asn1js__namespace.Constructed({
+            optional: true,
+            idBlock: {
+              tagClass: 3,
+              tagNumber: 0
+            },
+            value: [
+              new asn1js__namespace.Integer({ name: names.tbsCertificateVersion || TBS_CERTIFICATE_VERSION })
+            ]
+          }),
+          new asn1js__namespace.Integer({
+            name: names.tbsCertificateSerialNumber || TBS_CERTIFICATE_SERIAL_NUMBER
+          }),
+          AlgorithmIdentifier2.schema(names.signature || {
+            names: {
+              blockName: TBS_CERTIFICATE_SIGNATURE
+            }
+          }),
+          RelativeDistinguishedNames.schema(names.issuer || {
+            names: {
+              blockName: TBS_CERTIFICATE_ISSUER
+            }
+          }),
+          new asn1js__namespace.Sequence({
+            name: names.tbsCertificateValidity || "tbsCertificate.validity",
+            value: [
+              Time.schema(names.notBefore || {
+                names: {
+                  utcTimeName: TBS_CERTIFICATE_NOT_BEFORE,
+                  generalTimeName: TBS_CERTIFICATE_NOT_BEFORE
+                }
+              }),
+              Time.schema(names.notAfter || {
+                names: {
+                  utcTimeName: TBS_CERTIFICATE_NOT_AFTER,
+                  generalTimeName: TBS_CERTIFICATE_NOT_AFTER
+                }
+              })
+            ]
+          }),
+          RelativeDistinguishedNames.schema(names.subject || {
+            names: {
+              blockName: TBS_CERTIFICATE_SUBJECT
+            }
+          }),
+          PublicKeyInfo.schema(names.subjectPublicKeyInfo || {
+            names: {
+              blockName: TBS_CERTIFICATE_SUBJECT_PUBLIC_KEY
+            }
+          }),
+          new asn1js__namespace.Primitive({
+            name: names.tbsCertificateIssuerUniqueID || TBS_CERTIFICATE_ISSUER_UNIQUE_ID,
+            optional: true,
+            idBlock: {
+              tagClass: 3,
+              tagNumber: 1
+            }
+          }),
+          new asn1js__namespace.Primitive({
+            name: names.tbsCertificateSubjectUniqueID || TBS_CERTIFICATE_SUBJECT_UNIQUE_ID,
+            optional: true,
+            idBlock: {
+              tagClass: 3,
+              tagNumber: 2
+            }
+          }),
+          new asn1js__namespace.Constructed({
+            optional: true,
+            idBlock: {
+              tagClass: 3,
+              tagNumber: 3
+            },
+            value: [
+              Extensions.schema(names.extensions || {
+                names: {
+                  blockName: TBS_CERTIFICATE_EXTENSIONS
+                }
+              })
+            ]
+          })
+        ]
+      });
+    }
+    var Certificate2 = class _Certificate extends PkiObject {
+      get tbs() {
+        return pvtsutils__namespace.BufferSourceConverter.toArrayBuffer(this.tbsView);
+      }
+      set tbs(value) {
+        this.tbsView = new Uint8Array(value);
+      }
+      constructor(parameters = {}) {
+        super();
+        this.tbsView = new Uint8Array(pvutils__namespace.getParametersValue(parameters, TBS$4, _Certificate.defaultValues(TBS$4)));
+        this.version = pvutils__namespace.getParametersValue(parameters, VERSION$i, _Certificate.defaultValues(VERSION$i));
+        this.serialNumber = pvutils__namespace.getParametersValue(parameters, SERIAL_NUMBER$6, _Certificate.defaultValues(SERIAL_NUMBER$6));
+        this.signature = pvutils__namespace.getParametersValue(parameters, SIGNATURE$7, _Certificate.defaultValues(SIGNATURE$7));
+        this.issuer = pvutils__namespace.getParametersValue(parameters, ISSUER$5, _Certificate.defaultValues(ISSUER$5));
+        this.notBefore = pvutils__namespace.getParametersValue(parameters, NOT_BEFORE, _Certificate.defaultValues(NOT_BEFORE));
+        this.notAfter = pvutils__namespace.getParametersValue(parameters, NOT_AFTER, _Certificate.defaultValues(NOT_AFTER));
+        this.subject = pvutils__namespace.getParametersValue(parameters, SUBJECT$1, _Certificate.defaultValues(SUBJECT$1));
+        this.subjectPublicKeyInfo = pvutils__namespace.getParametersValue(parameters, SUBJECT_PUBLIC_KEY_INFO, _Certificate.defaultValues(SUBJECT_PUBLIC_KEY_INFO));
+        if (ISSUER_UNIQUE_ID$2 in parameters) {
+          this.issuerUniqueID = pvutils__namespace.getParametersValue(parameters, ISSUER_UNIQUE_ID$2, _Certificate.defaultValues(ISSUER_UNIQUE_ID$2));
+        }
+        if (SUBJECT_UNIQUE_ID in parameters) {
+          this.subjectUniqueID = pvutils__namespace.getParametersValue(parameters, SUBJECT_UNIQUE_ID, _Certificate.defaultValues(SUBJECT_UNIQUE_ID));
+        }
+        if (EXTENSIONS$6 in parameters) {
+          this.extensions = pvutils__namespace.getParametersValue(parameters, EXTENSIONS$6, _Certificate.defaultValues(EXTENSIONS$6));
+        }
+        this.signatureAlgorithm = pvutils__namespace.getParametersValue(parameters, SIGNATURE_ALGORITHM$8, _Certificate.defaultValues(SIGNATURE_ALGORITHM$8));
+        this.signatureValue = pvutils__namespace.getParametersValue(parameters, SIGNATURE_VALUE$4, _Certificate.defaultValues(SIGNATURE_VALUE$4));
+        if (parameters.schema) {
+          this.fromSchema(parameters.schema);
+        }
+      }
+      static defaultValues(memberName) {
+        switch (memberName) {
+          case TBS$4:
+            return EMPTY_BUFFER;
+          case VERSION$i:
+            return 0;
+          case SERIAL_NUMBER$6:
+            return new asn1js__namespace.Integer();
+          case SIGNATURE$7:
+            return new AlgorithmIdentifier2();
+          case ISSUER$5:
+            return new RelativeDistinguishedNames();
+          case NOT_BEFORE:
+            return new Time();
+          case NOT_AFTER:
+            return new Time();
+          case SUBJECT$1:
+            return new RelativeDistinguishedNames();
+          case SUBJECT_PUBLIC_KEY_INFO:
+            return new PublicKeyInfo();
+          case ISSUER_UNIQUE_ID$2:
+            return EMPTY_BUFFER;
+          case SUBJECT_UNIQUE_ID:
+            return EMPTY_BUFFER;
+          case EXTENSIONS$6:
+            return [];
+          case SIGNATURE_ALGORITHM$8:
+            return new AlgorithmIdentifier2();
+          case SIGNATURE_VALUE$4:
+            return new asn1js__namespace.BitString();
+          default:
+            return super.defaultValues(memberName);
+        }
+      }
+      static schema(parameters = {}) {
+        const names = pvutils__namespace.getParametersValue(parameters, "names", {});
+        return new asn1js__namespace.Sequence({
+          name: names.blockName || EMPTY_STRING,
+          value: [
+            tbsCertificate(names.tbsCertificate),
+            AlgorithmIdentifier2.schema(names.signatureAlgorithm || {
+              names: {
+                blockName: SIGNATURE_ALGORITHM$8
+              }
+            }),
+            new asn1js__namespace.BitString({ name: names.signatureValue || SIGNATURE_VALUE$4 })
+          ]
+        });
+      }
+      fromSchema(schema) {
+        pvutils__namespace.clearProps(schema, CLEAR_PROPS$10);
+        const asn1 = asn1js__namespace.compareSchema(schema, schema, _Certificate.schema({
+          names: {
+            tbsCertificate: {
+              names: {
+                extensions: {
+                  names: {
+                    extensions: TBS_CERTIFICATE_EXTENSIONS
+                  }
+                }
+              }
+            }
+          }
+        }));
+        AsnError.assertSchema(asn1, this.className);
+        this.tbsView = asn1.result.tbsCertificate.valueBeforeDecodeView;
+        if (TBS_CERTIFICATE_VERSION in asn1.result)
+          this.version = asn1.result[TBS_CERTIFICATE_VERSION].valueBlock.valueDec;
+        this.serialNumber = asn1.result[TBS_CERTIFICATE_SERIAL_NUMBER];
+        this.signature = new AlgorithmIdentifier2({ schema: asn1.result[TBS_CERTIFICATE_SIGNATURE] });
+        this.issuer = new RelativeDistinguishedNames({ schema: asn1.result[TBS_CERTIFICATE_ISSUER] });
+        this.notBefore = new Time({ schema: asn1.result[TBS_CERTIFICATE_NOT_BEFORE] });
+        this.notAfter = new Time({ schema: asn1.result[TBS_CERTIFICATE_NOT_AFTER] });
+        this.subject = new RelativeDistinguishedNames({ schema: asn1.result[TBS_CERTIFICATE_SUBJECT] });
+        this.subjectPublicKeyInfo = new PublicKeyInfo({
+          schema: asn1.result[TBS_CERTIFICATE_SUBJECT_PUBLIC_KEY]
+        });
+        if (TBS_CERTIFICATE_ISSUER_UNIQUE_ID in asn1.result)
+          this.issuerUniqueID = asn1.result[TBS_CERTIFICATE_ISSUER_UNIQUE_ID].valueBlock.valueHex;
+        if (TBS_CERTIFICATE_SUBJECT_UNIQUE_ID in asn1.result)
+          this.subjectUniqueID = asn1.result[TBS_CERTIFICATE_SUBJECT_UNIQUE_ID].valueBlock.valueHex;
+        if (TBS_CERTIFICATE_EXTENSIONS in asn1.result)
+          this.extensions = Array.from(asn1.result[TBS_CERTIFICATE_EXTENSIONS], (element) => new Extension({ schema: element }));
+        this.signatureAlgorithm = new AlgorithmIdentifier2({ schema: asn1.result.signatureAlgorithm });
+        this.signatureValue = asn1.result.signatureValue;
+      }
+      encodeTBS() {
+        const outputArray = [];
+        if (VERSION$i in this && this.version !== _Certificate.defaultValues(VERSION$i)) {
+          outputArray.push(new asn1js__namespace.Constructed({
+            optional: true,
+            idBlock: {
+              tagClass: 3,
+              tagNumber: 0
+            },
+            value: [
+              new asn1js__namespace.Integer({ value: this.version })
+            ]
+          }));
+        }
+        outputArray.push(this.serialNumber);
+        outputArray.push(this.signature.toSchema());
+        outputArray.push(this.issuer.toSchema());
+        outputArray.push(new asn1js__namespace.Sequence({
+          value: [this.notBefore.toSchema(), this.notAfter.toSchema()]
+        }));
+        outputArray.push(this.subject.toSchema());
+        outputArray.push(this.subjectPublicKeyInfo.toSchema());
+        if (this.issuerUniqueID) {
+          outputArray.push(new asn1js__namespace.Primitive({
+            optional: true,
+            idBlock: {
+              tagClass: 3,
+              tagNumber: 1
+            },
+            valueHex: this.issuerUniqueID
+          }));
+        }
+        if (this.subjectUniqueID) {
+          outputArray.push(new asn1js__namespace.Primitive({
+            optional: true,
+            idBlock: {
+              tagClass: 3,
+              tagNumber: 2
+            },
+            valueHex: this.subjectUniqueID
+          }));
+        }
+        if (this.extensions) {
+          outputArray.push(new asn1js__namespace.Constructed({
+            optional: true,
+            idBlock: {
+              tagClass: 3,
+              tagNumber: 3
+            },
+            value: [
+              new asn1js__namespace.Sequence({
+                value: Array.from(this.extensions, (o) => o.toSchema())
+              })
+            ]
+          }));
+        }
+        return new asn1js__namespace.Sequence({
+          value: outputArray
+        });
+      }
+      toSchema(encodeFlag = false) {
+        let tbsSchema;
+        if (encodeFlag === false) {
+          if (!this.tbsView.byteLength) {
+            return _Certificate.schema().value[0];
+          }
+          const asn1 = asn1js__namespace.fromBER(this.tbsView);
+          AsnError.assert(asn1, "TBS Certificate");
+          tbsSchema = asn1.result;
+        } else {
+          tbsSchema = this.encodeTBS();
+        }
+        return new asn1js__namespace.Sequence({
+          value: [tbsSchema, this.signatureAlgorithm.toSchema(), this.signatureValue]
+        });
+      }
+      toJSON() {
+        const res = {
+          tbs: pvtsutils__namespace.Convert.ToHex(this.tbsView),
+          version: this.version,
+          serialNumber: this.serialNumber.toJSON(),
+          signature: this.signature.toJSON(),
+          issuer: this.issuer.toJSON(),
+          notBefore: this.notBefore.toJSON(),
+          notAfter: this.notAfter.toJSON(),
+          subject: this.subject.toJSON(),
+          subjectPublicKeyInfo: this.subjectPublicKeyInfo.toJSON(),
+          signatureAlgorithm: this.signatureAlgorithm.toJSON(),
+          signatureValue: this.signatureValue.toJSON()
+        };
+        if (VERSION$i in this && this.version !== _Certificate.defaultValues(VERSION$i)) {
+          res.version = this.version;
+        }
+        if (this.issuerUniqueID) {
+          res.issuerUniqueID = pvtsutils__namespace.Convert.ToHex(this.issuerUniqueID);
+        }
+        if (this.subjectUniqueID) {
+          res.subjectUniqueID = pvtsutils__namespace.Convert.ToHex(this.subjectUniqueID);
+        }
+        if (this.extensions) {
+          res.extensions = Array.from(this.extensions, (o) => o.toJSON());
+        }
+        return res;
+      }
+      async getPublicKey(parameters, crypto3 = getCrypto(true)) {
+        return crypto3.getPublicKey(this.subjectPublicKeyInfo, this.signatureAlgorithm, parameters);
+      }
+      async getKeyHash(hashAlgorithm = "SHA-1", crypto3 = getCrypto(true)) {
+        return crypto3.digest({ name: hashAlgorithm }, this.subjectPublicKeyInfo.subjectPublicKey.valueBlock.valueHexView);
+      }
+      async sign(privateKey, hashAlgorithm = "SHA-1", crypto3 = getCrypto(true)) {
+        if (!privateKey) {
+          throw new Error("Need to provide a private key for signing");
+        }
+        const signatureParameters = await crypto3.getSignatureParameters(privateKey, hashAlgorithm);
+        const parameters = signatureParameters.parameters;
+        this.signature = signatureParameters.signatureAlgorithm;
+        this.signatureAlgorithm = signatureParameters.signatureAlgorithm;
+        this.tbsView = new Uint8Array(this.encodeTBS().toBER());
+        const signature = await crypto3.signWithPrivateKey(this.tbsView, privateKey, parameters);
+        this.signatureValue = new asn1js__namespace.BitString({ valueHex: signature });
+      }
+      async verify(issuerCertificate, crypto3 = getCrypto(true)) {
+        let subjectPublicKeyInfo;
+        if (issuerCertificate) {
+          subjectPublicKeyInfo = issuerCertificate.subjectPublicKeyInfo;
+        } else if (this.issuer.isEqual(this.subject)) {
+          subjectPublicKeyInfo = this.subjectPublicKeyInfo;
+        }
+        if (!(subjectPublicKeyInfo instanceof PublicKeyInfo)) {
+          throw new Error("Please provide issuer certificate as a parameter");
+        }
+        return crypto3.verifyWithPublicKey(this.tbsView, this.signatureValue, subjectPublicKeyInfo, this.signatureAlgorithm);
+      }
+    };
+    Certificate2.CLASS_NAME = "Certificate";
+    function checkCA(cert, signerCert = null) {
+      if (signerCert && cert.issuer.isEqual(signerCert.issuer) && cert.serialNumber.isEqual(signerCert.serialNumber)) {
+        return null;
+      }
+      let isCA = false;
+      if (cert.extensions) {
+        for (const extension of cert.extensions) {
+          if (extension.extnID === id_BasicConstraints && extension.parsedValue instanceof BasicConstraints) {
+            if (extension.parsedValue.cA) {
+              isCA = true;
+              break;
+            }
+          }
+        }
+      }
+      if (isCA) {
+        return cert;
+      }
+      return null;
+    }
+    var VERSION$h = "version";
+    var LOG_ID = "logID";
+    var EXTENSIONS$5 = "extensions";
     var TIMESTAMP = "timestamp";
     var HASH_ALGORITHM$3 = "hashAlgorithm";
-    var SIGNATURE_ALGORITHM$8 = "signatureAlgorithm";
-    var SIGNATURE$7 = "signature";
+    var SIGNATURE_ALGORITHM$7 = "signatureAlgorithm";
+    var SIGNATURE$6 = "signature";
     var NONE = "none";
     var MD5 = "md5";
     var SHA1 = "sha1";
@@ -17481,13 +18599,13 @@ var require_build3 = __commonJS({
     var SignedCertificateTimestamp = class _SignedCertificateTimestamp extends PkiObject {
       constructor(parameters = {}) {
         super();
-        this.version = pvutils__namespace.getParametersValue(parameters, VERSION$i, _SignedCertificateTimestamp.defaultValues(VERSION$i));
+        this.version = pvutils__namespace.getParametersValue(parameters, VERSION$h, _SignedCertificateTimestamp.defaultValues(VERSION$h));
         this.logID = pvutils__namespace.getParametersValue(parameters, LOG_ID, _SignedCertificateTimestamp.defaultValues(LOG_ID));
         this.timestamp = pvutils__namespace.getParametersValue(parameters, TIMESTAMP, _SignedCertificateTimestamp.defaultValues(TIMESTAMP));
-        this.extensions = pvutils__namespace.getParametersValue(parameters, EXTENSIONS$6, _SignedCertificateTimestamp.defaultValues(EXTENSIONS$6));
+        this.extensions = pvutils__namespace.getParametersValue(parameters, EXTENSIONS$5, _SignedCertificateTimestamp.defaultValues(EXTENSIONS$5));
         this.hashAlgorithm = pvutils__namespace.getParametersValue(parameters, HASH_ALGORITHM$3, _SignedCertificateTimestamp.defaultValues(HASH_ALGORITHM$3));
-        this.signatureAlgorithm = pvutils__namespace.getParametersValue(parameters, SIGNATURE_ALGORITHM$8, _SignedCertificateTimestamp.defaultValues(SIGNATURE_ALGORITHM$8));
-        this.signature = pvutils__namespace.getParametersValue(parameters, SIGNATURE$7, _SignedCertificateTimestamp.defaultValues(SIGNATURE$7));
+        this.signatureAlgorithm = pvutils__namespace.getParametersValue(parameters, SIGNATURE_ALGORITHM$7, _SignedCertificateTimestamp.defaultValues(SIGNATURE_ALGORITHM$7));
+        this.signature = pvutils__namespace.getParametersValue(parameters, SIGNATURE$6, _SignedCertificateTimestamp.defaultValues(SIGNATURE$6));
         if ("stream" in parameters && parameters.stream) {
           this.fromStream(parameters.stream);
         }
@@ -17497,17 +18615,17 @@ var require_build3 = __commonJS({
       }
       static defaultValues(memberName) {
         switch (memberName) {
-          case VERSION$i:
+          case VERSION$h:
             return 0;
           case LOG_ID:
-          case EXTENSIONS$6:
+          case EXTENSIONS$5:
             return EMPTY_BUFFER;
           case TIMESTAMP:
             return /* @__PURE__ */ new Date(0);
           case HASH_ALGORITHM$3:
-          case SIGNATURE_ALGORITHM$8:
+          case SIGNATURE_ALGORITHM$7:
             return EMPTY_STRING;
-          case SIGNATURE$7:
+          case SIGNATURE$6:
             return EMPTY_BUFFER;
           default:
             return super.defaultValues(memberName);
@@ -17689,26 +18807,74 @@ var require_build3 = __commonJS({
       }
     };
     SignedCertificateTimestamp.CLASS_NAME = "SignedCertificateTimestamp";
-    async function verifySCTsForCertificate(certificate, issuerCertificate, logs, index = -1, crypto3 = getCrypto(true)) {
-      let parsedValue = null;
-      const stream = new bs__namespace.SeqStream();
-      if (certificate.extensions) {
-        for (let i = certificate.extensions.length - 1; i >= 0; i--) {
-          switch (certificate.extensions[i].extnID) {
-            case id_SignedCertificateTimestampList:
-              {
-                parsedValue = certificate.extensions[i].parsedValue;
-                if (!parsedValue || parsedValue.timestamps.length === 0)
-                  throw new Error("Nothing to verify in the certificate");
-                certificate.extensions.splice(i, 1);
-              }
-              break;
-          }
-        }
-      }
-      if (parsedValue === null)
+    var SCT_EXTENSION_OID = new asn1js__namespace.ObjectIdentifier({ value: id_SignedCertificateTimestampList }).valueBlock.toBER(false);
+    function hasConstructedTag(value, tagClass, tagNumber) {
+      if (!value || value.idBlock.tagClass !== tagClass || value.idBlock.tagNumber !== tagNumber)
+        return false;
+      if (!value.idBlock.isConstructed)
+        return false;
+      return "value" in value.valueBlock && Array.isArray(value.valueBlock.value);
+    }
+    function readCertificateTBS(certificate) {
+      const encoded = certificate.tbsView.byteLength ? certificate.tbsView : new Uint8Array(certificate.encodeTBS().toBER(false));
+      const decoded = asn1js__namespace.fromBER(encoded);
+      if (decoded.offset !== encoded.byteLength || !hasConstructedTag(decoded.result, 1, 16))
+        throw new Error("Invalid certificate TBS encoding");
+      const tbsSchema = Certificate2.schema().valueBlock.value[0];
+      if (!asn1js__namespace.compareSchema(decoded.result, decoded.result, tbsSchema).verified)
+        throw new Error("Invalid certificate TBS encoding");
+      return decoded.result;
+    }
+    function encodeConstructedValue(schema, children) {
+      const container = new asn1js__namespace.Constructed({ idBlock: { tagClass: schema.idBlock.tagClass, tagNumber: schema.idBlock.tagNumber } });
+      const content = pvutils__namespace.utilConcatView(...children);
+      container.lenBlock.length = content.byteLength;
+      return pvutils__namespace.utilConcatBuf(container.idBlock.toBER(false), container.lenBlock.toBER(false), content.buffer);
+    }
+    function readExtensionField(schema) {
+      const field = schema.valueBlock.value.find((value) => hasConstructedTag(value, 3, 3));
+      const extensions = field === null || field === void 0 ? void 0 : field.valueBlock.value[0];
+      if (!field || !hasConstructedTag(extensions, 1, 16))
         throw new Error("No SignedCertificateTimestampList extension in the specified certificate");
-      const tbs = certificate.encodeTBS().toBER();
+      return { field, extensions };
+    }
+    function isSCTExtension(extension) {
+      if (!hasConstructedTag(extension, 1, 16))
+        return false;
+      const oid = extension.valueBlock.value[0];
+      if (!oid || oid.idBlock.tagClass !== 1 || oid.idBlock.tagNumber !== 6 || oid.idBlock.isConstructed)
+        return false;
+      return pvutils__namespace.isEqualBuffer(oid.valueBlock.toBER(false), SCT_EXTENSION_OID);
+    }
+    function readSCTList(extensions) {
+      let timestamps;
+      for (let i = extensions.length - 1; i >= 0; i--) {
+        timestamps = Extension.fromBER(extensions[i].valueBeforeDecodeView.slice().buffer).parsedValue;
+        if (!timestamps || timestamps.timestamps.length === 0)
+          throw new Error("Nothing to verify in the certificate");
+      }
+      if (!timestamps)
+        throw new Error("No SignedCertificateTimestampList extension in the specified certificate");
+      return timestamps;
+    }
+    function encodeExtensionsWithoutSCTs(field, extensions) {
+      const retained = extensions.valueBlock.value.filter((extension) => !isSCTExtension(extension));
+      if (retained.length === 0)
+        return [];
+      const encoded = encodeConstructedValue(extensions, retained.map((extension) => extension.valueBeforeDecodeView));
+      return [new Uint8Array(encodeConstructedValue(field, [new Uint8Array(encoded)]))];
+    }
+    function preparePreCert(certificate) {
+      const schema = readCertificateTBS(certificate);
+      const { field, extensions } = readExtensionField(schema);
+      const timestamps = readSCTList(extensions.valueBlock.value.filter(isSCTExtension));
+      const replacement = encodeExtensionsWithoutSCTs(field, extensions);
+      const value = schema.valueBlock.value.flatMap((value2) => value2 === field ? replacement : [value2.valueBeforeDecodeView]);
+      return { tbs: encodeConstructedValue(schema, value), timestamps };
+    }
+    async function verifySCTsForCertificate(certificate, issuerCertificate, logs, index = -1, crypto3 = getCrypto(true)) {
+      const { tbs, timestamps: parsedValue } = preparePreCert(certificate);
+      const stream = new bs__namespace.SeqStream();
       const issuerId = await crypto3.digest({ name: "SHA-256" }, new Uint8Array(issuerCertificate.subjectPublicKeyInfo.toSchema().toBER(false)));
       stream.appendView(new Uint8Array(issuerId));
       stream.appendUint24(tbs.byteLength);
@@ -17800,9 +18966,7 @@ var require_build3 = __commonJS({
     };
     SignedCertificateTimestampList.CLASS_NAME = "SignedCertificateTimestampList";
     var ATTRIBUTES$4 = "attributes";
-    var CLEAR_PROPS$11 = [
-      ATTRIBUTES$4
-    ];
+    var CLEAR_PROPS$$ = [ATTRIBUTES$4];
     var SubjectDirectoryAttributes = class _SubjectDirectoryAttributes extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -17832,7 +18996,7 @@ var require_build3 = __commonJS({
         });
       }
       fromSchema(schema) {
-        pvutils__namespace.clearProps(schema, CLEAR_PROPS$11);
+        pvutils__namespace.clearProps(schema, CLEAR_PROPS$$);
         const asn1 = asn1js__namespace.compareSchema(schema, schema, _SubjectDirectoryAttributes.schema({
           names: {
             attributes: ATTRIBUTES$4
@@ -17911,11 +19075,7 @@ var require_build3 = __commonJS({
     var CRITICAL = "critical";
     var EXTN_VALUE = "extnValue";
     var PARSED_VALUE$5 = "parsedValue";
-    var CLEAR_PROPS$10 = [
-      EXTN_ID,
-      CRITICAL,
-      EXTN_VALUE
-    ];
+    var CLEAR_PROPS$_ = [EXTN_ID, CRITICAL, EXTN_VALUE];
     var Extension = class _Extension extends PkiObject {
       get parsedValue() {
         if (this._parsedValue === void 0) {
@@ -17972,7 +19132,7 @@ var require_build3 = __commonJS({
         });
       }
       fromSchema(schema) {
-        pvutils__namespace.clearProps(schema, CLEAR_PROPS$10);
+        pvutils__namespace.clearProps(schema, CLEAR_PROPS$_);
         const asn1 = asn1js__namespace.compareSchema(schema, schema, _Extension.schema({
           names: {
             extnID: EXTN_ID,
@@ -18013,21 +19173,19 @@ var require_build3 = __commonJS({
       }
     };
     Extension.CLASS_NAME = "Extension";
-    var EXTENSIONS$5 = "extensions";
-    var CLEAR_PROPS$$ = [
-      EXTENSIONS$5
-    ];
+    var EXTENSIONS$4 = "extensions";
+    var CLEAR_PROPS$Z = [EXTENSIONS$4];
     var Extensions = class _Extensions extends PkiObject {
       constructor(parameters = {}) {
         super();
-        this.extensions = pvutils__namespace.getParametersValue(parameters, EXTENSIONS$5, _Extensions.defaultValues(EXTENSIONS$5));
+        this.extensions = pvutils__namespace.getParametersValue(parameters, EXTENSIONS$4, _Extensions.defaultValues(EXTENSIONS$4));
         if (parameters.schema) {
           this.fromSchema(parameters.schema);
         }
       }
       static defaultValues(memberName) {
         switch (memberName) {
-          case EXTENSIONS$5:
+          case EXTENSIONS$4:
             return [];
           default:
             return super.defaultValues(memberName);
@@ -18047,10 +19205,10 @@ var require_build3 = __commonJS({
         });
       }
       fromSchema(schema) {
-        pvutils__namespace.clearProps(schema, CLEAR_PROPS$$);
+        pvutils__namespace.clearProps(schema, CLEAR_PROPS$Z);
         const asn1 = asn1js__namespace.compareSchema(schema, schema, _Extensions.schema({
           names: {
-            extensions: EXTENSIONS$5
+            extensions: EXTENSIONS$4
           }
         }));
         AsnError.assertSchema(asn1, this.className);
@@ -18068,19 +19226,15 @@ var require_build3 = __commonJS({
       }
     };
     Extensions.CLASS_NAME = "Extensions";
-    var ISSUER$5 = "issuer";
-    var SERIAL_NUMBER$6 = "serialNumber";
+    var ISSUER$4 = "issuer";
+    var SERIAL_NUMBER$5 = "serialNumber";
     var ISSUER_UID = "issuerUID";
-    var CLEAR_PROPS$_ = [
-      ISSUER$5,
-      SERIAL_NUMBER$6,
-      ISSUER_UID
-    ];
+    var CLEAR_PROPS$Y = [ISSUER$4, SERIAL_NUMBER$5, ISSUER_UID];
     var IssuerSerial = class _IssuerSerial extends PkiObject {
       constructor(parameters = {}) {
         super();
-        this.issuer = pvutils__namespace.getParametersValue(parameters, ISSUER$5, _IssuerSerial.defaultValues(ISSUER$5));
-        this.serialNumber = pvutils__namespace.getParametersValue(parameters, SERIAL_NUMBER$6, _IssuerSerial.defaultValues(SERIAL_NUMBER$6));
+        this.issuer = pvutils__namespace.getParametersValue(parameters, ISSUER$4, _IssuerSerial.defaultValues(ISSUER$4));
+        this.serialNumber = pvutils__namespace.getParametersValue(parameters, SERIAL_NUMBER$5, _IssuerSerial.defaultValues(SERIAL_NUMBER$5));
         if (ISSUER_UID in parameters) {
           this.issuerUID = pvutils__namespace.getParametersValue(parameters, ISSUER_UID, _IssuerSerial.defaultValues(ISSUER_UID));
         }
@@ -18090,9 +19244,9 @@ var require_build3 = __commonJS({
       }
       static defaultValues(memberName) {
         switch (memberName) {
-          case ISSUER$5:
+          case ISSUER$4:
             return new GeneralNames();
-          case SERIAL_NUMBER$6:
+          case SERIAL_NUMBER$5:
             return new asn1js__namespace.Integer();
           case ISSUER_UID:
             return new asn1js__namespace.BitString();
@@ -18115,15 +19269,15 @@ var require_build3 = __commonJS({
         });
       }
       fromSchema(schema) {
-        pvutils__namespace.clearProps(schema, CLEAR_PROPS$_);
+        pvutils__namespace.clearProps(schema, CLEAR_PROPS$Y);
         const asn1 = asn1js__namespace.compareSchema(schema, schema, _IssuerSerial.schema({
           names: {
             issuer: {
               names: {
-                blockName: ISSUER$5
+                blockName: ISSUER$4
               }
             },
-            serialNumber: SERIAL_NUMBER$6,
+            serialNumber: SERIAL_NUMBER$5,
             issuerUID: ISSUER_UID
           }
         }));
@@ -18135,10 +19289,7 @@ var require_build3 = __commonJS({
       }
       toSchema() {
         const result = new asn1js__namespace.Sequence({
-          value: [
-            this.issuer.toSchema(),
-            this.serialNumber
-          ]
+          value: [this.issuer.toSchema(), this.serialNumber]
         });
         if (this.issuerUID) {
           result.valueBlock.value.push(this.issuerUID);
@@ -18157,47 +19308,36 @@ var require_build3 = __commonJS({
       }
     };
     IssuerSerial.CLASS_NAME = "IssuerSerial";
-    var VERSION$h = "version";
+    var VERSION$g = "version";
     var BASE_CERTIFICATE_ID$2 = "baseCertificateID";
     var SUBJECT_NAME = "subjectName";
-    var ISSUER$4 = "issuer";
-    var SIGNATURE$6 = "signature";
-    var SERIAL_NUMBER$5 = "serialNumber";
+    var ISSUER$3 = "issuer";
+    var SIGNATURE$5 = "signature";
+    var SERIAL_NUMBER$4 = "serialNumber";
     var ATTR_CERT_VALIDITY_PERIOD$1 = "attrCertValidityPeriod";
     var ATTRIBUTES$3 = "attributes";
-    var ISSUER_UNIQUE_ID$2 = "issuerUniqueID";
-    var EXTENSIONS$4 = "extensions";
-    var CLEAR_PROPS$Z = [
-      VERSION$h,
-      BASE_CERTIFICATE_ID$2,
-      SUBJECT_NAME,
-      ISSUER$4,
-      SIGNATURE$6,
-      SERIAL_NUMBER$5,
-      ATTR_CERT_VALIDITY_PERIOD$1,
-      ATTRIBUTES$3,
-      ISSUER_UNIQUE_ID$2,
-      EXTENSIONS$4
-    ];
+    var ISSUER_UNIQUE_ID$1 = "issuerUniqueID";
+    var EXTENSIONS$3 = "extensions";
+    var CLEAR_PROPS$X = [VERSION$g, BASE_CERTIFICATE_ID$2, SUBJECT_NAME, ISSUER$3, SIGNATURE$5, SERIAL_NUMBER$4, ATTR_CERT_VALIDITY_PERIOD$1, ATTRIBUTES$3, ISSUER_UNIQUE_ID$1, EXTENSIONS$3];
     var AttributeCertificateInfoV1 = class _AttributeCertificateInfoV1 extends PkiObject {
       constructor(parameters = {}) {
         super();
-        this.version = pvutils__namespace.getParametersValue(parameters, VERSION$h, _AttributeCertificateInfoV1.defaultValues(VERSION$h));
+        this.version = pvutils__namespace.getParametersValue(parameters, VERSION$g, _AttributeCertificateInfoV1.defaultValues(VERSION$g));
         if (BASE_CERTIFICATE_ID$2 in parameters) {
           this.baseCertificateID = pvutils__namespace.getParametersValue(parameters, BASE_CERTIFICATE_ID$2, _AttributeCertificateInfoV1.defaultValues(BASE_CERTIFICATE_ID$2));
         }
         if (SUBJECT_NAME in parameters) {
           this.subjectName = pvutils__namespace.getParametersValue(parameters, SUBJECT_NAME, _AttributeCertificateInfoV1.defaultValues(SUBJECT_NAME));
         }
-        this.issuer = pvutils__namespace.getParametersValue(parameters, ISSUER$4, _AttributeCertificateInfoV1.defaultValues(ISSUER$4));
-        this.signature = pvutils__namespace.getParametersValue(parameters, SIGNATURE$6, _AttributeCertificateInfoV1.defaultValues(SIGNATURE$6));
-        this.serialNumber = pvutils__namespace.getParametersValue(parameters, SERIAL_NUMBER$5, _AttributeCertificateInfoV1.defaultValues(SERIAL_NUMBER$5));
+        this.issuer = pvutils__namespace.getParametersValue(parameters, ISSUER$3, _AttributeCertificateInfoV1.defaultValues(ISSUER$3));
+        this.signature = pvutils__namespace.getParametersValue(parameters, SIGNATURE$5, _AttributeCertificateInfoV1.defaultValues(SIGNATURE$5));
+        this.serialNumber = pvutils__namespace.getParametersValue(parameters, SERIAL_NUMBER$4, _AttributeCertificateInfoV1.defaultValues(SERIAL_NUMBER$4));
         this.attrCertValidityPeriod = pvutils__namespace.getParametersValue(parameters, ATTR_CERT_VALIDITY_PERIOD$1, _AttributeCertificateInfoV1.defaultValues(ATTR_CERT_VALIDITY_PERIOD$1));
         this.attributes = pvutils__namespace.getParametersValue(parameters, ATTRIBUTES$3, _AttributeCertificateInfoV1.defaultValues(ATTRIBUTES$3));
-        if (ISSUER_UNIQUE_ID$2 in parameters)
-          this.issuerUniqueID = pvutils__namespace.getParametersValue(parameters, ISSUER_UNIQUE_ID$2, _AttributeCertificateInfoV1.defaultValues(ISSUER_UNIQUE_ID$2));
-        if (EXTENSIONS$4 in parameters) {
-          this.extensions = pvutils__namespace.getParametersValue(parameters, EXTENSIONS$4, _AttributeCertificateInfoV1.defaultValues(EXTENSIONS$4));
+        if (ISSUER_UNIQUE_ID$1 in parameters)
+          this.issuerUniqueID = pvutils__namespace.getParametersValue(parameters, ISSUER_UNIQUE_ID$1, _AttributeCertificateInfoV1.defaultValues(ISSUER_UNIQUE_ID$1));
+        if (EXTENSIONS$3 in parameters) {
+          this.extensions = pvutils__namespace.getParametersValue(parameters, EXTENSIONS$3, _AttributeCertificateInfoV1.defaultValues(EXTENSIONS$3));
         }
         if (parameters.schema) {
           this.fromSchema(parameters.schema);
@@ -18205,25 +19345,25 @@ var require_build3 = __commonJS({
       }
       static defaultValues(memberName) {
         switch (memberName) {
-          case VERSION$h:
+          case VERSION$g:
             return 0;
           case BASE_CERTIFICATE_ID$2:
             return new IssuerSerial();
           case SUBJECT_NAME:
             return new GeneralNames();
-          case ISSUER$4:
+          case ISSUER$3:
             return new GeneralNames();
-          case SIGNATURE$6:
+          case SIGNATURE$5:
             return new AlgorithmIdentifier2();
-          case SERIAL_NUMBER$5:
+          case SERIAL_NUMBER$4:
             return new asn1js__namespace.Integer();
           case ATTR_CERT_VALIDITY_PERIOD$1:
             return new AttCertValidityPeriod();
           case ATTRIBUTES$3:
             return [];
-          case ISSUER_UNIQUE_ID$2:
+          case ISSUER_UNIQUE_ID$1:
             return new asn1js__namespace.BitString();
-          case EXTENSIONS$4:
+          case EXTENSIONS$3:
             return new Extensions();
           default:
             return super.defaultValues(memberName);
@@ -18280,29 +19420,29 @@ var require_build3 = __commonJS({
         });
       }
       fromSchema(schema) {
-        pvutils__namespace.clearProps(schema, CLEAR_PROPS$Z);
+        pvutils__namespace.clearProps(schema, CLEAR_PROPS$X);
         const asn1 = asn1js__namespace.compareSchema(schema, schema, _AttributeCertificateInfoV1.schema({
           names: {
-            version: VERSION$h,
+            version: VERSION$g,
             baseCertificateID: BASE_CERTIFICATE_ID$2,
             subjectName: SUBJECT_NAME,
-            issuer: ISSUER$4,
+            issuer: ISSUER$3,
             signature: {
               names: {
-                blockName: SIGNATURE$6
+                blockName: SIGNATURE$5
               }
             },
-            serialNumber: SERIAL_NUMBER$5,
+            serialNumber: SERIAL_NUMBER$4,
             attrCertValidityPeriod: {
               names: {
                 blockName: ATTR_CERT_VALIDITY_PERIOD$1
               }
             },
             attributes: ATTRIBUTES$3,
-            issuerUniqueID: ISSUER_UNIQUE_ID$2,
+            issuerUniqueID: ISSUER_UNIQUE_ID$1,
             extensions: {
               names: {
-                blockName: EXTENSIONS$4
+                blockName: EXTENSIONS$3
               }
             }
           }
@@ -18326,12 +19466,14 @@ var require_build3 = __commonJS({
         this.issuer = asn1.result.issuer;
         this.signature = new AlgorithmIdentifier2({ schema: asn1.result.signature });
         this.serialNumber = asn1.result.serialNumber;
-        this.attrCertValidityPeriod = new AttCertValidityPeriod({ schema: asn1.result.attrCertValidityPeriod });
+        this.attrCertValidityPeriod = new AttCertValidityPeriod({
+          schema: asn1.result.attrCertValidityPeriod
+        });
         this.attributes = Array.from(asn1.result.attributes.valueBlock.value, (element) => new Attribute({ schema: element }));
-        if (ISSUER_UNIQUE_ID$2 in asn1.result) {
+        if (ISSUER_UNIQUE_ID$1 in asn1.result) {
           this.issuerUniqueID = asn1.result.issuerUniqueID;
         }
-        if (EXTENSIONS$4 in asn1.result) {
+        if (EXTENSIONS$3 in asn1.result) {
           this.extensions = new Extensions({ schema: asn1.result.extensions });
         }
       }
@@ -18398,19 +19540,15 @@ var require_build3 = __commonJS({
     };
     AttributeCertificateInfoV1.CLASS_NAME = "AttributeCertificateInfoV1";
     var ACINFO$1 = "acinfo";
-    var SIGNATURE_ALGORITHM$7 = "signatureAlgorithm";
-    var SIGNATURE_VALUE$4 = "signatureValue";
-    var CLEAR_PROPS$Y = [
-      ACINFO$1,
-      SIGNATURE_VALUE$4,
-      SIGNATURE_ALGORITHM$7
-    ];
+    var SIGNATURE_ALGORITHM$6 = "signatureAlgorithm";
+    var SIGNATURE_VALUE$3 = "signatureValue";
+    var CLEAR_PROPS$W = [ACINFO$1, SIGNATURE_VALUE$3, SIGNATURE_ALGORITHM$6];
     var AttributeCertificateV1 = class _AttributeCertificateV1 extends PkiObject {
       constructor(parameters = {}) {
         super();
         this.acinfo = pvutils__namespace.getParametersValue(parameters, ACINFO$1, _AttributeCertificateV1.defaultValues(ACINFO$1));
-        this.signatureAlgorithm = pvutils__namespace.getParametersValue(parameters, SIGNATURE_ALGORITHM$7, _AttributeCertificateV1.defaultValues(SIGNATURE_ALGORITHM$7));
-        this.signatureValue = pvutils__namespace.getParametersValue(parameters, SIGNATURE_VALUE$4, _AttributeCertificateV1.defaultValues(SIGNATURE_VALUE$4));
+        this.signatureAlgorithm = pvutils__namespace.getParametersValue(parameters, SIGNATURE_ALGORITHM$6, _AttributeCertificateV1.defaultValues(SIGNATURE_ALGORITHM$6));
+        this.signatureValue = pvutils__namespace.getParametersValue(parameters, SIGNATURE_VALUE$3, _AttributeCertificateV1.defaultValues(SIGNATURE_VALUE$3));
         if (parameters.schema) {
           this.fromSchema(parameters.schema);
         }
@@ -18419,9 +19557,9 @@ var require_build3 = __commonJS({
         switch (memberName) {
           case ACINFO$1:
             return new AttributeCertificateInfoV1();
-          case SIGNATURE_ALGORITHM$7:
+          case SIGNATURE_ALGORITHM$6:
             return new AlgorithmIdentifier2();
-          case SIGNATURE_VALUE$4:
+          case SIGNATURE_VALUE$3:
             return new asn1js__namespace.BitString();
           default:
             return super.defaultValues(memberName);
@@ -18431,15 +19569,11 @@ var require_build3 = __commonJS({
         const names = pvutils__namespace.getParametersValue(parameters, "names", {});
         return new asn1js__namespace.Sequence({
           name: names.blockName || EMPTY_STRING,
-          value: [
-            AttributeCertificateInfoV1.schema(names.acinfo || {}),
-            AlgorithmIdentifier2.schema(names.signatureAlgorithm || {}),
-            new asn1js__namespace.BitString({ name: names.signatureValue || EMPTY_STRING })
-          ]
+          value: [AttributeCertificateInfoV1.schema(names.acinfo || {}), AlgorithmIdentifier2.schema(names.signatureAlgorithm || {}), new asn1js__namespace.BitString({ name: names.signatureValue || EMPTY_STRING })]
         });
       }
       fromSchema(schema) {
-        pvutils__namespace.clearProps(schema, CLEAR_PROPS$Y);
+        pvutils__namespace.clearProps(schema, CLEAR_PROPS$W);
         const asn1 = asn1js__namespace.compareSchema(schema, schema, _AttributeCertificateV1.schema({
           names: {
             acinfo: {
@@ -18449,10 +19583,10 @@ var require_build3 = __commonJS({
             },
             signatureAlgorithm: {
               names: {
-                blockName: SIGNATURE_ALGORITHM$7
+                blockName: SIGNATURE_ALGORITHM$6
               }
             },
-            signatureValue: SIGNATURE_VALUE$4
+            signatureValue: SIGNATURE_VALUE$3
           }
         }));
         AsnError.assertSchema(asn1, this.className);
@@ -18462,11 +19596,7 @@ var require_build3 = __commonJS({
       }
       toSchema() {
         return new asn1js__namespace.Sequence({
-          value: [
-            this.acinfo.toSchema(),
-            this.signatureAlgorithm.toSchema(),
-            this.signatureValue
-          ]
+          value: [this.acinfo.toSchema(), this.signatureAlgorithm.toSchema(), this.signatureValue]
         });
       }
       toJSON() {
@@ -18482,12 +19612,7 @@ var require_build3 = __commonJS({
     var OTHER_OBJECT_TYPE_ID = "otherObjectTypeID";
     var DIGEST_ALGORITHM$2 = "digestAlgorithm";
     var OBJECT_DIGEST = "objectDigest";
-    var CLEAR_PROPS$X = [
-      DIGESTED_OBJECT_TYPE,
-      OTHER_OBJECT_TYPE_ID,
-      DIGEST_ALGORITHM$2,
-      OBJECT_DIGEST
-    ];
+    var CLEAR_PROPS$V = [DIGESTED_OBJECT_TYPE, OTHER_OBJECT_TYPE_ID, DIGEST_ALGORITHM$2, OBJECT_DIGEST];
     var ObjectDigestInfo = class _ObjectDigestInfo extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -18531,7 +19656,7 @@ var require_build3 = __commonJS({
         });
       }
       fromSchema(schema) {
-        pvutils__namespace.clearProps(schema, CLEAR_PROPS$X);
+        pvutils__namespace.clearProps(schema, CLEAR_PROPS$V);
         const asn1 = asn1js__namespace.compareSchema(schema, schema, _ObjectDigestInfo.schema({
           names: {
             digestedObjectType: DIGESTED_OBJECT_TYPE,
@@ -18579,11 +19704,7 @@ var require_build3 = __commonJS({
     var ISSUER_NAME = "issuerName";
     var BASE_CERTIFICATE_ID$1 = "baseCertificateID";
     var OBJECT_DIGEST_INFO$1 = "objectDigestInfo";
-    var CLEAR_PROPS$W = [
-      ISSUER_NAME,
-      BASE_CERTIFICATE_ID$1,
-      OBJECT_DIGEST_INFO$1
-    ];
+    var CLEAR_PROPS$U = [ISSUER_NAME, BASE_CERTIFICATE_ID$1, OBJECT_DIGEST_INFO$1];
     var V2Form = class _V2Form extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -18644,7 +19765,7 @@ var require_build3 = __commonJS({
         });
       }
       fromSchema(schema) {
-        pvutils__namespace.clearProps(schema, CLEAR_PROPS$W);
+        pvutils__namespace.clearProps(schema, CLEAR_PROPS$U);
         const asn1 = asn1js__namespace.compareSchema(schema, schema, _V2Form.schema({
           names: {
             issuerName: ISSUER_NAME,
@@ -18712,11 +19833,7 @@ var require_build3 = __commonJS({
     var BASE_CERTIFICATE_ID = "baseCertificateID";
     var ENTITY_NAME = "entityName";
     var OBJECT_DIGEST_INFO = "objectDigestInfo";
-    var CLEAR_PROPS$V = [
-      BASE_CERTIFICATE_ID,
-      ENTITY_NAME,
-      OBJECT_DIGEST_INFO
-    ];
+    var CLEAR_PROPS$T = [BASE_CERTIFICATE_ID, ENTITY_NAME, OBJECT_DIGEST_INFO];
     var Holder = class _Holder extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -18781,7 +19898,7 @@ var require_build3 = __commonJS({
         });
       }
       fromSchema(schema) {
-        pvutils__namespace.clearProps(schema, CLEAR_PROPS$V);
+        pvutils__namespace.clearProps(schema, CLEAR_PROPS$T);
         const asn1 = asn1js__namespace.compareSchema(schema, schema, _Holder.schema({
           names: {
             baseCertificateID: BASE_CERTIFICATE_ID,
@@ -18858,41 +19975,31 @@ var require_build3 = __commonJS({
       }
     };
     Holder.CLASS_NAME = "Holder";
-    var VERSION$g = "version";
+    var VERSION$f = "version";
     var HOLDER = "holder";
-    var ISSUER$3 = "issuer";
-    var SIGNATURE$5 = "signature";
-    var SERIAL_NUMBER$4 = "serialNumber";
+    var ISSUER$2 = "issuer";
+    var SIGNATURE$4 = "signature";
+    var SERIAL_NUMBER$3 = "serialNumber";
     var ATTR_CERT_VALIDITY_PERIOD = "attrCertValidityPeriod";
     var ATTRIBUTES$2 = "attributes";
-    var ISSUER_UNIQUE_ID$1 = "issuerUniqueID";
-    var EXTENSIONS$3 = "extensions";
-    var CLEAR_PROPS$U = [
-      VERSION$g,
-      HOLDER,
-      ISSUER$3,
-      SIGNATURE$5,
-      SERIAL_NUMBER$4,
-      ATTR_CERT_VALIDITY_PERIOD,
-      ATTRIBUTES$2,
-      ISSUER_UNIQUE_ID$1,
-      EXTENSIONS$3
-    ];
+    var ISSUER_UNIQUE_ID = "issuerUniqueID";
+    var EXTENSIONS$2 = "extensions";
+    var CLEAR_PROPS$S = [VERSION$f, HOLDER, ISSUER$2, SIGNATURE$4, SERIAL_NUMBER$3, ATTR_CERT_VALIDITY_PERIOD, ATTRIBUTES$2, ISSUER_UNIQUE_ID, EXTENSIONS$2];
     var AttributeCertificateInfoV2 = class _AttributeCertificateInfoV2 extends PkiObject {
       constructor(parameters = {}) {
         super();
-        this.version = pvutils__namespace.getParametersValue(parameters, VERSION$g, _AttributeCertificateInfoV2.defaultValues(VERSION$g));
+        this.version = pvutils__namespace.getParametersValue(parameters, VERSION$f, _AttributeCertificateInfoV2.defaultValues(VERSION$f));
         this.holder = pvutils__namespace.getParametersValue(parameters, HOLDER, _AttributeCertificateInfoV2.defaultValues(HOLDER));
-        this.issuer = pvutils__namespace.getParametersValue(parameters, ISSUER$3, _AttributeCertificateInfoV2.defaultValues(ISSUER$3));
-        this.signature = pvutils__namespace.getParametersValue(parameters, SIGNATURE$5, _AttributeCertificateInfoV2.defaultValues(SIGNATURE$5));
-        this.serialNumber = pvutils__namespace.getParametersValue(parameters, SERIAL_NUMBER$4, _AttributeCertificateInfoV2.defaultValues(SERIAL_NUMBER$4));
+        this.issuer = pvutils__namespace.getParametersValue(parameters, ISSUER$2, _AttributeCertificateInfoV2.defaultValues(ISSUER$2));
+        this.signature = pvutils__namespace.getParametersValue(parameters, SIGNATURE$4, _AttributeCertificateInfoV2.defaultValues(SIGNATURE$4));
+        this.serialNumber = pvutils__namespace.getParametersValue(parameters, SERIAL_NUMBER$3, _AttributeCertificateInfoV2.defaultValues(SERIAL_NUMBER$3));
         this.attrCertValidityPeriod = pvutils__namespace.getParametersValue(parameters, ATTR_CERT_VALIDITY_PERIOD, _AttributeCertificateInfoV2.defaultValues(ATTR_CERT_VALIDITY_PERIOD));
         this.attributes = pvutils__namespace.getParametersValue(parameters, ATTRIBUTES$2, _AttributeCertificateInfoV2.defaultValues(ATTRIBUTES$2));
-        if (ISSUER_UNIQUE_ID$1 in parameters) {
-          this.issuerUniqueID = pvutils__namespace.getParametersValue(parameters, ISSUER_UNIQUE_ID$1, _AttributeCertificateInfoV2.defaultValues(ISSUER_UNIQUE_ID$1));
+        if (ISSUER_UNIQUE_ID in parameters) {
+          this.issuerUniqueID = pvutils__namespace.getParametersValue(parameters, ISSUER_UNIQUE_ID, _AttributeCertificateInfoV2.defaultValues(ISSUER_UNIQUE_ID));
         }
-        if (EXTENSIONS$3 in parameters) {
-          this.extensions = pvutils__namespace.getParametersValue(parameters, EXTENSIONS$3, _AttributeCertificateInfoV2.defaultValues(EXTENSIONS$3));
+        if (EXTENSIONS$2 in parameters) {
+          this.extensions = pvutils__namespace.getParametersValue(parameters, EXTENSIONS$2, _AttributeCertificateInfoV2.defaultValues(EXTENSIONS$2));
         }
         if (parameters.schema) {
           this.fromSchema(parameters.schema);
@@ -18900,23 +20007,23 @@ var require_build3 = __commonJS({
       }
       static defaultValues(memberName) {
         switch (memberName) {
-          case VERSION$g:
+          case VERSION$f:
             return 1;
           case HOLDER:
             return new Holder();
-          case ISSUER$3:
+          case ISSUER$2:
             return {};
-          case SIGNATURE$5:
+          case SIGNATURE$4:
             return new AlgorithmIdentifier2();
-          case SERIAL_NUMBER$4:
+          case SERIAL_NUMBER$3:
             return new asn1js__namespace.Integer();
           case ATTR_CERT_VALIDITY_PERIOD:
             return new AttCertValidityPeriod();
           case ATTRIBUTES$2:
             return [];
-          case ISSUER_UNIQUE_ID$1:
+          case ISSUER_UNIQUE_ID:
             return new asn1js__namespace.BitString();
-          case EXTENSIONS$3:
+          case EXTENSIONS$2:
             return new Extensions();
           default:
             return super.defaultValues(memberName);
@@ -18966,32 +20073,32 @@ var require_build3 = __commonJS({
         });
       }
       fromSchema(schema) {
-        pvutils__namespace.clearProps(schema, CLEAR_PROPS$U);
+        pvutils__namespace.clearProps(schema, CLEAR_PROPS$S);
         const asn1 = asn1js__namespace.compareSchema(schema, schema, _AttributeCertificateInfoV2.schema({
           names: {
-            version: VERSION$g,
+            version: VERSION$f,
             holder: {
               names: {
                 blockName: HOLDER
               }
             },
-            issuer: ISSUER$3,
+            issuer: ISSUER$2,
             signature: {
               names: {
-                blockName: SIGNATURE$5
+                blockName: SIGNATURE$4
               }
             },
-            serialNumber: SERIAL_NUMBER$4,
+            serialNumber: SERIAL_NUMBER$3,
             attrCertValidityPeriod: {
               names: {
                 blockName: ATTR_CERT_VALIDITY_PERIOD
               }
             },
             attributes: ATTRIBUTES$2,
-            issuerUniqueID: ISSUER_UNIQUE_ID$1,
+            issuerUniqueID: ISSUER_UNIQUE_ID,
             extensions: {
               names: {
-                blockName: EXTENSIONS$3
+                blockName: EXTENSIONS$2
               }
             }
           }
@@ -19013,12 +20120,14 @@ var require_build3 = __commonJS({
         }
         this.signature = new AlgorithmIdentifier2({ schema: asn1.result.signature });
         this.serialNumber = asn1.result.serialNumber;
-        this.attrCertValidityPeriod = new AttCertValidityPeriod({ schema: asn1.result.attrCertValidityPeriod });
+        this.attrCertValidityPeriod = new AttCertValidityPeriod({
+          schema: asn1.result.attrCertValidityPeriod
+        });
         this.attributes = Array.from(asn1.result.attributes.valueBlock.value, (element) => new Attribute({ schema: element }));
-        if (ISSUER_UNIQUE_ID$1 in asn1.result) {
+        if (ISSUER_UNIQUE_ID in asn1.result) {
           this.issuerUniqueID = asn1.result.issuerUniqueID;
         }
-        if (EXTENSIONS$3 in asn1.result) {
+        if (EXTENSIONS$2 in asn1.result) {
           this.extensions = new Extensions({ schema: asn1.result.extensions });
         }
       }
@@ -19071,19 +20180,15 @@ var require_build3 = __commonJS({
     };
     AttributeCertificateInfoV2.CLASS_NAME = "AttributeCertificateInfoV2";
     var ACINFO = "acinfo";
-    var SIGNATURE_ALGORITHM$6 = "signatureAlgorithm";
-    var SIGNATURE_VALUE$3 = "signatureValue";
-    var CLEAR_PROPS$T = [
-      ACINFO,
-      SIGNATURE_ALGORITHM$6,
-      SIGNATURE_VALUE$3
-    ];
+    var SIGNATURE_ALGORITHM$5 = "signatureAlgorithm";
+    var SIGNATURE_VALUE$2 = "signatureValue";
+    var CLEAR_PROPS$R = [ACINFO, SIGNATURE_ALGORITHM$5, SIGNATURE_VALUE$2];
     var AttributeCertificateV2 = class _AttributeCertificateV2 extends PkiObject {
       constructor(parameters = {}) {
         super();
         this.acinfo = pvutils__namespace.getParametersValue(parameters, ACINFO, _AttributeCertificateV2.defaultValues(ACINFO));
-        this.signatureAlgorithm = pvutils__namespace.getParametersValue(parameters, SIGNATURE_ALGORITHM$6, _AttributeCertificateV2.defaultValues(SIGNATURE_ALGORITHM$6));
-        this.signatureValue = pvutils__namespace.getParametersValue(parameters, SIGNATURE_VALUE$3, _AttributeCertificateV2.defaultValues(SIGNATURE_VALUE$3));
+        this.signatureAlgorithm = pvutils__namespace.getParametersValue(parameters, SIGNATURE_ALGORITHM$5, _AttributeCertificateV2.defaultValues(SIGNATURE_ALGORITHM$5));
+        this.signatureValue = pvutils__namespace.getParametersValue(parameters, SIGNATURE_VALUE$2, _AttributeCertificateV2.defaultValues(SIGNATURE_VALUE$2));
         if (parameters.schema) {
           this.fromSchema(parameters.schema);
         }
@@ -19092,9 +20197,9 @@ var require_build3 = __commonJS({
         switch (memberName) {
           case ACINFO:
             return new AttributeCertificateInfoV2();
-          case SIGNATURE_ALGORITHM$6:
+          case SIGNATURE_ALGORITHM$5:
             return new AlgorithmIdentifier2();
-          case SIGNATURE_VALUE$3:
+          case SIGNATURE_VALUE$2:
             return new asn1js__namespace.BitString();
           default:
             return super.defaultValues(memberName);
@@ -19104,15 +20209,11 @@ var require_build3 = __commonJS({
         const names = pvutils__namespace.getParametersValue(parameters, "names", {});
         return new asn1js__namespace.Sequence({
           name: names.blockName || EMPTY_STRING,
-          value: [
-            AttributeCertificateInfoV2.schema(names.acinfo || {}),
-            AlgorithmIdentifier2.schema(names.signatureAlgorithm || {}),
-            new asn1js__namespace.BitString({ name: names.signatureValue || EMPTY_STRING })
-          ]
+          value: [AttributeCertificateInfoV2.schema(names.acinfo || {}), AlgorithmIdentifier2.schema(names.signatureAlgorithm || {}), new asn1js__namespace.BitString({ name: names.signatureValue || EMPTY_STRING })]
         });
       }
       fromSchema(schema) {
-        pvutils__namespace.clearProps(schema, CLEAR_PROPS$T);
+        pvutils__namespace.clearProps(schema, CLEAR_PROPS$R);
         const asn1 = asn1js__namespace.compareSchema(schema, schema, _AttributeCertificateV2.schema({
           names: {
             acinfo: {
@@ -19122,10 +20223,10 @@ var require_build3 = __commonJS({
             },
             signatureAlgorithm: {
               names: {
-                blockName: SIGNATURE_ALGORITHM$6
+                blockName: SIGNATURE_ALGORITHM$5
               }
             },
-            signatureValue: SIGNATURE_VALUE$3
+            signatureValue: SIGNATURE_VALUE$2
           }
         }));
         AsnError.assertSchema(asn1, this.className);
@@ -19135,11 +20236,7 @@ var require_build3 = __commonJS({
       }
       toSchema() {
         return new asn1js__namespace.Sequence({
-          value: [
-            this.acinfo.toSchema(),
-            this.signatureAlgorithm.toSchema(),
-            this.signatureValue
-          ]
+          value: [this.acinfo.toSchema(), this.signatureAlgorithm.toSchema(), this.signatureValue]
         });
       }
       toJSON() {
@@ -19153,7 +20250,7 @@ var require_build3 = __commonJS({
     AttributeCertificateV2.CLASS_NAME = "AttributeCertificateV2";
     var CONTENT_TYPE = "contentType";
     var CONTENT = "content";
-    var CLEAR_PROPS$S = [CONTENT_TYPE, CONTENT];
+    var CLEAR_PROPS$Q = [CONTENT_TYPE, CONTENT];
     var ContentInfo = class _ContentInfo extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -19204,7 +20301,7 @@ var require_build3 = __commonJS({
         });
       }
       fromSchema(schema) {
-        pvutils__namespace.clearProps(schema, CLEAR_PROPS$S);
+        pvutils__namespace.clearProps(schema, CLEAR_PROPS$Q);
         const asn1 = asn1js__namespace.compareSchema(schema, schema, _ContentInfo.schema());
         AsnError.assertSchema(asn1, this.className);
         this.contentType = asn1.result.contentType.valueBlock.toString();
@@ -19239,491 +20336,10 @@ var require_build3 = __commonJS({
     ContentInfo.SIGNED_DATA = id_ContentType_SignedData;
     ContentInfo.ENVELOPED_DATA = id_ContentType_EnvelopedData;
     ContentInfo.ENCRYPTED_DATA = id_ContentType_EncryptedData;
-    var TYPE$1 = "type";
-    var VALUE$4 = "value";
-    var UTC_TIME_NAME = "utcTimeName";
-    var GENERAL_TIME_NAME = "generalTimeName";
-    var CLEAR_PROPS$R = [UTC_TIME_NAME, GENERAL_TIME_NAME];
-    exports.TimeType = void 0;
-    (function(TimeType) {
-      TimeType[TimeType["UTCTime"] = 0] = "UTCTime";
-      TimeType[TimeType["GeneralizedTime"] = 1] = "GeneralizedTime";
-      TimeType[TimeType["empty"] = 2] = "empty";
-    })(exports.TimeType || (exports.TimeType = {}));
-    var Time = class _Time extends PkiObject {
-      constructor(parameters = {}) {
-        super();
-        this.type = pvutils__namespace.getParametersValue(parameters, TYPE$1, _Time.defaultValues(TYPE$1));
-        this.value = pvutils__namespace.getParametersValue(parameters, VALUE$4, _Time.defaultValues(VALUE$4));
-        if (parameters.schema) {
-          this.fromSchema(parameters.schema);
-        }
-      }
-      static defaultValues(memberName) {
-        switch (memberName) {
-          case TYPE$1:
-            return 0;
-          case VALUE$4:
-            return new Date(0, 0, 0);
-          default:
-            return super.defaultValues(memberName);
-        }
-      }
-      static schema(parameters = {}, optional = false) {
-        const names = pvutils__namespace.getParametersValue(parameters, "names", {});
-        return new asn1js__namespace.Choice({
-          optional,
-          value: [
-            new asn1js__namespace.UTCTime({ name: names.utcTimeName || EMPTY_STRING }),
-            new asn1js__namespace.GeneralizedTime({ name: names.generalTimeName || EMPTY_STRING })
-          ]
-        });
-      }
-      fromSchema(schema) {
-        pvutils__namespace.clearProps(schema, CLEAR_PROPS$R);
-        const asn1 = asn1js__namespace.compareSchema(schema, schema, _Time.schema({
-          names: {
-            utcTimeName: UTC_TIME_NAME,
-            generalTimeName: GENERAL_TIME_NAME
-          }
-        }));
-        AsnError.assertSchema(asn1, this.className);
-        if (UTC_TIME_NAME in asn1.result) {
-          this.type = 0;
-          this.value = asn1.result.utcTimeName.toDate();
-        }
-        if (GENERAL_TIME_NAME in asn1.result) {
-          this.type = 1;
-          this.value = asn1.result.generalTimeName.toDate();
-        }
-      }
-      toSchema() {
-        if (this.type === 0) {
-          return new asn1js__namespace.UTCTime({ valueDate: this.value });
-        } else if (this.type === 1) {
-          return new asn1js__namespace.GeneralizedTime({ valueDate: this.value });
-        }
-        return {};
-      }
-      toJSON() {
-        return {
-          type: this.type,
-          value: this.value
-        };
-      }
-    };
-    Time.CLASS_NAME = "Time";
-    var TBS$4 = "tbs";
-    var VERSION$f = "version";
-    var SERIAL_NUMBER$3 = "serialNumber";
-    var SIGNATURE$4 = "signature";
-    var ISSUER$2 = "issuer";
-    var NOT_BEFORE = "notBefore";
-    var NOT_AFTER = "notAfter";
-    var SUBJECT$1 = "subject";
-    var SUBJECT_PUBLIC_KEY_INFO = "subjectPublicKeyInfo";
-    var ISSUER_UNIQUE_ID = "issuerUniqueID";
-    var SUBJECT_UNIQUE_ID = "subjectUniqueID";
-    var EXTENSIONS$2 = "extensions";
-    var SIGNATURE_ALGORITHM$5 = "signatureAlgorithm";
-    var SIGNATURE_VALUE$2 = "signatureValue";
-    var TBS_CERTIFICATE = "tbsCertificate";
-    var TBS_CERTIFICATE_VERSION = `${TBS_CERTIFICATE}.${VERSION$f}`;
-    var TBS_CERTIFICATE_SERIAL_NUMBER = `${TBS_CERTIFICATE}.${SERIAL_NUMBER$3}`;
-    var TBS_CERTIFICATE_SIGNATURE = `${TBS_CERTIFICATE}.${SIGNATURE$4}`;
-    var TBS_CERTIFICATE_ISSUER = `${TBS_CERTIFICATE}.${ISSUER$2}`;
-    var TBS_CERTIFICATE_NOT_BEFORE = `${TBS_CERTIFICATE}.${NOT_BEFORE}`;
-    var TBS_CERTIFICATE_NOT_AFTER = `${TBS_CERTIFICATE}.${NOT_AFTER}`;
-    var TBS_CERTIFICATE_SUBJECT = `${TBS_CERTIFICATE}.${SUBJECT$1}`;
-    var TBS_CERTIFICATE_SUBJECT_PUBLIC_KEY = `${TBS_CERTIFICATE}.${SUBJECT_PUBLIC_KEY_INFO}`;
-    var TBS_CERTIFICATE_ISSUER_UNIQUE_ID = `${TBS_CERTIFICATE}.${ISSUER_UNIQUE_ID}`;
-    var TBS_CERTIFICATE_SUBJECT_UNIQUE_ID = `${TBS_CERTIFICATE}.${SUBJECT_UNIQUE_ID}`;
-    var TBS_CERTIFICATE_EXTENSIONS = `${TBS_CERTIFICATE}.${EXTENSIONS$2}`;
-    var CLEAR_PROPS$Q = [
-      TBS_CERTIFICATE,
-      TBS_CERTIFICATE_VERSION,
-      TBS_CERTIFICATE_SERIAL_NUMBER,
-      TBS_CERTIFICATE_SIGNATURE,
-      TBS_CERTIFICATE_ISSUER,
-      TBS_CERTIFICATE_NOT_BEFORE,
-      TBS_CERTIFICATE_NOT_AFTER,
-      TBS_CERTIFICATE_SUBJECT,
-      TBS_CERTIFICATE_SUBJECT_PUBLIC_KEY,
-      TBS_CERTIFICATE_ISSUER_UNIQUE_ID,
-      TBS_CERTIFICATE_SUBJECT_UNIQUE_ID,
-      TBS_CERTIFICATE_EXTENSIONS,
-      SIGNATURE_ALGORITHM$5,
-      SIGNATURE_VALUE$2
-    ];
-    function tbsCertificate(parameters = {}) {
-      const names = pvutils__namespace.getParametersValue(parameters, "names", {});
-      return new asn1js__namespace.Sequence({
-        name: names.blockName || TBS_CERTIFICATE,
-        value: [
-          new asn1js__namespace.Constructed({
-            optional: true,
-            idBlock: {
-              tagClass: 3,
-              tagNumber: 0
-            },
-            value: [
-              new asn1js__namespace.Integer({ name: names.tbsCertificateVersion || TBS_CERTIFICATE_VERSION })
-            ]
-          }),
-          new asn1js__namespace.Integer({ name: names.tbsCertificateSerialNumber || TBS_CERTIFICATE_SERIAL_NUMBER }),
-          AlgorithmIdentifier2.schema(names.signature || {
-            names: {
-              blockName: TBS_CERTIFICATE_SIGNATURE
-            }
-          }),
-          RelativeDistinguishedNames.schema(names.issuer || {
-            names: {
-              blockName: TBS_CERTIFICATE_ISSUER
-            }
-          }),
-          new asn1js__namespace.Sequence({
-            name: names.tbsCertificateValidity || "tbsCertificate.validity",
-            value: [
-              Time.schema(names.notBefore || {
-                names: {
-                  utcTimeName: TBS_CERTIFICATE_NOT_BEFORE,
-                  generalTimeName: TBS_CERTIFICATE_NOT_BEFORE
-                }
-              }),
-              Time.schema(names.notAfter || {
-                names: {
-                  utcTimeName: TBS_CERTIFICATE_NOT_AFTER,
-                  generalTimeName: TBS_CERTIFICATE_NOT_AFTER
-                }
-              })
-            ]
-          }),
-          RelativeDistinguishedNames.schema(names.subject || {
-            names: {
-              blockName: TBS_CERTIFICATE_SUBJECT
-            }
-          }),
-          PublicKeyInfo.schema(names.subjectPublicKeyInfo || {
-            names: {
-              blockName: TBS_CERTIFICATE_SUBJECT_PUBLIC_KEY
-            }
-          }),
-          new asn1js__namespace.Primitive({
-            name: names.tbsCertificateIssuerUniqueID || TBS_CERTIFICATE_ISSUER_UNIQUE_ID,
-            optional: true,
-            idBlock: {
-              tagClass: 3,
-              tagNumber: 1
-            }
-          }),
-          new asn1js__namespace.Primitive({
-            name: names.tbsCertificateSubjectUniqueID || TBS_CERTIFICATE_SUBJECT_UNIQUE_ID,
-            optional: true,
-            idBlock: {
-              tagClass: 3,
-              tagNumber: 2
-            }
-          }),
-          new asn1js__namespace.Constructed({
-            optional: true,
-            idBlock: {
-              tagClass: 3,
-              tagNumber: 3
-            },
-            value: [Extensions.schema(names.extensions || {
-              names: {
-                blockName: TBS_CERTIFICATE_EXTENSIONS
-              }
-            })]
-          })
-        ]
-      });
-    }
-    var Certificate2 = class _Certificate extends PkiObject {
-      get tbs() {
-        return pvtsutils__namespace.BufferSourceConverter.toArrayBuffer(this.tbsView);
-      }
-      set tbs(value) {
-        this.tbsView = new Uint8Array(value);
-      }
-      constructor(parameters = {}) {
-        super();
-        this.tbsView = new Uint8Array(pvutils__namespace.getParametersValue(parameters, TBS$4, _Certificate.defaultValues(TBS$4)));
-        this.version = pvutils__namespace.getParametersValue(parameters, VERSION$f, _Certificate.defaultValues(VERSION$f));
-        this.serialNumber = pvutils__namespace.getParametersValue(parameters, SERIAL_NUMBER$3, _Certificate.defaultValues(SERIAL_NUMBER$3));
-        this.signature = pvutils__namespace.getParametersValue(parameters, SIGNATURE$4, _Certificate.defaultValues(SIGNATURE$4));
-        this.issuer = pvutils__namespace.getParametersValue(parameters, ISSUER$2, _Certificate.defaultValues(ISSUER$2));
-        this.notBefore = pvutils__namespace.getParametersValue(parameters, NOT_BEFORE, _Certificate.defaultValues(NOT_BEFORE));
-        this.notAfter = pvutils__namespace.getParametersValue(parameters, NOT_AFTER, _Certificate.defaultValues(NOT_AFTER));
-        this.subject = pvutils__namespace.getParametersValue(parameters, SUBJECT$1, _Certificate.defaultValues(SUBJECT$1));
-        this.subjectPublicKeyInfo = pvutils__namespace.getParametersValue(parameters, SUBJECT_PUBLIC_KEY_INFO, _Certificate.defaultValues(SUBJECT_PUBLIC_KEY_INFO));
-        if (ISSUER_UNIQUE_ID in parameters) {
-          this.issuerUniqueID = pvutils__namespace.getParametersValue(parameters, ISSUER_UNIQUE_ID, _Certificate.defaultValues(ISSUER_UNIQUE_ID));
-        }
-        if (SUBJECT_UNIQUE_ID in parameters) {
-          this.subjectUniqueID = pvutils__namespace.getParametersValue(parameters, SUBJECT_UNIQUE_ID, _Certificate.defaultValues(SUBJECT_UNIQUE_ID));
-        }
-        if (EXTENSIONS$2 in parameters) {
-          this.extensions = pvutils__namespace.getParametersValue(parameters, EXTENSIONS$2, _Certificate.defaultValues(EXTENSIONS$2));
-        }
-        this.signatureAlgorithm = pvutils__namespace.getParametersValue(parameters, SIGNATURE_ALGORITHM$5, _Certificate.defaultValues(SIGNATURE_ALGORITHM$5));
-        this.signatureValue = pvutils__namespace.getParametersValue(parameters, SIGNATURE_VALUE$2, _Certificate.defaultValues(SIGNATURE_VALUE$2));
-        if (parameters.schema) {
-          this.fromSchema(parameters.schema);
-        }
-      }
-      static defaultValues(memberName) {
-        switch (memberName) {
-          case TBS$4:
-            return EMPTY_BUFFER;
-          case VERSION$f:
-            return 0;
-          case SERIAL_NUMBER$3:
-            return new asn1js__namespace.Integer();
-          case SIGNATURE$4:
-            return new AlgorithmIdentifier2();
-          case ISSUER$2:
-            return new RelativeDistinguishedNames();
-          case NOT_BEFORE:
-            return new Time();
-          case NOT_AFTER:
-            return new Time();
-          case SUBJECT$1:
-            return new RelativeDistinguishedNames();
-          case SUBJECT_PUBLIC_KEY_INFO:
-            return new PublicKeyInfo();
-          case ISSUER_UNIQUE_ID:
-            return EMPTY_BUFFER;
-          case SUBJECT_UNIQUE_ID:
-            return EMPTY_BUFFER;
-          case EXTENSIONS$2:
-            return [];
-          case SIGNATURE_ALGORITHM$5:
-            return new AlgorithmIdentifier2();
-          case SIGNATURE_VALUE$2:
-            return new asn1js__namespace.BitString();
-          default:
-            return super.defaultValues(memberName);
-        }
-      }
-      static schema(parameters = {}) {
-        const names = pvutils__namespace.getParametersValue(parameters, "names", {});
-        return new asn1js__namespace.Sequence({
-          name: names.blockName || EMPTY_STRING,
-          value: [
-            tbsCertificate(names.tbsCertificate),
-            AlgorithmIdentifier2.schema(names.signatureAlgorithm || {
-              names: {
-                blockName: SIGNATURE_ALGORITHM$5
-              }
-            }),
-            new asn1js__namespace.BitString({ name: names.signatureValue || SIGNATURE_VALUE$2 })
-          ]
-        });
-      }
-      fromSchema(schema) {
-        pvutils__namespace.clearProps(schema, CLEAR_PROPS$Q);
-        const asn1 = asn1js__namespace.compareSchema(schema, schema, _Certificate.schema({
-          names: {
-            tbsCertificate: {
-              names: {
-                extensions: {
-                  names: {
-                    extensions: TBS_CERTIFICATE_EXTENSIONS
-                  }
-                }
-              }
-            }
-          }
-        }));
-        AsnError.assertSchema(asn1, this.className);
-        this.tbsView = asn1.result.tbsCertificate.valueBeforeDecodeView;
-        if (TBS_CERTIFICATE_VERSION in asn1.result)
-          this.version = asn1.result[TBS_CERTIFICATE_VERSION].valueBlock.valueDec;
-        this.serialNumber = asn1.result[TBS_CERTIFICATE_SERIAL_NUMBER];
-        this.signature = new AlgorithmIdentifier2({ schema: asn1.result[TBS_CERTIFICATE_SIGNATURE] });
-        this.issuer = new RelativeDistinguishedNames({ schema: asn1.result[TBS_CERTIFICATE_ISSUER] });
-        this.notBefore = new Time({ schema: asn1.result[TBS_CERTIFICATE_NOT_BEFORE] });
-        this.notAfter = new Time({ schema: asn1.result[TBS_CERTIFICATE_NOT_AFTER] });
-        this.subject = new RelativeDistinguishedNames({ schema: asn1.result[TBS_CERTIFICATE_SUBJECT] });
-        this.subjectPublicKeyInfo = new PublicKeyInfo({ schema: asn1.result[TBS_CERTIFICATE_SUBJECT_PUBLIC_KEY] });
-        if (TBS_CERTIFICATE_ISSUER_UNIQUE_ID in asn1.result)
-          this.issuerUniqueID = asn1.result[TBS_CERTIFICATE_ISSUER_UNIQUE_ID].valueBlock.valueHex;
-        if (TBS_CERTIFICATE_SUBJECT_UNIQUE_ID in asn1.result)
-          this.subjectUniqueID = asn1.result[TBS_CERTIFICATE_SUBJECT_UNIQUE_ID].valueBlock.valueHex;
-        if (TBS_CERTIFICATE_EXTENSIONS in asn1.result)
-          this.extensions = Array.from(asn1.result[TBS_CERTIFICATE_EXTENSIONS], (element) => new Extension({ schema: element }));
-        this.signatureAlgorithm = new AlgorithmIdentifier2({ schema: asn1.result.signatureAlgorithm });
-        this.signatureValue = asn1.result.signatureValue;
-      }
-      encodeTBS() {
-        const outputArray = [];
-        if (VERSION$f in this && this.version !== _Certificate.defaultValues(VERSION$f)) {
-          outputArray.push(new asn1js__namespace.Constructed({
-            optional: true,
-            idBlock: {
-              tagClass: 3,
-              tagNumber: 0
-            },
-            value: [
-              new asn1js__namespace.Integer({ value: this.version })
-            ]
-          }));
-        }
-        outputArray.push(this.serialNumber);
-        outputArray.push(this.signature.toSchema());
-        outputArray.push(this.issuer.toSchema());
-        outputArray.push(new asn1js__namespace.Sequence({
-          value: [
-            this.notBefore.toSchema(),
-            this.notAfter.toSchema()
-          ]
-        }));
-        outputArray.push(this.subject.toSchema());
-        outputArray.push(this.subjectPublicKeyInfo.toSchema());
-        if (this.issuerUniqueID) {
-          outputArray.push(new asn1js__namespace.Primitive({
-            optional: true,
-            idBlock: {
-              tagClass: 3,
-              tagNumber: 1
-            },
-            valueHex: this.issuerUniqueID
-          }));
-        }
-        if (this.subjectUniqueID) {
-          outputArray.push(new asn1js__namespace.Primitive({
-            optional: true,
-            idBlock: {
-              tagClass: 3,
-              tagNumber: 2
-            },
-            valueHex: this.subjectUniqueID
-          }));
-        }
-        if (this.extensions) {
-          outputArray.push(new asn1js__namespace.Constructed({
-            optional: true,
-            idBlock: {
-              tagClass: 3,
-              tagNumber: 3
-            },
-            value: [new asn1js__namespace.Sequence({
-              value: Array.from(this.extensions, (o) => o.toSchema())
-            })]
-          }));
-        }
-        return new asn1js__namespace.Sequence({
-          value: outputArray
-        });
-      }
-      toSchema(encodeFlag = false) {
-        let tbsSchema;
-        if (encodeFlag === false) {
-          if (!this.tbsView.byteLength) {
-            return _Certificate.schema().value[0];
-          }
-          const asn1 = asn1js__namespace.fromBER(this.tbsView);
-          AsnError.assert(asn1, "TBS Certificate");
-          tbsSchema = asn1.result;
-        } else {
-          tbsSchema = this.encodeTBS();
-        }
-        return new asn1js__namespace.Sequence({
-          value: [
-            tbsSchema,
-            this.signatureAlgorithm.toSchema(),
-            this.signatureValue
-          ]
-        });
-      }
-      toJSON() {
-        const res = {
-          tbs: pvtsutils__namespace.Convert.ToHex(this.tbsView),
-          version: this.version,
-          serialNumber: this.serialNumber.toJSON(),
-          signature: this.signature.toJSON(),
-          issuer: this.issuer.toJSON(),
-          notBefore: this.notBefore.toJSON(),
-          notAfter: this.notAfter.toJSON(),
-          subject: this.subject.toJSON(),
-          subjectPublicKeyInfo: this.subjectPublicKeyInfo.toJSON(),
-          signatureAlgorithm: this.signatureAlgorithm.toJSON(),
-          signatureValue: this.signatureValue.toJSON()
-        };
-        if (VERSION$f in this && this.version !== _Certificate.defaultValues(VERSION$f)) {
-          res.version = this.version;
-        }
-        if (this.issuerUniqueID) {
-          res.issuerUniqueID = pvtsutils__namespace.Convert.ToHex(this.issuerUniqueID);
-        }
-        if (this.subjectUniqueID) {
-          res.subjectUniqueID = pvtsutils__namespace.Convert.ToHex(this.subjectUniqueID);
-        }
-        if (this.extensions) {
-          res.extensions = Array.from(this.extensions, (o) => o.toJSON());
-        }
-        return res;
-      }
-      async getPublicKey(parameters, crypto3 = getCrypto(true)) {
-        return crypto3.getPublicKey(this.subjectPublicKeyInfo, this.signatureAlgorithm, parameters);
-      }
-      async getKeyHash(hashAlgorithm = "SHA-1", crypto3 = getCrypto(true)) {
-        return crypto3.digest({ name: hashAlgorithm }, this.subjectPublicKeyInfo.subjectPublicKey.valueBlock.valueHexView);
-      }
-      async sign(privateKey, hashAlgorithm = "SHA-1", crypto3 = getCrypto(true)) {
-        if (!privateKey) {
-          throw new Error("Need to provide a private key for signing");
-        }
-        const signatureParameters = await crypto3.getSignatureParameters(privateKey, hashAlgorithm);
-        const parameters = signatureParameters.parameters;
-        this.signature = signatureParameters.signatureAlgorithm;
-        this.signatureAlgorithm = signatureParameters.signatureAlgorithm;
-        this.tbsView = new Uint8Array(this.encodeTBS().toBER());
-        const signature = await crypto3.signWithPrivateKey(this.tbsView, privateKey, parameters);
-        this.signatureValue = new asn1js__namespace.BitString({ valueHex: signature });
-      }
-      async verify(issuerCertificate, crypto3 = getCrypto(true)) {
-        let subjectPublicKeyInfo;
-        if (issuerCertificate) {
-          subjectPublicKeyInfo = issuerCertificate.subjectPublicKeyInfo;
-        } else if (this.issuer.isEqual(this.subject)) {
-          subjectPublicKeyInfo = this.subjectPublicKeyInfo;
-        }
-        if (!(subjectPublicKeyInfo instanceof PublicKeyInfo)) {
-          throw new Error("Please provide issuer certificate as a parameter");
-        }
-        return crypto3.verifyWithPublicKey(this.tbsView, this.signatureValue, subjectPublicKeyInfo, this.signatureAlgorithm);
-      }
-    };
-    Certificate2.CLASS_NAME = "Certificate";
-    function checkCA(cert, signerCert = null) {
-      if (signerCert && cert.issuer.isEqual(signerCert.issuer) && cert.serialNumber.isEqual(signerCert.serialNumber)) {
-        return null;
-      }
-      let isCA = false;
-      if (cert.extensions) {
-        for (const extension of cert.extensions) {
-          if (extension.extnID === id_BasicConstraints && extension.parsedValue instanceof BasicConstraints) {
-            if (extension.parsedValue.cA) {
-              isCA = true;
-              break;
-            }
-          }
-        }
-      }
-      if (isCA) {
-        return cert;
-      }
-      return null;
-    }
     var CERT_ID$1 = "certId";
     var CERT_VALUE = "certValue";
     var PARSED_VALUE$4 = "parsedValue";
-    var CLEAR_PROPS$P = [
-      CERT_ID$1,
-      CERT_VALUE
-    ];
+    var CLEAR_PROPS$P = [CERT_ID$1, CERT_VALUE];
     var CertBag = class _CertBag extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -19815,7 +20431,9 @@ var require_build3 = __commonJS({
           } else {
             this.certId = id_CertBag_X509Certificate;
           }
-          this.certValue = new asn1js__namespace.OctetString({ valueHex: this.parsedValue.toSchema().toBER(false) });
+          this.certValue = new asn1js__namespace.OctetString({
+            valueHex: this.parsedValue.toSchema().toBER(false)
+          });
         }
         return new asn1js__namespace.Sequence({
           value: [
@@ -19841,11 +20459,7 @@ var require_build3 = __commonJS({
     var USER_CERTIFICATE = "userCertificate";
     var REVOCATION_DATE = "revocationDate";
     var CRL_ENTRY_EXTENSIONS = "crlEntryExtensions";
-    var CLEAR_PROPS$O = [
-      USER_CERTIFICATE,
-      REVOCATION_DATE,
-      CRL_ENTRY_EXTENSIONS
-    ];
+    var CLEAR_PROPS$O = [USER_CERTIFICATE, REVOCATION_DATE, CRL_ENTRY_EXTENSIONS];
     var RevokedCertificate = class _RevokedCertificate extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -19901,10 +20515,7 @@ var require_build3 = __commonJS({
         }
       }
       toSchema() {
-        const outputArray = [
-          this.userCertificate,
-          this.revocationDate.toSchema()
-        ];
+        const outputArray = [this.userCertificate, this.revocationDate.toSchema()];
         if (this.crlEntryExtensions) {
           outputArray.push(this.crlEntryExtensions.toSchema());
         }
@@ -19992,11 +20603,7 @@ var require_build3 = __commonJS({
               new asn1js__namespace.Repeated({
                 name: names.tbsCertListRevokedCertificates || TBS_CERT_LIST_REVOKED_CERTIFICATES,
                 value: new asn1js__namespace.Sequence({
-                  value: [
-                    new asn1js__namespace.Integer(),
-                    Time.schema(),
-                    Extensions.schema({}, true)
-                  ]
+                  value: [new asn1js__namespace.Integer(), Time.schema(), Extensions.schema({}, true)]
                 })
               })
             ]
@@ -20007,11 +20614,13 @@ var require_build3 = __commonJS({
               tagClass: 3,
               tagNumber: 0
             },
-            value: [Extensions.schema(names.crlExtensions || {
-              names: {
-                blockName: TBS_CERT_LIST_EXTENSIONS
-              }
-            })]
+            value: [
+              Extensions.schema(names.crlExtensions || {
+                names: {
+                  blockName: TBS_CERT_LIST_EXTENSIONS
+                }
+              })
+            ]
           })
         ]
       });
@@ -20144,9 +20753,7 @@ var require_build3 = __commonJS({
               tagClass: 3,
               tagNumber: 0
             },
-            value: [
-              this.crlExtensions.toSchema()
-            ]
+            value: [this.crlExtensions.toSchema()]
           }));
         }
         return new asn1js__namespace.Sequence({
@@ -20166,11 +20773,7 @@ var require_build3 = __commonJS({
           tbsSchema = this.encodeTBS();
         }
         return new asn1js__namespace.Sequence({
-          value: [
-            tbsSchema,
-            this.signatureAlgorithm.toSchema(),
-            this.signatureValue
-          ]
+          value: [tbsSchema, this.signatureAlgorithm.toSchema(), this.signatureValue]
         });
       }
       toJSON() {
@@ -20251,10 +20854,7 @@ var require_build3 = __commonJS({
     var CRL_ID = "crlId";
     var CRL_VALUE = "crlValue";
     var PARSED_VALUE$3 = "parsedValue";
-    var CLEAR_PROPS$M = [
-      CRL_ID,
-      CRL_VALUE
-    ];
+    var CLEAR_PROPS$M = [CRL_ID, CRL_VALUE];
     var CRLBag = class _CRLBag extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -20331,7 +20931,9 @@ var require_build3 = __commonJS({
       toSchema() {
         if (this.parsedValue) {
           this.crlId = id_CRLBag_X509CRL;
-          this.crlValue = new asn1js__namespace.OctetString({ valueHex: this.parsedValue.toSchema().toBER(false) });
+          this.crlValue = new asn1js__namespace.OctetString({
+            valueHex: this.parsedValue.toSchema().toBER(false)
+          });
         }
         return new asn1js__namespace.Sequence({
           value: [
@@ -20357,11 +20959,7 @@ var require_build3 = __commonJS({
     var VERSION$d = "version";
     var ENCRYPTED_CONTENT_INFO$1 = "encryptedContentInfo";
     var UNPROTECTED_ATTRS$1 = "unprotectedAttrs";
-    var CLEAR_PROPS$L = [
-      VERSION$d,
-      ENCRYPTED_CONTENT_INFO$1,
-      UNPROTECTED_ATTRS$1
-    ];
+    var CLEAR_PROPS$L = [VERSION$d, ENCRYPTED_CONTENT_INFO$1, UNPROTECTED_ATTRS$1];
     var EncryptedData = class _EncryptedData extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -20436,7 +21034,9 @@ var require_build3 = __commonJS({
         }));
         AsnError.assertSchema(asn1, this.className);
         this.version = asn1.result.version.valueBlock.valueDec;
-        this.encryptedContentInfo = new EncryptedContentInfo({ schema: asn1.result.encryptedContentInfo });
+        this.encryptedContentInfo = new EncryptedContentInfo({
+          schema: asn1.result.encryptedContentInfo
+        });
         if (UNPROTECTED_ATTRS$1 in asn1.result)
           this.unprotectedAttrs = Array.from(asn1.result.unprotectedAttrs, (element) => new Attribute({ schema: element }));
       }
@@ -20488,10 +21088,7 @@ var require_build3 = __commonJS({
     var ENCRYPTION_ALGORITHM = "encryptionAlgorithm";
     var ENCRYPTED_DATA = "encryptedData";
     var PARSED_VALUE$2 = "parsedValue";
-    var CLEAR_PROPS$K = [
-      ENCRYPTION_ALGORITHM,
-      ENCRYPTED_DATA
-    ];
+    var CLEAR_PROPS$K = [ENCRYPTION_ALGORITHM, ENCRYPTED_DATA];
     var PKCS8ShroudedKeyBag = class _PKCS8ShroudedKeyBag extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -20570,10 +21167,7 @@ var require_build3 = __commonJS({
       }
       toSchema() {
         return new asn1js__namespace.Sequence({
-          value: [
-            this.encryptionAlgorithm.toSchema(),
-            this.encryptedData
-          ]
+          value: [this.encryptionAlgorithm.toSchema(), this.encryptedData]
         });
       }
       toJSON() {
@@ -20612,10 +21206,7 @@ var require_build3 = __commonJS({
     PKCS8ShroudedKeyBag.CLASS_NAME = "PKCS8ShroudedKeyBag";
     var SECRET_TYPE_ID = "secretTypeId";
     var SECRET_VALUE = "secretValue";
-    var CLEAR_PROPS$J = [
-      SECRET_TYPE_ID,
-      SECRET_VALUE
-    ];
+    var CLEAR_PROPS$J = [SECRET_TYPE_ID, SECRET_VALUE];
     var SecretBag = class _SecretBag extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -20718,11 +21309,7 @@ var require_build3 = __commonJS({
     var BAG_ID = "bagId";
     var BAG_VALUE = "bagValue";
     var BAG_ATTRIBUTES = "bagAttributes";
-    var CLEAR_PROPS$I = [
-      BAG_ID,
-      BAG_VALUE,
-      BAG_ATTRIBUTES
-    ];
+    var CLEAR_PROPS$I = [BAG_ID, BAG_VALUE, BAG_ATTRIBUTES];
     var SafeBag = class _SafeBag extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -20874,9 +21461,7 @@ var require_build3 = __commonJS({
         });
       }
       fromSchema(schema) {
-        pvutils__namespace.clearProps(schema, [
-          SAFE_BUGS
-        ]);
+        pvutils__namespace.clearProps(schema, [SAFE_BUGS]);
         const asn1 = asn1js__namespace.compareSchema(schema, schema, _SafeContents.schema({
           names: {
             safeBags: SAFE_BUGS
@@ -20899,10 +21484,7 @@ var require_build3 = __commonJS({
     SafeContents.CLASS_NAME = "SafeContents";
     var OTHER_CERT_FORMAT = "otherCertFormat";
     var OTHER_CERT = "otherCert";
-    var CLEAR_PROPS$H = [
-      OTHER_CERT_FORMAT,
-      OTHER_CERT
-    ];
+    var CLEAR_PROPS$H = [OTHER_CERT_FORMAT, OTHER_CERT];
     var OtherCertificateFormat = class _OtherCertificateFormat extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -20926,10 +21508,7 @@ var require_build3 = __commonJS({
         const names = pvutils__namespace.getParametersValue(parameters, "names", {});
         return new asn1js__namespace.Sequence({
           name: names.blockName || EMPTY_STRING,
-          value: [
-            new asn1js__namespace.ObjectIdentifier({ name: names.otherCertFormat || OTHER_CERT_FORMAT }),
-            new asn1js__namespace.Any({ name: names.otherCert || OTHER_CERT })
-          ]
+          value: [new asn1js__namespace.ObjectIdentifier({ name: names.otherCertFormat || OTHER_CERT_FORMAT }), new asn1js__namespace.Any({ name: names.otherCert || OTHER_CERT })]
         });
       }
       fromSchema(schema) {
@@ -20941,10 +21520,7 @@ var require_build3 = __commonJS({
       }
       toSchema() {
         return new asn1js__namespace.Sequence({
-          value: [
-            new asn1js__namespace.ObjectIdentifier({ value: this.otherCertFormat }),
-            this.otherCert
-          ]
+          value: [new asn1js__namespace.ObjectIdentifier({ value: this.otherCertFormat }), this.otherCert]
         });
       }
       toJSON() {
@@ -20958,9 +21534,7 @@ var require_build3 = __commonJS({
       }
     };
     var CERTIFICATES$1 = "certificates";
-    var CLEAR_PROPS$G = [
-      CERTIFICATES$1
-    ];
+    var CLEAR_PROPS$G = [CERTIFICATES$1];
     var CertificateSet = class _CertificateSet extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -20992,18 +21566,14 @@ var require_build3 = __commonJS({
                       tagClass: 3,
                       tagNumber: 0
                     },
-                    value: [
-                      new asn1js__namespace.Any()
-                    ]
+                    value: [new asn1js__namespace.Any()]
                   }),
                   new asn1js__namespace.Constructed({
                     idBlock: {
                       tagClass: 3,
                       tagNumber: 1
                     },
-                    value: [
-                      new asn1js__namespace.Sequence()
-                    ]
+                    value: [new asn1js__namespace.Sequence()]
                   }),
                   new asn1js__namespace.Constructed({
                     idBlock: {
@@ -21095,10 +21665,7 @@ var require_build3 = __commonJS({
     CertificateSet.CLASS_NAME = "CertificateSet";
     var OTHER_REV_INFO_FORMAT = "otherRevInfoFormat";
     var OTHER_REV_INFO = "otherRevInfo";
-    var CLEAR_PROPS$F = [
-      OTHER_REV_INFO_FORMAT,
-      OTHER_REV_INFO
-    ];
+    var CLEAR_PROPS$F = [OTHER_REV_INFO_FORMAT, OTHER_REV_INFO];
     var OtherRevocationInfoFormat = class _OtherRevocationInfoFormat extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -21122,10 +21689,7 @@ var require_build3 = __commonJS({
         const names = pvutils__namespace.getParametersValue(parameters, "names", {});
         return new asn1js__namespace.Sequence({
           name: names.blockName || EMPTY_STRING,
-          value: [
-            new asn1js__namespace.ObjectIdentifier({ name: names.otherRevInfoFormat || OTHER_REV_INFO_FORMAT }),
-            new asn1js__namespace.Any({ name: names.otherRevInfo || OTHER_REV_INFO })
-          ]
+          value: [new asn1js__namespace.ObjectIdentifier({ name: names.otherRevInfoFormat || OTHER_REV_INFO_FORMAT }), new asn1js__namespace.Any({ name: names.otherRevInfo || OTHER_REV_INFO })]
         });
       }
       fromSchema(schema) {
@@ -21137,10 +21701,7 @@ var require_build3 = __commonJS({
       }
       toSchema() {
         return new asn1js__namespace.Sequence({
-          value: [
-            new asn1js__namespace.ObjectIdentifier({ value: this.otherRevInfoFormat }),
-            this.otherRevInfo
-          ]
+          value: [new asn1js__namespace.ObjectIdentifier({ value: this.otherRevInfoFormat }), this.otherRevInfo]
         });
       }
       toJSON() {
@@ -21156,9 +21717,7 @@ var require_build3 = __commonJS({
     OtherRevocationInfoFormat.CLASS_NAME = "OtherRevocationInfoFormat";
     var CRLS$3 = "crls";
     var OTHER_REVOCATION_INFOS = "otherRevocationInfos";
-    var CLEAR_PROPS$E = [
-      CRLS$3
-    ];
+    var CLEAR_PROPS$E = [CRLS$3];
     var RevocationInfoChoices = class _RevocationInfoChoices extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -21193,10 +21752,7 @@ var require_build3 = __commonJS({
                       tagClass: 3,
                       tagNumber: 1
                     },
-                    value: [
-                      new asn1js__namespace.ObjectIdentifier(),
-                      new asn1js__namespace.Any()
-                    ]
+                    value: [new asn1js__namespace.ObjectIdentifier(), new asn1js__namespace.Any()]
                   })
                 ]
               })
@@ -21244,10 +21800,7 @@ var require_build3 = __commonJS({
     RevocationInfoChoices.CLASS_NAME = "RevocationInfoChoices";
     var CERTS$3 = "certs";
     var CRLS$2 = "crls";
-    var CLEAR_PROPS$D = [
-      CERTS$3,
-      CRLS$2
-    ];
+    var CLEAR_PROPS$D = [CERTS$3, CRLS$2];
     var OriginatorInfo = class _OriginatorInfo extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -21364,10 +21917,7 @@ var require_build3 = __commonJS({
     OriginatorInfo.CLASS_NAME = "OriginatorInfo";
     var ISSUER = "issuer";
     var SERIAL_NUMBER$2 = "serialNumber";
-    var CLEAR_PROPS$C = [
-      ISSUER,
-      SERIAL_NUMBER$2
-    ];
+    var CLEAR_PROPS$C = [ISSUER, SERIAL_NUMBER$2];
     var IssuerAndSerialNumber = class _IssuerAndSerialNumber extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -21391,10 +21941,7 @@ var require_build3 = __commonJS({
         const names = pvutils__namespace.getParametersValue(parameters, "names", {});
         return new asn1js__namespace.Sequence({
           name: names.blockName || EMPTY_STRING,
-          value: [
-            RelativeDistinguishedNames.schema(names.issuer || {}),
-            new asn1js__namespace.Integer({ name: names.serialNumber || EMPTY_STRING })
-          ]
+          value: [RelativeDistinguishedNames.schema(names.issuer || {}), new asn1js__namespace.Integer({ name: names.serialNumber || EMPTY_STRING })]
         });
       }
       fromSchema(schema) {
@@ -21415,10 +21962,7 @@ var require_build3 = __commonJS({
       }
       toSchema() {
         return new asn1js__namespace.Sequence({
-          value: [
-            this.issuer.toSchema(),
-            this.serialNumber
-          ]
+          value: [this.issuer.toSchema(), this.serialNumber]
         });
       }
       toJSON() {
@@ -21431,9 +21975,7 @@ var require_build3 = __commonJS({
     IssuerAndSerialNumber.CLASS_NAME = "IssuerAndSerialNumber";
     var VARIANT$3 = "variant";
     var VALUE$3 = "value";
-    var CLEAR_PROPS$B = [
-      "blockName"
-    ];
+    var CLEAR_PROPS$B = ["blockName"];
     var RecipientIdentifier = class _RecipientIdentifier extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -21538,12 +22080,7 @@ var require_build3 = __commonJS({
     var KEY_ENCRYPTION_ALGORITHM$3 = "keyEncryptionAlgorithm";
     var ENCRYPTED_KEY$3 = "encryptedKey";
     var RECIPIENT_CERTIFICATE$1 = "recipientCertificate";
-    var CLEAR_PROPS$A = [
-      VERSION$c,
-      RID$1,
-      KEY_ENCRYPTION_ALGORITHM$3,
-      ENCRYPTED_KEY$3
-    ];
+    var CLEAR_PROPS$A = [VERSION$c, RID$1, KEY_ENCRYPTION_ALGORITHM$3, ENCRYPTED_KEY$3];
     var KeyTransRecipientInfo = class _KeyTransRecipientInfo extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -21624,7 +22161,9 @@ var require_build3 = __commonJS({
         } else {
           this.rid = new IssuerAndSerialNumber({ schema: asn1.result.rid });
         }
-        this.keyEncryptionAlgorithm = new AlgorithmIdentifier2({ schema: asn1.result.keyEncryptionAlgorithm });
+        this.keyEncryptionAlgorithm = new AlgorithmIdentifier2({
+          schema: asn1.result.keyEncryptionAlgorithm
+        });
         this.encryptedKey = asn1.result.encryptedKey;
       }
       toSchema() {
@@ -21662,10 +22201,7 @@ var require_build3 = __commonJS({
     KeyTransRecipientInfo.CLASS_NAME = "KeyTransRecipientInfo";
     var ALGORITHM = "algorithm";
     var PUBLIC_KEY = "publicKey";
-    var CLEAR_PROPS$z = [
-      ALGORITHM,
-      PUBLIC_KEY
-    ];
+    var CLEAR_PROPS$z = [ALGORITHM, PUBLIC_KEY];
     var OriginatorPublicKey = class _OriginatorPublicKey extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -21698,10 +22234,7 @@ var require_build3 = __commonJS({
         const names = pvutils__namespace.getParametersValue(parameters, "names", {});
         return new asn1js__namespace.Sequence({
           name: names.blockName || EMPTY_STRING,
-          value: [
-            AlgorithmIdentifier2.schema(names.algorithm || {}),
-            new asn1js__namespace.BitString({ name: names.publicKey || EMPTY_STRING })
-          ]
+          value: [AlgorithmIdentifier2.schema(names.algorithm || {}), new asn1js__namespace.BitString({ name: names.publicKey || EMPTY_STRING })]
         });
       }
       fromSchema(schema) {
@@ -21722,10 +22255,7 @@ var require_build3 = __commonJS({
       }
       toSchema() {
         return new asn1js__namespace.Sequence({
-          value: [
-            this.algorithm.toSchema(),
-            this.publicKey
-          ]
+          value: [this.algorithm.toSchema(), this.publicKey]
         });
       }
       toJSON() {
@@ -21738,9 +22268,7 @@ var require_build3 = __commonJS({
     OriginatorPublicKey.CLASS_NAME = "OriginatorPublicKey";
     var VARIANT$2 = "variant";
     var VALUE$2 = "value";
-    var CLEAR_PROPS$y = [
-      "blockName"
-    ];
+    var CLEAR_PROPS$y = ["blockName"];
     var OriginatorIdentifierOrKey = class _OriginatorIdentifierOrKey extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -21857,10 +22385,7 @@ var require_build3 = __commonJS({
     OriginatorIdentifierOrKey.CLASS_NAME = "OriginatorIdentifierOrKey";
     var KEY_ATTR_ID = "keyAttrId";
     var KEY_ATTR = "keyAttr";
-    var CLEAR_PROPS$x = [
-      KEY_ATTR_ID,
-      KEY_ATTR
-    ];
+    var CLEAR_PROPS$x = [KEY_ATTR_ID, KEY_ATTR];
     var OtherKeyAttribute = class _OtherKeyAttribute extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -21944,11 +22469,7 @@ var require_build3 = __commonJS({
     var SUBJECT_KEY_IDENTIFIER = "subjectKeyIdentifier";
     var DATE$1 = "date";
     var OTHER$1 = "other";
-    var CLEAR_PROPS$w = [
-      SUBJECT_KEY_IDENTIFIER,
-      DATE$1,
-      OTHER$1
-    ];
+    var CLEAR_PROPS$w = [SUBJECT_KEY_IDENTIFIER, DATE$1, OTHER$1];
     var RecipientKeyIdentifier = class _RecipientKeyIdentifier extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -22050,9 +22571,7 @@ var require_build3 = __commonJS({
     RecipientKeyIdentifier.CLASS_NAME = "RecipientKeyIdentifier";
     var VARIANT$1 = "variant";
     var VALUE$1 = "value";
-    var CLEAR_PROPS$v = [
-      "blockName"
-    ];
+    var CLEAR_PROPS$v = ["blockName"];
     var KeyAgreeRecipientIdentifier = class _KeyAgreeRecipientIdentifier extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -22155,10 +22674,7 @@ var require_build3 = __commonJS({
     KeyAgreeRecipientIdentifier.CLASS_NAME = "KeyAgreeRecipientIdentifier";
     var RID = "rid";
     var ENCRYPTED_KEY$2 = "encryptedKey";
-    var CLEAR_PROPS$u = [
-      RID,
-      ENCRYPTED_KEY$2
-    ];
+    var CLEAR_PROPS$u = [RID, ENCRYPTED_KEY$2];
     var RecipientEncryptedKey = class _RecipientEncryptedKey extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -22192,10 +22708,7 @@ var require_build3 = __commonJS({
         const names = pvutils__namespace.getParametersValue(parameters, "names", {});
         return new asn1js__namespace.Sequence({
           name: names.blockName || EMPTY_STRING,
-          value: [
-            KeyAgreeRecipientIdentifier.schema(names.rid || {}),
-            new asn1js__namespace.OctetString({ name: names.encryptedKey || EMPTY_STRING })
-          ]
+          value: [KeyAgreeRecipientIdentifier.schema(names.rid || {}), new asn1js__namespace.OctetString({ name: names.encryptedKey || EMPTY_STRING })]
         });
       }
       fromSchema(schema) {
@@ -22216,10 +22729,7 @@ var require_build3 = __commonJS({
       }
       toSchema() {
         return new asn1js__namespace.Sequence({
-          value: [
-            this.rid.toSchema(),
-            this.encryptedKey
-          ]
+          value: [this.rid.toSchema(), this.encryptedKey]
         });
       }
       toJSON() {
@@ -22232,9 +22742,7 @@ var require_build3 = __commonJS({
     RecipientEncryptedKey.CLASS_NAME = "RecipientEncryptedKey";
     var ENCRYPTED_KEYS = "encryptedKeys";
     var RECIPIENT_ENCRYPTED_KEYS = "RecipientEncryptedKeys";
-    var CLEAR_PROPS$t = [
-      RECIPIENT_ENCRYPTED_KEYS
-    ];
+    var CLEAR_PROPS$t = [RECIPIENT_ENCRYPTED_KEYS];
     var RecipientEncryptedKeys = class _RecipientEncryptedKeys extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -22300,13 +22808,7 @@ var require_build3 = __commonJS({
     var RECIPIENT_ENCRYPTED_KEY = "recipientEncryptedKeys";
     var RECIPIENT_CERTIFICATE = "recipientCertificate";
     var RECIPIENT_PUBLIC_KEY = "recipientPublicKey";
-    var CLEAR_PROPS$s = [
-      VERSION$b,
-      ORIGINATOR,
-      UKM,
-      KEY_ENCRYPTION_ALGORITHM$2,
-      RECIPIENT_ENCRYPTED_KEY
-    ];
+    var CLEAR_PROPS$s = [VERSION$b, ORIGINATOR, UKM, KEY_ENCRYPTION_ALGORITHM$2, RECIPIENT_ENCRYPTED_KEY];
     var KeyAgreeRecipientInfo = class _KeyAgreeRecipientInfo extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -22374,9 +22876,7 @@ var require_build3 = __commonJS({
                 tagClass: 3,
                 tagNumber: 0
               },
-              value: [
-                OriginatorIdentifierOrKey.schema(names.originator || {})
-              ]
+              value: [OriginatorIdentifierOrKey.schema(names.originator || {})]
             }),
             new asn1js__namespace.Constructed({
               optional: true,
@@ -22419,8 +22919,12 @@ var require_build3 = __commonJS({
         this.originator = new OriginatorIdentifierOrKey({ schema: asn1.result.originator });
         if (UKM in asn1.result)
           this.ukm = asn1.result.ukm;
-        this.keyEncryptionAlgorithm = new AlgorithmIdentifier2({ schema: asn1.result.keyEncryptionAlgorithm });
-        this.recipientEncryptedKeys = new RecipientEncryptedKeys({ schema: asn1.result.recipientEncryptedKeys });
+        this.keyEncryptionAlgorithm = new AlgorithmIdentifier2({
+          schema: asn1.result.keyEncryptionAlgorithm
+        });
+        this.recipientEncryptedKeys = new RecipientEncryptedKeys({
+          schema: asn1.result.recipientEncryptedKeys
+        });
       }
       toSchema() {
         const outputArray = [];
@@ -22465,11 +22969,7 @@ var require_build3 = __commonJS({
     var KEY_IDENTIFIER = "keyIdentifier";
     var DATE = "date";
     var OTHER = "other";
-    var CLEAR_PROPS$r = [
-      KEY_IDENTIFIER,
-      DATE,
-      OTHER
-    ];
+    var CLEAR_PROPS$r = [KEY_IDENTIFIER, DATE, OTHER];
     var KEKIdentifier = class _KEKIdentifier extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -22574,12 +23074,7 @@ var require_build3 = __commonJS({
     var KEY_ENCRYPTION_ALGORITHM$1 = "keyEncryptionAlgorithm";
     var ENCRYPTED_KEY$1 = "encryptedKey";
     var PER_DEFINED_KEK = "preDefinedKEK";
-    var CLEAR_PROPS$q = [
-      VERSION$a,
-      KEK_ID,
-      KEY_ENCRYPTION_ALGORITHM$1,
-      ENCRYPTED_KEY$1
-    ];
+    var CLEAR_PROPS$q = [VERSION$a, KEK_ID, KEY_ENCRYPTION_ALGORITHM$1, ENCRYPTED_KEY$1];
     var KEKRecipientInfo = class _KEKRecipientInfo extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -22657,17 +23152,14 @@ var require_build3 = __commonJS({
         AsnError.assertSchema(asn1, this.className);
         this.version = asn1.result.version.valueBlock.valueDec;
         this.kekid = new KEKIdentifier({ schema: asn1.result.kekid });
-        this.keyEncryptionAlgorithm = new AlgorithmIdentifier2({ schema: asn1.result.keyEncryptionAlgorithm });
+        this.keyEncryptionAlgorithm = new AlgorithmIdentifier2({
+          schema: asn1.result.keyEncryptionAlgorithm
+        });
         this.encryptedKey = asn1.result.encryptedKey;
       }
       toSchema() {
         return new asn1js__namespace.Sequence({
-          value: [
-            new asn1js__namespace.Integer({ value: this.version }),
-            this.kekid.toSchema(),
-            this.keyEncryptionAlgorithm.toSchema(),
-            this.encryptedKey
-          ]
+          value: [new asn1js__namespace.Integer({ value: this.version }), this.kekid.toSchema(), this.keyEncryptionAlgorithm.toSchema(), this.encryptedKey]
         });
       }
       toJSON() {
@@ -22685,12 +23177,7 @@ var require_build3 = __commonJS({
     var KEY_ENCRYPTION_ALGORITHM = "keyEncryptionAlgorithm";
     var ENCRYPTED_KEY = "encryptedKey";
     var PASSWORD = "password";
-    var CLEAR_PROPS$p = [
-      VERSION$9,
-      KEY_DERIVATION_ALGORITHM,
-      KEY_ENCRYPTION_ALGORITHM,
-      ENCRYPTED_KEY
-    ];
+    var CLEAR_PROPS$p = [VERSION$9, KEY_DERIVATION_ALGORITHM, KEY_ENCRYPTION_ALGORITHM, ENCRYPTED_KEY];
     var PasswordRecipientinfo = class _PasswordRecipientinfo extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -22779,7 +23266,9 @@ var require_build3 = __commonJS({
             })
           });
         }
-        this.keyEncryptionAlgorithm = new AlgorithmIdentifier2({ schema: asn1.result.keyEncryptionAlgorithm });
+        this.keyEncryptionAlgorithm = new AlgorithmIdentifier2({
+          schema: asn1.result.keyEncryptionAlgorithm
+        });
         this.encryptedKey = asn1.result.encryptedKey;
       }
       toSchema() {
@@ -22815,10 +23304,7 @@ var require_build3 = __commonJS({
     PasswordRecipientinfo.CLASS_NAME = "PasswordRecipientInfo";
     var ORI_TYPE = "oriType";
     var ORI_VALUE = "oriValue";
-    var CLEAR_PROPS$o = [
-      ORI_TYPE,
-      ORI_VALUE
-    ];
+    var CLEAR_PROPS$o = [ORI_TYPE, ORI_VALUE];
     var OtherRecipientInfo = class _OtherRecipientInfo extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -22852,10 +23338,7 @@ var require_build3 = __commonJS({
         const names = pvutils__namespace.getParametersValue(parameters, "names", {});
         return new asn1js__namespace.Sequence({
           name: names.blockName || EMPTY_STRING,
-          value: [
-            new asn1js__namespace.ObjectIdentifier({ name: names.oriType || EMPTY_STRING }),
-            new asn1js__namespace.Any({ name: names.oriValue || EMPTY_STRING })
-          ]
+          value: [new asn1js__namespace.ObjectIdentifier({ name: names.oriType || EMPTY_STRING }), new asn1js__namespace.Any({ name: names.oriValue || EMPTY_STRING })]
         });
       }
       fromSchema(schema) {
@@ -22872,10 +23355,7 @@ var require_build3 = __commonJS({
       }
       toSchema() {
         return new asn1js__namespace.Sequence({
-          value: [
-            new asn1js__namespace.ObjectIdentifier({ value: this.oriType }),
-            this.oriValue
-          ]
+          value: [new asn1js__namespace.ObjectIdentifier({ value: this.oriType }), this.oriValue]
         });
       }
       toJSON() {
@@ -22891,9 +23371,7 @@ var require_build3 = __commonJS({
     OtherRecipientInfo.CLASS_NAME = "OtherRecipientInfo";
     var VARIANT = "variant";
     var VALUE = "value";
-    var CLEAR_PROPS$n = [
-      "blockName"
-    ];
+    var CLEAR_PROPS$n = ["blockName"];
     var RecipientInfo = class _RecipientInfo extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -23036,11 +23514,7 @@ var require_build3 = __commonJS({
     var HASH_ALGORITHM$2 = "hashAlgorithm";
     var MASK_GEN_ALGORITHM = "maskGenAlgorithm";
     var P_SOURCE_ALGORITHM = "pSourceAlgorithm";
-    var CLEAR_PROPS$m = [
-      HASH_ALGORITHM$2,
-      MASK_GEN_ALGORITHM,
-      P_SOURCE_ALGORITHM
-    ];
+    var CLEAR_PROPS$m = [HASH_ALGORITHM$2, MASK_GEN_ALGORITHM, P_SOURCE_ALGORITHM];
     var RSAESOAEPParams = class _RSAESOAEPParams extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -23069,7 +23543,9 @@ var require_build3 = __commonJS({
           case P_SOURCE_ALGORITHM:
             return new AlgorithmIdentifier2({
               algorithmId: "1.2.840.113549.1.1.9",
-              algorithmParams: new asn1js__namespace.OctetString({ valueHex: new Uint8Array([218, 57, 163, 238, 94, 107, 75, 13, 50, 85, 191, 239, 149, 96, 24, 144, 175, 216, 7, 9]).buffer })
+              algorithmParams: new asn1js__namespace.OctetString({
+                valueHex: new Uint8Array([218, 57, 163, 238, 94, 107, 75, 13, 50, 85, 191, 239, 149, 96, 24, 144, 175, 216, 7, 9]).buffer
+              })
             });
           default:
             return super.defaultValues(memberName);
@@ -23187,11 +23663,7 @@ var require_build3 = __commonJS({
     var KEY_INFO = "keyInfo";
     var ENTITY_U_INFO = "entityUInfo";
     var SUPP_PUB_INFO = "suppPubInfo";
-    var CLEAR_PROPS$l = [
-      KEY_INFO,
-      ENTITY_U_INFO,
-      SUPP_PUB_INFO
-    ];
+    var CLEAR_PROPS$l = [KEY_INFO, ENTITY_U_INFO, SUPP_PUB_INFO];
     var ECCCMSSharedInfo = class _ECCCMSSharedInfo extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -23311,13 +23783,7 @@ var require_build3 = __commonJS({
     var RECIPIENT_INFOS = "recipientInfos";
     var ENCRYPTED_CONTENT_INFO = "encryptedContentInfo";
     var UNPROTECTED_ATTRS = "unprotectedAttrs";
-    var CLEAR_PROPS$k = [
-      VERSION$8,
-      ORIGINATOR_INFO,
-      RECIPIENT_INFOS,
-      ENCRYPTED_CONTENT_INFO,
-      UNPROTECTED_ATTRS
-    ];
+    var CLEAR_PROPS$k = [VERSION$8, ORIGINATOR_INFO, RECIPIENT_INFOS, ENCRYPTED_CONTENT_INFO, UNPROTECTED_ATTRS];
     var defaultEncryptionParams = {
       kdfAlgorithm: "SHA-512",
       kekEncryptionLength: 256
@@ -23372,7 +23838,7 @@ var require_build3 = __commonJS({
           case UNPROTECTED_ATTRS:
             return memberValue.length === 0;
           case ENCRYPTED_CONTENT_INFO:
-            return EncryptedContentInfo.compareWithDefault("contentType", memberValue.contentType) && (EncryptedContentInfo.compareWithDefault("contentEncryptionAlgorithm", memberValue.contentEncryptionAlgorithm) && EncryptedContentInfo.compareWithDefault("encryptedContent", memberValue.encryptedContent));
+            return EncryptedContentInfo.compareWithDefault("contentType", memberValue.contentType) && EncryptedContentInfo.compareWithDefault("contentEncryptionAlgorithm", memberValue.contentEncryptionAlgorithm) && EncryptedContentInfo.compareWithDefault("encryptedContent", memberValue.encryptedContent);
           default:
             return super.defaultValues(memberName);
         }
@@ -23442,7 +23908,9 @@ var require_build3 = __commonJS({
           });
         }
         this.recipientInfos = Array.from(asn1.result.recipientInfos, (o) => new RecipientInfo({ schema: o }));
-        this.encryptedContentInfo = new EncryptedContentInfo({ schema: asn1.result.encryptedContentInfo });
+        this.encryptedContentInfo = new EncryptedContentInfo({
+          schema: asn1.result.encryptedContentInfo
+        });
         if (UNPROTECTED_ATTRS in asn1.result)
           this.unprotectedAttrs = Array.from(asn1.result.unprotectedAttrs, (o) => new Attribute({ schema: o }));
       }
@@ -23765,7 +24233,9 @@ var require_build3 = __commonJS({
             name: "ECDH",
             public: recipientPublicKey
           }, ecdhKeys.privateKey, recipientCurveLength);
-          const aesKWAlgorithm = new AlgorithmIdentifier2({ schema: recipientInfo.keyEncryptionAlgorithm.algorithmParams });
+          const aesKWAlgorithm = new AlgorithmIdentifier2({
+            schema: recipientInfo.keyEncryptionAlgorithm.algorithmParams
+          });
           const kwAlgorithm = crypto3.getAlgorithmByOID(aesKWAlgorithm.algorithmId, true, "aesKWAlgorithm");
           let kwLength = kwAlgorithm.length;
           const kwLengthBuffer = new ArrayBuffer(4);
@@ -23790,7 +24260,9 @@ var require_build3 = __commonJS({
           originator.variant = 3;
           originator.value = OriginatorPublicKey.fromBER(exportedECDHPublicKey);
           recipientInfo.originator = originator;
-          recipientInfo.recipientEncryptedKeys.encryptedKeys[0].encryptedKey = new asn1js__namespace.OctetString({ valueHex: wrappedKey });
+          recipientInfo.recipientEncryptedKeys.encryptedKeys[0].encryptedKey = new asn1js__namespace.OctetString({
+            valueHex: wrappedKey
+          });
           return { ecdhPrivateKey: ecdhKeys.privateKey };
         };
         const SubKeyTransRecipientInfo = async (index) => {
@@ -23803,17 +24275,14 @@ var require_build3 = __commonJS({
             if ("name" in algorithmParameters.hash === false)
               throw new Error(`Incorrect OID for hash algorithm: ${rsaOAEPParams.hashAlgorithm.algorithmId}`);
           }
-          try {
-            const publicKey = await recipientInfo.recipientCertificate.getPublicKey({
-              algorithm: {
-                algorithm: algorithmParameters,
-                usages: ["encrypt", "wrapKey"]
-              }
-            }, crypto3);
-            const encryptedKey = await crypto3.encrypt(publicKey.algorithm, publicKey, exportedSessionKey);
-            recipientInfo.encryptedKey = new asn1js__namespace.OctetString({ valueHex: encryptedKey });
-          } catch {
-          }
+          const publicKey = await recipientInfo.recipientCertificate.getPublicKey({
+            algorithm: {
+              algorithm: algorithmParameters,
+              usages: ["encrypt", "wrapKey"]
+            }
+          }, crypto3);
+          const encryptedKey = await crypto3.encrypt(publicKey.algorithm, publicKey, exportedSessionKey);
+          recipientInfo.encryptedKey = new asn1js__namespace.OctetString({ valueHex: encryptedKey });
         };
         const SubKEKRecipientInfo = async (index) => {
           const recipientInfo = this.recipientInfos[index].value;
@@ -23830,7 +24299,9 @@ var require_build3 = __commonJS({
           if (!recipientInfo.keyDerivationAlgorithm.algorithmParams)
             throw new Error('Incorrectly encoded "keyDerivationAlgorithm"');
           try {
-            pbkdf2Params = new PBKDF2Params({ schema: recipientInfo.keyDerivationAlgorithm.algorithmParams });
+            pbkdf2Params = new PBKDF2Params({
+              schema: recipientInfo.keyDerivationAlgorithm.algorithmParams
+            });
           } catch {
             throw new Error('Incorrectly encoded "keyDerivationAlgorithm"');
           }
@@ -23934,7 +24405,9 @@ var require_build3 = __commonJS({
             }
           }
           if ("algorithmParams" in originator.value.algorithm === false)
-            originator.value.algorithm.algorithmParams = new asn1js__namespace.ObjectIdentifier({ value: curveOID });
+            originator.value.algorithm.algorithmParams = new asn1js__namespace.ObjectIdentifier({
+              value: curveOID
+            });
           const buffer = originator.value.toSchema().toBER(false);
           const ecdhPublicKey = await crypto3.importKey("spki", buffer, {
             name: "ECDH",
@@ -23946,7 +24419,9 @@ var require_build3 = __commonJS({
           }, ecdhPrivateKey, recipientCurveLength);
           async function applyKDF(includeAlgorithmParams) {
             includeAlgorithmParams = includeAlgorithmParams || false;
-            const aesKWAlgorithm = new AlgorithmIdentifier2({ schema: recipientInfo.keyEncryptionAlgorithm.algorithmParams });
+            const aesKWAlgorithm = new AlgorithmIdentifier2({
+              schema: recipientInfo.keyEncryptionAlgorithm.algorithmParams
+            });
             const kwAlgorithm = crypto3.getAlgorithmByOID(aesKWAlgorithm.algorithmId, true, "kwAlgorithm");
             let kwLength = kwAlgorithm.length;
             const kwLengthBuffer = new ArrayBuffer(4);
@@ -24047,7 +24522,9 @@ var require_build3 = __commonJS({
             throw new Error('Incorrectly encoded "keyDerivationAlgorithm"');
           }
           try {
-            pbkdf2Params = new PBKDF2Params({ schema: recipientInfo.keyDerivationAlgorithm.algorithmParams });
+            pbkdf2Params = new PBKDF2Params({
+              schema: recipientInfo.keyDerivationAlgorithm.algorithmParams
+            });
           } catch {
             throw new Error('Incorrectly encoded "keyDerivationAlgorithm"');
           }
@@ -24147,9 +24624,7 @@ var require_build3 = __commonJS({
         });
       }
       fromSchema(schema) {
-        pvutils__namespace.clearProps(schema, [
-          CONTENT_INFOS
-        ]);
+        pvutils__namespace.clearProps(schema, [CONTENT_INFOS]);
         const asn1 = asn1js__namespace.compareSchema(schema, schema, _AuthenticatedSafe.schema({
           names: {
             contentInfos: CONTENT_INFOS
@@ -24307,12 +24782,7 @@ var require_build3 = __commonJS({
     var ISSUER_NAME_HASH = "issuerNameHash";
     var ISSUER_KEY_HASH = "issuerKeyHash";
     var SERIAL_NUMBER$1 = "serialNumber";
-    var CLEAR_PROPS$j = [
-      HASH_ALGORITHM$1,
-      ISSUER_NAME_HASH,
-      ISSUER_KEY_HASH,
-      SERIAL_NUMBER$1
-    ];
+    var CLEAR_PROPS$j = [HASH_ALGORITHM$1, ISSUER_NAME_HASH, ISSUER_KEY_HASH, SERIAL_NUMBER$1];
     var CertID = class _CertID extends PkiObject {
       static async create(certificate, parameters, crypto3 = getCrypto(true)) {
         const certID = new _CertID();
@@ -24388,12 +24858,7 @@ var require_build3 = __commonJS({
       }
       toSchema() {
         return new asn1js__namespace.Sequence({
-          value: [
-            this.hashAlgorithm.toSchema(),
-            this.issuerNameHash,
-            this.issuerKeyHash,
-            this.serialNumber
-          ]
+          value: [this.hashAlgorithm.toSchema(), this.issuerNameHash, this.issuerKeyHash, this.serialNumber]
         });
       }
       toJSON() {
@@ -24441,13 +24906,7 @@ var require_build3 = __commonJS({
     var THIS_UPDATE = "thisUpdate";
     var NEXT_UPDATE = "nextUpdate";
     var SINGLE_EXTENSIONS = "singleExtensions";
-    var CLEAR_PROPS$i = [
-      CERT_ID,
-      CERT_STATUS,
-      THIS_UPDATE,
-      NEXT_UPDATE,
-      SINGLE_EXTENSIONS
-    ];
+    var CLEAR_PROPS$i = [CERT_ID, CERT_STATUS, THIS_UPDATE, NEXT_UPDATE, SINGLE_EXTENSIONS];
     var SingleResponse = class _SingleResponse extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -24638,14 +25097,7 @@ var require_build3 = __commonJS({
     var RESPONSE_DATA_PRODUCED_AT = `${RESPONSE_DATA}.${PRODUCED_AT}`;
     var RESPONSE_DATA_RESPONSES = `${RESPONSE_DATA}.${RESPONSES}`;
     var RESPONSE_DATA_RESPONSE_EXTENSIONS = `${RESPONSE_DATA}.${RESPONSE_EXTENSIONS}`;
-    var CLEAR_PROPS$h = [
-      RESPONSE_DATA,
-      RESPONSE_DATA_VERSION,
-      RESPONSE_DATA_RESPONDER_ID,
-      RESPONSE_DATA_PRODUCED_AT,
-      RESPONSE_DATA_RESPONSES,
-      RESPONSE_DATA_RESPONSE_EXTENSIONS
-    ];
+    var CLEAR_PROPS$h = [RESPONSE_DATA, RESPONSE_DATA_VERSION, RESPONSE_DATA_RESPONDER_ID, RESPONSE_DATA_PRODUCED_AT, RESPONSE_DATA_RESPONSES, RESPONSE_DATA_RESPONSE_EXTENSIONS];
     var ResponseData = class _ResponseData extends PkiObject {
       get tbs() {
         return pvtsutils__namespace.BufferSourceConverter.toArrayBuffer(this.tbsView);
@@ -24722,11 +25174,13 @@ var require_build3 = __commonJS({
                     tagClass: 3,
                     tagNumber: 1
                   },
-                  value: [RelativeDistinguishedNames.schema(names.ResponseDataByName || {
-                    names: {
-                      blockName: "ResponseData.byName"
-                    }
-                  })]
+                  value: [
+                    RelativeDistinguishedNames.schema(names.ResponseDataByName || {
+                      names: {
+                        blockName: "ResponseData.byName"
+                      }
+                    })
+                  ]
                 }),
                 new asn1js__namespace.Constructed({
                   name: names.responderID || RESPONSE_DATA_RESPONDER_ID,
@@ -24753,11 +25207,13 @@ var require_build3 = __commonJS({
                 tagClass: 3,
                 tagNumber: 1
               },
-              value: [Extensions.schema(names.extensions || {
-                names: {
-                  blockName: RESPONSE_DATA_RESPONSE_EXTENSIONS
-                }
-              })]
+              value: [
+                Extensions.schema(names.extensions || {
+                  names: {
+                    blockName: RESPONSE_DATA_RESPONSE_EXTENSIONS
+                  }
+                })
+              ]
             })
           ]
         });
@@ -24770,7 +25226,9 @@ var require_build3 = __commonJS({
         if (RESPONSE_DATA_VERSION in asn1.result)
           this.version = asn1.result[RESPONSE_DATA_VERSION].valueBlock.valueDec;
         if (asn1.result[RESPONSE_DATA_RESPONDER_ID].idBlock.tagNumber === 1)
-          this.responderID = new RelativeDistinguishedNames({ schema: asn1.result[RESPONSE_DATA_RESPONDER_ID].valueBlock.value[0] });
+          this.responderID = new RelativeDistinguishedNames({
+            schema: asn1.result[RESPONSE_DATA_RESPONDER_ID].valueBlock.value[0]
+          });
         else
           this.responderID = asn1.result[RESPONSE_DATA_RESPONDER_ID].valueBlock.value[0];
         this.producedAt = asn1.result[RESPONSE_DATA_PRODUCED_AT].toDate();
@@ -24825,9 +25283,11 @@ var require_build3 = __commonJS({
                 tagClass: 3,
                 tagNumber: 1
               },
-              value: [new asn1js__namespace.Sequence({
-                value: Array.from(this.responseExtensions, (o) => o.toSchema())
-              })]
+              value: [
+                new asn1js__namespace.Sequence({
+                  value: Array.from(this.responseExtensions, (o) => o.toSchema())
+                })
+              ]
             }));
           }
           tbsSchema = new asn1js__namespace.Sequence({
@@ -25173,7 +25633,7 @@ var require_build3 = __commonJS({
                 resultMessage: 'Unable to build certificate chain - "keyCertSign" flag was not set'
               };
             }
-            if (isCA === true && keyUsagePresent === true && (needToCheckCRL && cRLSign === false)) {
+            if (isCA === true && keyUsagePresent === true && needToCheckCRL && cRLSign === false) {
               return {
                 result: false,
                 resultCode: 5,
@@ -25990,12 +26450,10 @@ var require_build3 = __commonJS({
     var BASIC_OCSP_RESPONSE_SIGNATURE_ALGORITHM = `${BASIC_OCSP_RESPONSE}.${SIGNATURE_ALGORITHM$3}`;
     var BASIC_OCSP_RESPONSE_SIGNATURE = `${BASIC_OCSP_RESPONSE}.${SIGNATURE$2}`;
     var BASIC_OCSP_RESPONSE_CERTS = `${BASIC_OCSP_RESPONSE}.${CERTS$1}`;
-    var CLEAR_PROPS$g = [
-      BASIC_OCSP_RESPONSE_TBS_RESPONSE_DATA,
-      BASIC_OCSP_RESPONSE_SIGNATURE_ALGORITHM,
-      BASIC_OCSP_RESPONSE_SIGNATURE,
-      BASIC_OCSP_RESPONSE_CERTS
-    ];
+    var CLEAR_PROPS$g = [BASIC_OCSP_RESPONSE_TBS_RESPONSE_DATA, BASIC_OCSP_RESPONSE_SIGNATURE_ALGORITHM, BASIC_OCSP_RESPONSE_SIGNATURE, BASIC_OCSP_RESPONSE_CERTS];
+    var ID_KP_OCSP_SIGNING = "1.3.6.1.5.5.7.3.9";
+    var ID_CE_KEY_USAGE = "2.5.29.15";
+    var ID_CE_EXT_KEY_USAGE = "2.5.29.37";
     var BasicOCSPResponse = class _BasicOCSPResponse extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -26065,10 +26523,12 @@ var require_build3 = __commonJS({
               },
               value: [
                 new asn1js__namespace.Sequence({
-                  value: [new asn1js__namespace.Repeated({
-                    name: BASIC_OCSP_RESPONSE_CERTS,
-                    value: Certificate2.schema(names.certs || {})
-                  })]
+                  value: [
+                    new asn1js__namespace.Repeated({
+                      name: BASIC_OCSP_RESPONSE_CERTS,
+                      value: Certificate2.schema(names.certs || {})
+                    })
+                  ]
                 })
               ]
             })
@@ -26079,8 +26539,12 @@ var require_build3 = __commonJS({
         pvutils__namespace.clearProps(schema, CLEAR_PROPS$g);
         const asn1 = asn1js__namespace.compareSchema(schema, schema, _BasicOCSPResponse.schema());
         AsnError.assertSchema(asn1, this.className);
-        this.tbsResponseData = new ResponseData({ schema: asn1.result[BASIC_OCSP_RESPONSE_TBS_RESPONSE_DATA] });
-        this.signatureAlgorithm = new AlgorithmIdentifier2({ schema: asn1.result[BASIC_OCSP_RESPONSE_SIGNATURE_ALGORITHM] });
+        this.tbsResponseData = new ResponseData({
+          schema: asn1.result[BASIC_OCSP_RESPONSE_TBS_RESPONSE_DATA]
+        });
+        this.signatureAlgorithm = new AlgorithmIdentifier2({
+          schema: asn1.result[BASIC_OCSP_RESPONSE_SIGNATURE_ALGORITHM]
+        });
         this.signature = asn1.result[BASIC_OCSP_RESPONSE_SIGNATURE];
         if (BASIC_OCSP_RESPONSE_CERTS in asn1.result) {
           this.certs = Array.from(asn1.result[BASIC_OCSP_RESPONSE_CERTS], (element) => new Certificate2({ schema: element }));
@@ -26184,52 +26648,258 @@ var require_build3 = __commonJS({
         this.signature = new asn1js__namespace.BitString({ valueHex: signature });
       }
       async verify(params = {}, crypto3 = getCrypto(true)) {
-        let signerCert = null;
-        let certIndex = -1;
-        const trustedCerts = params.trustedCerts || [];
-        if (!this.certs) {
+        if (!this.certs || this.certs.length === 0) {
           throw new Error("No certificates attached to the BasicOCSPResponse");
         }
-        switch (true) {
-          case this.tbsResponseData.responderID instanceof RelativeDistinguishedNames:
-            for (const [index, certificate] of this.certs.entries()) {
-              if (certificate.subject.isEqual(this.tbsResponseData.responderID)) {
-                certIndex = index;
-                break;
-              }
-            }
-            break;
-          case this.tbsResponseData.responderID instanceof asn1js__namespace.OctetString:
-            for (const [index, cert] of this.certs.entries()) {
-              const hash = await crypto3.digest({ name: "sha-1" }, cert.subjectPublicKeyInfo.subjectPublicKey.valueBlock.valueHexView);
-              if (pvutils__namespace.isEqualBuffer(hash, this.tbsResponseData.responderID.valueBlock.valueHex)) {
-                certIndex = index;
-                break;
-              }
-            }
-            break;
-          default:
-            throw new Error("Wrong value for responderID");
+        const embeddedCerts = this.certs;
+        const trustedCerts = params.trustedCerts || [];
+        const issuerCerts = params.issuerCerts || [];
+        const trustedResponders = params.trustedResponders || [];
+        const candidateIndices = await _BasicOCSPResponse.collectResponderCandidates(embeddedCerts, this.tbsResponseData.responderID, crypto3);
+        if (candidateIndices.length === 0) {
+          throw new Error("No certificate matching the OCSP responderID was found in the response");
         }
-        if (certIndex === -1)
-          throw new Error("Correct certificate was not found in OCSP response");
-        signerCert = this.certs[certIndex];
-        const additionalCerts = [signerCert];
-        for (const cert of this.certs) {
-          const caCert = await checkCA(cert, signerCert);
-          if (caCert) {
-            additionalCerts.push(caCert);
+        const errors = [];
+        let firstCryptoError = null;
+        let signatureMismatch = false;
+        let hadValidSignature = false;
+        for (const idx of candidateIndices) {
+          const signerCert = embeddedCerts[idx];
+          let signatureOk;
+          try {
+            signatureOk = await this.verifyResponseSignature(signerCert, crypto3);
+          } catch (err) {
+            if (firstCryptoError === null) {
+              firstCryptoError = err;
+            }
+            errors.push(`candidate #${idx} signature error: ${err.message}`);
+            continue;
+          }
+          if (!signatureOk) {
+            signatureMismatch = true;
+            continue;
+          }
+          hadValidSignature = true;
+          try {
+            const isTrustedResponder = trustedResponders.length > 0 && _BasicOCSPResponse.containsCertificateByDer(trustedResponders, signerCert);
+            let validatedPathCerts = [];
+            if (!isTrustedResponder) {
+              validatedPathCerts = await _BasicOCSPResponse.validateSignerChain(signerCert, embeddedCerts, issuerCerts, trustedCerts, crypto3);
+            }
+            const authIssuerCandidates = [];
+            for (const cert of [...issuerCerts, ...embeddedCerts, ...trustedCerts, ...validatedPathCerts]) {
+              if (!_BasicOCSPResponse.containsCertificateByDer(authIssuerCandidates, cert)) {
+                authIssuerCandidates.push(cert);
+              }
+            }
+            let allAuthorized = true;
+            for (const singleResponse of this.tbsResponseData.responses) {
+              const authorized = await _BasicOCSPResponse.isAuthorizedResponderForCertID(signerCert, singleResponse.certID, authIssuerCandidates, trustedResponders, crypto3);
+              if (!authorized) {
+                allAuthorized = false;
+                break;
+              }
+            }
+            if (allAuthorized) {
+              return true;
+            } else {
+              errors.push(`candidate #${idx}: responder is not authorized for all SingleResponses`);
+            }
+          } catch (err) {
+            errors.push(`candidate #${idx}: ${err.message}`);
           }
         }
-        const certChain = new CertificateChainValidationEngine({
+        if (signatureMismatch && errors.length === 0 && firstCryptoError === null) {
+          return false;
+        }
+        if (hadValidSignature) {
+          throw new Error(`OCSP responder verification failed. Reasons: ${errors.join("; ")}`);
+        }
+        if (firstCryptoError) {
+          throw firstCryptoError;
+        }
+        throw new Error(`OCSP responder verification failed. Reasons: ${errors.join("; ")}`);
+      }
+      static containsCertificateByDer(certs, cert) {
+        const certDer = cert.toSchema(true).toBER(false);
+        return certs.some((c) => pvtsutils__namespace.BufferSourceConverter.isEqual(c.toSchema(true).toBER(false), certDer));
+      }
+      static async collectResponderCandidates(certs, responderID, crypto3 = getCrypto(true)) {
+        var _a2;
+        const indices = [];
+        if (responderID instanceof RelativeDistinguishedNames) {
+          for (const [index, certificate] of certs.entries()) {
+            if (certificate.subject.isEqual(responderID)) {
+              indices.push(index);
+            }
+          }
+        } else if (responderID instanceof asn1js__namespace.OctetString) {
+          for (const [index, certificate] of certs.entries()) {
+            const spk = certificate.subjectPublicKeyInfo.subjectPublicKey;
+            if (!((_a2 = spk.valueBlock) === null || _a2 === void 0 ? void 0 : _a2.valueHexView)) {
+              continue;
+            }
+            const hash = await crypto3.digest({ name: "sha-1" }, spk.valueBlock.valueHexView);
+            if (pvutils__namespace.isEqualBuffer(hash, responderID.valueBlock.valueHex)) {
+              indices.push(index);
+            }
+          }
+        } else {
+          throw new Error("Unsupported OCSP responderID type");
+        }
+        return indices;
+      }
+      async verifyResponseSignature(candidateCert, crypto3 = getCrypto(true)) {
+        return crypto3.verifyWithPublicKey(this.tbsResponseData.tbsView, this.signature, candidateCert.subjectPublicKeyInfo, this.signatureAlgorithm);
+      }
+      static async validateSignerChain(signerCert, embeddedCerts, issuerCerts, trustedCerts, crypto3 = getCrypto(true)) {
+        const additionalCerts = [];
+        const addIfCa = (cert) => {
+          const caCert = checkCA(cert, signerCert);
+          if (caCert && !_BasicOCSPResponse.containsCertificateByDer(additionalCerts, caCert)) {
+            additionalCerts.push(caCert);
+          }
+        };
+        for (const cert of issuerCerts) {
+          addIfCa(cert);
+        }
+        for (const cert of embeddedCerts) {
+          addIfCa(cert);
+        }
+        additionalCerts.push(signerCert);
+        const engine = new CertificateChainValidationEngine({
           certs: additionalCerts,
           trustedCerts
         });
-        const verificationResult = await certChain.verify({}, crypto3);
-        if (!verificationResult.result) {
-          throw new Error("Validation of signer's certificate failed");
+        const result = await engine.verify({}, crypto3);
+        if (!result.result || !result.certificatePath) {
+          throw new Error(`Validation of signer's certificate chain failed${result.resultMessage ? `: ${result.resultMessage}` : ""}`);
         }
-        return crypto3.verifyWithPublicKey(this.tbsResponseData.tbsView, this.signature, this.certs[certIndex].subjectPublicKeyInfo, this.signatureAlgorithm);
+        return result.certificatePath.slice(1);
+      }
+      static async findIssuersForCertID(certID, issuerCandidates, crypto3 = getCrypto(true)) {
+        const responseHashAlg = crypto3.getAlgorithmByOID(certID.hashAlgorithm.algorithmId, false);
+        if (!responseHashAlg || !("name" in responseHashAlg)) {
+          return [];
+        }
+        const hashAlgName = responseHashAlg.name;
+        const uniqueByDer = [];
+        for (const candidate of issuerCandidates) {
+          if (!_BasicOCSPResponse.containsCertificateByDer(uniqueByDer, candidate)) {
+            uniqueByDer.push(candidate);
+          }
+        }
+        const matched = [];
+        for (const candidate of uniqueByDer) {
+          const candidateID = new CertID();
+          try {
+            await candidateID.createForCertificate(candidate, {
+              hashAlgorithm: hashAlgName,
+              issuerCertificate: candidate
+            }, crypto3);
+          } catch {
+            continue;
+          }
+          if (candidateID.hashAlgorithm.algorithmId !== certID.hashAlgorithm.algorithmId) {
+            continue;
+          }
+          if (!pvtsutils__namespace.BufferSourceConverter.isEqual(candidateID.issuerNameHash.valueBlock.valueHexView, certID.issuerNameHash.valueBlock.valueHexView)) {
+            continue;
+          }
+          if (!pvtsutils__namespace.BufferSourceConverter.isEqual(candidateID.issuerKeyHash.valueBlock.valueHexView, certID.issuerKeyHash.valueBlock.valueHexView)) {
+            continue;
+          }
+          matched.push(candidate);
+        }
+        return matched;
+      }
+      static async certificateMatchesIssuerID(certificate, certID, crypto3 = getCrypto(true)) {
+        const responseHashAlg = crypto3.getAlgorithmByOID(certID.hashAlgorithm.algorithmId, false);
+        if (!responseHashAlg || !("name" in responseHashAlg)) {
+          return false;
+        }
+        const hashAlgName = responseHashAlg.name;
+        try {
+          const nameHash = await crypto3.digest({ name: hashAlgName }, certificate.subject.toSchema().toBER(false));
+          if (!pvtsutils__namespace.BufferSourceConverter.isEqual(new Uint8Array(nameHash), certID.issuerNameHash.valueBlock.valueHexView)) {
+            return false;
+          }
+          const keyBytes = certificate.subjectPublicKeyInfo.subjectPublicKey.valueBlock.valueHexView;
+          const keyHash = await crypto3.digest({ name: hashAlgName }, keyBytes);
+          return pvtsutils__namespace.BufferSourceConverter.isEqual(new Uint8Array(keyHash), certID.issuerKeyHash.valueBlock.valueHexView);
+        } catch {
+          return false;
+        }
+      }
+      static async isAuthorizedResponderForCertID(signerCert, certID, issuerCandidates, trustedResponders, crypto3 = getCrypto(true)) {
+        if (trustedResponders.length > 0 && _BasicOCSPResponse.containsCertificateByDer(trustedResponders, signerCert)) {
+          return true;
+        }
+        if (await _BasicOCSPResponse.certificateMatchesIssuerID(signerCert, certID, crypto3)) {
+          return true;
+        }
+        if (!_BasicOCSPResponse.certHasOCSPSigningEKU(signerCert)) {
+          return false;
+        }
+        if (!_BasicOCSPResponse.certKeyUsagePermitsDigitalSignature(signerCert)) {
+          return false;
+        }
+        const issuers = await _BasicOCSPResponse.findIssuersForCertID(certID, issuerCandidates, crypto3);
+        for (const issuerCert of issuers) {
+          if (!signerCert.issuer.isEqual(issuerCert.subject)) {
+            continue;
+          }
+          try {
+            const issued = await signerCert.verify(issuerCert, crypto3);
+            if (issued) {
+              return true;
+            }
+          } catch {
+          }
+        }
+        return false;
+      }
+      static certHasOCSPSigningEKU(cert) {
+        var _a2;
+        const ext = (_a2 = cert.extensions) === null || _a2 === void 0 ? void 0 : _a2.find((e) => e.extnID === ID_CE_EXT_KEY_USAGE);
+        if (!ext) {
+          return false;
+        }
+        const parsed = ext.parsedValue;
+        if (parsed instanceof ExtKeyUsage) {
+          return parsed.keyPurposes.includes(ID_KP_OCSP_SIGNING);
+        }
+        try {
+          const asn1 = asn1js__namespace.fromBER(ext.extnValue.valueBlock.valueHexView);
+          if (asn1.offset === -1)
+            return false;
+          if (!(asn1.result instanceof asn1js__namespace.Sequence))
+            return false;
+          const eku = new ExtKeyUsage({ schema: asn1.result });
+          return eku.keyPurposes.includes(ID_KP_OCSP_SIGNING);
+        } catch {
+          return false;
+        }
+      }
+      static certKeyUsagePermitsDigitalSignature(cert) {
+        var _a2;
+        const ext = (_a2 = cert.extensions) === null || _a2 === void 0 ? void 0 : _a2.find((e) => e.extnID === ID_CE_KEY_USAGE);
+        if (!ext) {
+          return true;
+        }
+        try {
+          const asn1 = asn1js__namespace.fromBER(ext.extnValue.valueBlock.valueHexView);
+          if (asn1.offset === -1)
+            return false;
+          if (!(asn1.result instanceof asn1js__namespace.BitString))
+            return false;
+          const bits = new Uint8Array(asn1.result.valueBlock.valueHexView);
+          if (bits.length === 0)
+            return false;
+          return (bits[0] & 128) !== 0;
+        } catch {
+          return false;
+        }
       }
     };
     BasicOCSPResponse.CLASS_NAME = "BasicOCSPResponse";
@@ -26245,15 +26915,7 @@ var require_build3 = __commonJS({
     var CSR_INFO_SUBJECT = `${CSR_INFO}.subject`;
     var CSR_INFO_SPKI = `${CSR_INFO}.subjectPublicKeyInfo`;
     var CSR_INFO_ATTRS = `${CSR_INFO}.attributes`;
-    var CLEAR_PROPS$f = [
-      CSR_INFO,
-      CSR_INFO_VERSION,
-      CSR_INFO_SUBJECT,
-      CSR_INFO_SPKI,
-      CSR_INFO_ATTRS,
-      SIGNATURE_ALGORITHM$2,
-      SIGNATURE_VALUE
-    ];
+    var CLEAR_PROPS$f = [CSR_INFO, CSR_INFO_VERSION, CSR_INFO_SUBJECT, CSR_INFO_SPKI, CSR_INFO_ATTRS, SIGNATURE_ALGORITHM$2, SIGNATURE_VALUE];
     function CertificationRequestInfo(parameters = {}) {
       const names = pvutils__namespace.getParametersValue(parameters, "names", {});
       return new asn1js__namespace.Sequence({
@@ -26336,10 +26998,7 @@ var require_build3 = __commonJS({
             CertificationRequestInfo(names.certificationRequestInfo || {}),
             new asn1js__namespace.Sequence({
               name: names.signatureAlgorithm || SIGNATURE_ALGORITHM$2,
-              value: [
-                new asn1js__namespace.ObjectIdentifier(),
-                new asn1js__namespace.Any({ optional: true })
-              ]
+              value: [new asn1js__namespace.ObjectIdentifier(), new asn1js__namespace.Any({ optional: true })]
             }),
             new asn1js__namespace.BitString({ name: names.signatureValue || SIGNATURE_VALUE })
           ]
@@ -26360,11 +27019,7 @@ var require_build3 = __commonJS({
         this.signatureValue = asn1.result.signatureValue;
       }
       encodeTBS() {
-        const outputArray = [
-          new asn1js__namespace.Integer({ value: this.version }),
-          this.subject.toSchema(),
-          this.subjectPublicKeyInfo.toSchema()
-        ];
+        const outputArray = [new asn1js__namespace.Integer({ value: this.version }), this.subject.toSchema(), this.subjectPublicKeyInfo.toSchema()];
         if (ATTRIBUTES$1 in this) {
           outputArray.push(new asn1js__namespace.Constructed({
             idBlock: {
@@ -26391,11 +27046,7 @@ var require_build3 = __commonJS({
           tbsSchema = this.encodeTBS();
         }
         return new asn1js__namespace.Sequence({
-          value: [
-            tbsSchema,
-            this.signatureAlgorithm.toSchema(),
-            this.signatureValue
-          ]
+          value: [tbsSchema, this.signatureAlgorithm.toSchema(), this.signatureValue]
         });
       }
       toJSON() {
@@ -26433,10 +27084,7 @@ var require_build3 = __commonJS({
     CertificationRequest.CLASS_NAME = "CertificationRequest";
     var DIGEST_ALGORITHM$1 = "digestAlgorithm";
     var DIGEST = "digest";
-    var CLEAR_PROPS$e = [
-      DIGEST_ALGORITHM$1,
-      DIGEST
-    ];
+    var CLEAR_PROPS$e = [DIGEST_ALGORITHM$1, DIGEST];
     var DigestInfo = class _DigestInfo extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -26498,10 +27146,7 @@ var require_build3 = __commonJS({
       }
       toSchema() {
         return new asn1js__namespace.Sequence({
-          value: [
-            this.digestAlgorithm.toSchema(),
-            this.digest
-          ]
+          value: [this.digestAlgorithm.toSchema(), this.digest]
         });
       }
       toJSON() {
@@ -26514,10 +27159,7 @@ var require_build3 = __commonJS({
     DigestInfo.CLASS_NAME = "DigestInfo";
     var E_CONTENT_TYPE = "eContentType";
     var E_CONTENT = "eContent";
-    var CLEAR_PROPS$d = [
-      E_CONTENT_TYPE,
-      E_CONTENT
-    ];
+    var CLEAR_PROPS$d = [E_CONTENT_TYPE, E_CONTENT];
     var EncapsulatedContentInfo = class _EncapsulatedContentInfo extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -26645,11 +27287,7 @@ var require_build3 = __commonJS({
     var MAC = "mac";
     var MAC_SALT = "macSalt";
     var ITERATIONS = "iterations";
-    var CLEAR_PROPS$c = [
-      MAC,
-      MAC_SALT,
-      ITERATIONS
-    ];
+    var CLEAR_PROPS$c = [MAC, MAC_SALT, ITERATIONS];
     var MacData = class _MacData extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -26725,10 +27363,7 @@ var require_build3 = __commonJS({
           this.iterations = asn1.result.iterations.valueBlock.valueDec;
       }
       toSchema() {
-        const outputArray = [
-          this.mac.toSchema(),
-          this.macSalt
-        ];
+        const outputArray = [this.mac.toSchema(), this.macSalt];
         if (this.iterations !== void 0) {
           outputArray.push(new asn1js__namespace.Integer({ value: this.iterations }));
         }
@@ -26750,10 +27385,7 @@ var require_build3 = __commonJS({
     MacData.CLASS_NAME = "MacData";
     var HASH_ALGORITHM = "hashAlgorithm";
     var HASHED_MESSAGE = "hashedMessage";
-    var CLEAR_PROPS$b = [
-      HASH_ALGORITHM,
-      HASHED_MESSAGE
-    ];
+    var CLEAR_PROPS$b = [HASH_ALGORITHM, HASHED_MESSAGE];
     var MessageImprint2 = class _MessageImprint extends PkiObject {
       static async create(hashAlgorithm, message, crypto3 = getCrypto(true)) {
         const hashAlgorithmOID = crypto3.getOIDByAlgorithm({ name: hashAlgorithm }, true, "hashAlgorithm");
@@ -26799,10 +27431,7 @@ var require_build3 = __commonJS({
         const names = pvutils__namespace.getParametersValue(parameters, "names", {});
         return new asn1js__namespace.Sequence({
           name: names.blockName || EMPTY_STRING,
-          value: [
-            AlgorithmIdentifier2.schema(names.hashAlgorithm || {}),
-            new asn1js__namespace.OctetString({ name: names.hashedMessage || EMPTY_STRING })
-          ]
+          value: [AlgorithmIdentifier2.schema(names.hashAlgorithm || {}), new asn1js__namespace.OctetString({ name: names.hashedMessage || EMPTY_STRING })]
         });
       }
       fromSchema(schema) {
@@ -26823,10 +27452,7 @@ var require_build3 = __commonJS({
       }
       toSchema() {
         return new asn1js__namespace.Sequence({
-          value: [
-            this.hashAlgorithm.toSchema(),
-            this.hashedMessage
-          ]
+          value: [this.hashAlgorithm.toSchema(), this.hashedMessage]
         });
       }
       toJSON() {
@@ -26839,10 +27465,7 @@ var require_build3 = __commonJS({
     MessageImprint2.CLASS_NAME = "MessageImprint";
     var REQ_CERT = "reqCert";
     var SINGLE_REQUEST_EXTENSIONS = "singleRequestExtensions";
-    var CLEAR_PROPS$a = [
-      REQ_CERT,
-      SINGLE_REQUEST_EXTENSIONS
-    ];
+    var CLEAR_PROPS$a = [REQ_CERT, SINGLE_REQUEST_EXTENSIONS];
     var Request = class _Request extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -26886,11 +27509,13 @@ var require_build3 = __commonJS({
                 tagClass: 3,
                 tagNumber: 0
               },
-              value: [Extensions.schema(names.extensions || {
-                names: {
-                  blockName: names.singleRequestExtensions || EMPTY_STRING
-                }
-              })]
+              value: [
+                Extensions.schema(names.extensions || {
+                  names: {
+                    blockName: names.singleRequestExtensions || EMPTY_STRING
+                  }
+                })
+              ]
             })
           ]
         });
@@ -26959,13 +27584,7 @@ var require_build3 = __commonJS({
     var TBS_REQUEST_REQUESTOR_NAME = `${TBS_REQUEST$1}.${REQUESTOR_NAME}`;
     var TBS_REQUEST_REQUESTS = `${TBS_REQUEST$1}.requests`;
     var TBS_REQUEST_REQUEST_EXTENSIONS = `${TBS_REQUEST$1}.${REQUEST_EXTENSIONS}`;
-    var CLEAR_PROPS$9 = [
-      TBS_REQUEST$1,
-      TBS_REQUEST_VERSION,
-      TBS_REQUEST_REQUESTOR_NAME,
-      TBS_REQUEST_REQUESTS,
-      TBS_REQUEST_REQUEST_EXTENSIONS
-    ];
+    var CLEAR_PROPS$9 = [TBS_REQUEST$1, TBS_REQUEST_VERSION, TBS_REQUEST_REQUESTOR_NAME, TBS_REQUEST_REQUESTS, TBS_REQUEST_REQUEST_EXTENSIONS];
     var TBSRequest = class _TBSRequest extends PkiObject {
       get tbs() {
         return pvtsutils__namespace.BufferSourceConverter.toArrayBuffer(this.tbsView);
@@ -27039,11 +27658,13 @@ var require_build3 = __commonJS({
                 tagClass: 3,
                 tagNumber: 1
               },
-              value: [GeneralName.schema(names.requestorName || {
-                names: {
-                  blockName: TBS_REQUEST_REQUESTOR_NAME
-                }
-              })]
+              value: [
+                GeneralName.schema(names.requestorName || {
+                  names: {
+                    blockName: TBS_REQUEST_REQUESTOR_NAME
+                  }
+                })
+              ]
             }),
             new asn1js__namespace.Sequence({
               name: names.requestList || "TBSRequest.requestList",
@@ -27060,11 +27681,13 @@ var require_build3 = __commonJS({
                 tagClass: 3,
                 tagNumber: 2
               },
-              value: [Extensions.schema(names.extensions || {
-                names: {
-                  blockName: names.requestExtensions || TBS_REQUEST_REQUEST_EXTENSIONS
-                }
-              })]
+              value: [
+                Extensions.schema(names.extensions || {
+                  names: {
+                    blockName: names.requestExtensions || TBS_REQUEST_REQUEST_EXTENSIONS
+                  }
+                })
+              ]
             })
           ]
         });
@@ -27204,10 +27827,12 @@ var require_build3 = __commonJS({
               },
               value: [
                 new asn1js__namespace.Sequence({
-                  value: [new asn1js__namespace.Repeated({
-                    name: names.certs || EMPTY_STRING,
-                    value: Certificate2.schema({})
-                  })]
+                  value: [
+                    new asn1js__namespace.Repeated({
+                      name: names.certs || EMPTY_STRING,
+                      value: Certificate2.schema({})
+                    })
+                  ]
                 })
               ]
             })
@@ -27215,11 +27840,7 @@ var require_build3 = __commonJS({
         });
       }
       fromSchema(schema) {
-        pvutils__namespace.clearProps(schema, [
-          SIGNATURE_ALGORITHM$1,
-          SIGNATURE$1,
-          CERTS
-        ]);
+        pvutils__namespace.clearProps(schema, [SIGNATURE_ALGORITHM$1, SIGNATURE$1, CERTS]);
         const asn1 = asn1js__namespace.compareSchema(schema, schema, _Signature.schema({
           names: {
             signatureAlgorithm: {
@@ -27273,10 +27894,7 @@ var require_build3 = __commonJS({
     Signature.CLASS_NAME = "Signature";
     var TBS_REQUEST = "tbsRequest";
     var OPTIONAL_SIGNATURE = "optionalSignature";
-    var CLEAR_PROPS$8 = [
-      TBS_REQUEST,
-      OPTIONAL_SIGNATURE
-    ];
+    var CLEAR_PROPS$8 = [TBS_REQUEST, OPTIONAL_SIGNATURE];
     var OCSPRequest = class _OCSPRequest extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -27353,9 +27971,7 @@ var require_build3 = __commonJS({
               tagClass: 3,
               tagNumber: 0
             },
-            value: [
-              this.optionalSignature.toSchema()
-            ]
+            value: [this.optionalSignature.toSchema()]
           }));
         return new asn1js__namespace.Sequence({
           value: outputArray
@@ -27395,10 +28011,7 @@ var require_build3 = __commonJS({
     OCSPRequest.CLASS_NAME = "OCSPRequest";
     var RESPONSE_TYPE = "responseType";
     var RESPONSE = "response";
-    var CLEAR_PROPS$7 = [
-      RESPONSE_TYPE,
-      RESPONSE
-    ];
+    var CLEAR_PROPS$7 = [RESPONSE_TYPE, RESPONSE];
     var ResponseBytes = class _ResponseBytes extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -27432,10 +28045,7 @@ var require_build3 = __commonJS({
         const names = pvutils__namespace.getParametersValue(parameters, "names", {});
         return new asn1js__namespace.Sequence({
           name: names.blockName || EMPTY_STRING,
-          value: [
-            new asn1js__namespace.ObjectIdentifier({ name: names.responseType || EMPTY_STRING }),
-            new asn1js__namespace.OctetString({ name: names.response || EMPTY_STRING })
-          ]
+          value: [new asn1js__namespace.ObjectIdentifier({ name: names.responseType || EMPTY_STRING }), new asn1js__namespace.OctetString({ name: names.response || EMPTY_STRING })]
         });
       }
       fromSchema(schema) {
@@ -27452,10 +28062,7 @@ var require_build3 = __commonJS({
       }
       toSchema() {
         return new asn1js__namespace.Sequence({
-          value: [
-            new asn1js__namespace.ObjectIdentifier({ value: this.responseType }),
-            this.response
-          ]
+          value: [new asn1js__namespace.ObjectIdentifier({ value: this.responseType }), this.response]
         });
       }
       toJSON() {
@@ -27523,10 +28130,7 @@ var require_build3 = __commonJS({
         });
       }
       fromSchema(schema) {
-        pvutils__namespace.clearProps(schema, [
-          RESPONSE_STATUS,
-          RESPONSE_BYTES
-        ]);
+        pvutils__namespace.clearProps(schema, [RESPONSE_STATUS, RESPONSE_BYTES]);
         const asn1 = asn1js__namespace.compareSchema(schema, schema, _OCSPResponse.schema());
         AsnError.assertSchema(asn1, this.className);
         this.responseStatus = asn1.result.responseStatus;
@@ -27606,9 +28210,7 @@ var require_build3 = __commonJS({
     var TYPE = "type";
     var ATTRIBUTES = "attributes";
     var ENCODED_VALUE = "encodedValue";
-    var CLEAR_PROPS$6 = [
-      ATTRIBUTES
-    ];
+    var CLEAR_PROPS$6 = [ATTRIBUTES];
     var SignedAndUnsignedAttributes = class _SignedAndUnsignedAttributes extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -27718,15 +28320,7 @@ var require_build3 = __commonJS({
     var SIGNER_INFO_SIGNATURE_ALGORITHM = `${SIGNER_INFO}.${SIGNATURE_ALGORITHM}`;
     var SIGNER_INFO_SIGNATURE = `${SIGNER_INFO}.${SIGNATURE}`;
     var SIGNER_INFO_UNSIGNED_ATTRS = `${SIGNER_INFO}.${UNSIGNED_ATTRS}`;
-    var CLEAR_PROPS$5 = [
-      SIGNER_INFO_VERSION,
-      SIGNER_INFO_SID,
-      SIGNER_INFO_DIGEST_ALGORITHM,
-      SIGNER_INFO_SIGNED_ATTRS,
-      SIGNER_INFO_SIGNATURE_ALGORITHM,
-      SIGNER_INFO_SIGNATURE,
-      SIGNER_INFO_UNSIGNED_ATTRS
-    ];
+    var CLEAR_PROPS$5 = [SIGNER_INFO_VERSION, SIGNER_INFO_SID, SIGNER_INFO_DIGEST_ALGORITHM, SIGNER_INFO_SIGNED_ATTRS, SIGNER_INFO_SIGNATURE_ALGORITHM, SIGNER_INFO_SIGNATURE, SIGNER_INFO_UNSIGNED_ATTRS];
     var SignerInfo = class _SignerInfo extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -27860,13 +28454,23 @@ var require_build3 = __commonJS({
           this.sid = new IssuerAndSerialNumber({ schema: currentSid });
         else
           this.sid = currentSid;
-        this.digestAlgorithm = new AlgorithmIdentifier2({ schema: asn1.result[SIGNER_INFO_DIGEST_ALGORITHM] });
+        this.digestAlgorithm = new AlgorithmIdentifier2({
+          schema: asn1.result[SIGNER_INFO_DIGEST_ALGORITHM]
+        });
         if (SIGNER_INFO_SIGNED_ATTRS in asn1.result)
-          this.signedAttrs = new SignedAndUnsignedAttributes({ type: 0, schema: asn1.result[SIGNER_INFO_SIGNED_ATTRS] });
-        this.signatureAlgorithm = new AlgorithmIdentifier2({ schema: asn1.result[SIGNER_INFO_SIGNATURE_ALGORITHM] });
+          this.signedAttrs = new SignedAndUnsignedAttributes({
+            type: 0,
+            schema: asn1.result[SIGNER_INFO_SIGNED_ATTRS]
+          });
+        this.signatureAlgorithm = new AlgorithmIdentifier2({
+          schema: asn1.result[SIGNER_INFO_SIGNATURE_ALGORITHM]
+        });
         this.signature = asn1.result[SIGNER_INFO_SIGNATURE];
         if (SIGNER_INFO_UNSIGNED_ATTRS in asn1.result)
-          this.unsignedAttrs = new SignedAndUnsignedAttributes({ type: 1, schema: asn1.result[SIGNER_INFO_UNSIGNED_ATTRS] });
+          this.unsignedAttrs = new SignedAndUnsignedAttributes({
+            type: 1,
+            schema: asn1.result[SIGNER_INFO_UNSIGNED_ATTRS]
+          });
       }
       toSchema() {
         if (_SignerInfo.compareWithDefault(SID, this.sid))
@@ -28055,11 +28659,13 @@ var require_build3 = __commonJS({
                 tagClass: 3,
                 tagNumber: 0
               },
-              value: [GeneralName.schema(names.tsa || {
-                names: {
-                  blockName: TST_INFO_TSA
-                }
-              })]
+              value: [
+                GeneralName.schema(names.tsa || {
+                  names: {
+                    blockName: TST_INFO_TSA
+                  }
+                })
+              ]
             }),
             new asn1js__namespace.Constructed({
               optional: true,
@@ -28187,14 +28793,7 @@ var require_build3 = __commonJS({
     var SIGNED_DATA_CERTIFICATES = `${SIGNED_DATA}.${CERTIFICATES}`;
     var SIGNED_DATA_CRLS = `${SIGNED_DATA}.${CRLS}`;
     var SIGNED_DATA_SIGNER_INFOS = `${SIGNED_DATA}.${SIGNER_INFOS}`;
-    var CLEAR_PROPS$3 = [
-      SIGNED_DATA_VERSION,
-      SIGNED_DATA_DIGEST_ALGORITHMS,
-      SIGNED_DATA_ENCAP_CONTENT_INFO,
-      SIGNED_DATA_CERTIFICATES,
-      SIGNED_DATA_CRLS,
-      SIGNED_DATA_SIGNER_INFOS
-    ];
+    var CLEAR_PROPS$3 = [SIGNED_DATA_VERSION, SIGNED_DATA_DIGEST_ALGORITHMS, SIGNED_DATA_ENCAP_CONTENT_INFO, SIGNED_DATA_CERTIFICATES, SIGNED_DATA_CRLS, SIGNED_DATA_SIGNER_INFOS];
     var SignedDataVerifyError = class extends Error {
       constructor({ message, code = 0, date = /* @__PURE__ */ new Date(), signatureVerified = null, signerCertificate = null, signerCertificateVerified = null, timestampSerial = null, certificatePath = [] }) {
         super(message);
@@ -28326,7 +28925,9 @@ var require_build3 = __commonJS({
         this.version = asn1.result[SIGNED_DATA_VERSION].valueBlock.valueDec;
         if (SIGNED_DATA_DIGEST_ALGORITHMS in asn1.result)
           this.digestAlgorithms = Array.from(asn1.result[SIGNED_DATA_DIGEST_ALGORITHMS], (algorithm) => new AlgorithmIdentifier2({ schema: algorithm }));
-        this.encapContentInfo = new EncapsulatedContentInfo({ schema: asn1.result[SIGNED_DATA_ENCAP_CONTENT_INFO] });
+        this.encapContentInfo = new EncapsulatedContentInfo({
+          schema: asn1.result[SIGNED_DATA_ENCAP_CONTENT_INFO]
+        });
         if (SIGNED_DATA_CERTIFICATES in asn1.result) {
           const certificateSet = new CertificateSet({
             schema: new asn1js__namespace.Set({
@@ -28722,11 +29323,7 @@ var require_build3 = __commonJS({
     var AUTH_SAFE = "authSafe";
     var MAC_DATA = "macData";
     var PARSED_VALUE = "parsedValue";
-    var CLERA_PROPS = [
-      VERSION$1,
-      AUTH_SAFE,
-      MAC_DATA
-    ];
+    var CLERA_PROPS = [VERSION$1, AUTH_SAFE, MAC_DATA];
     var PFX = class _PFX extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -28814,10 +29411,7 @@ var require_build3 = __commonJS({
           this.macData = new MacData({ schema: asn1.result.macData });
       }
       toSchema() {
-        const outputArray = [
-          new asn1js__namespace.Integer({ value: this.version }),
-          this.authSafe.toSchema()
-        ];
+        const outputArray = [new asn1js__namespace.Integer({ value: this.version }), this.authSafe.toSchema()];
         if (this.macData) {
           outputArray.push(this.macData.toSchema());
         }
@@ -28897,21 +29491,15 @@ var require_build3 = __commonJS({
               const signedAttr = [];
               signedAttr.push(new Attribute({
                 type: "1.2.840.113549.1.9.3",
-                values: [
-                  new asn1js__namespace.ObjectIdentifier({ value: "1.2.840.113549.1.7.1" })
-                ]
+                values: [new asn1js__namespace.ObjectIdentifier({ value: "1.2.840.113549.1.7.1" })]
               }));
               signedAttr.push(new Attribute({
                 type: "1.2.840.113549.1.9.5",
-                values: [
-                  new asn1js__namespace.UTCTime({ valueDate: /* @__PURE__ */ new Date() })
-                ]
+                values: [new asn1js__namespace.UTCTime({ valueDate: /* @__PURE__ */ new Date() })]
               }));
               signedAttr.push(new Attribute({
                 type: "1.2.840.113549.1.9.4",
-                values: [
-                  new asn1js__namespace.OctetString({ valueHex: result })
-                ]
+                values: [new asn1js__namespace.OctetString({ valueHex: result })]
               }));
               cmsSigned.signerInfos.push(new SignerInfo({
                 version: 1,
@@ -28992,11 +29580,7 @@ var require_build3 = __commonJS({
     var STATUS$1 = "status";
     var STATUS_STRINGS = "statusStrings";
     var FAIL_INFO = "failInfo";
-    var CLEAR_PROPS$2 = [
-      STATUS$1,
-      STATUS_STRINGS,
-      FAIL_INFO
-    ];
+    var CLEAR_PROPS$2 = [STATUS$1, STATUS_STRINGS, FAIL_INFO];
     exports.PKIStatus = void 0;
     (function(PKIStatus2) {
       PKIStatus2[PKIStatus2["granted"] = 0] = "granted";
@@ -29128,14 +29712,7 @@ var require_build3 = __commonJS({
     var TIME_STAMP_REQ_NONCE = `${TIME_STAMP_REQ}.${NONCE}`;
     var TIME_STAMP_REQ_CERT_REQ = `${TIME_STAMP_REQ}.${CERT_REQ}`;
     var TIME_STAMP_REQ_EXTENSIONS = `${TIME_STAMP_REQ}.${EXTENSIONS}`;
-    var CLEAR_PROPS$1 = [
-      TIME_STAMP_REQ_VERSION,
-      TIME_STAMP_REQ_MESSAGE_IMPRINT,
-      TIME_STAMP_REQ_POLICY,
-      TIME_STAMP_REQ_NONCE,
-      TIME_STAMP_REQ_CERT_REQ,
-      TIME_STAMP_REQ_EXTENSIONS
-    ];
+    var CLEAR_PROPS$1 = [TIME_STAMP_REQ_VERSION, TIME_STAMP_REQ_MESSAGE_IMPRINT, TIME_STAMP_REQ_POLICY, TIME_STAMP_REQ_NONCE, TIME_STAMP_REQ_CERT_REQ, TIME_STAMP_REQ_EXTENSIONS];
     var TimeStampReq2 = class _TimeStampReq extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -29220,10 +29797,12 @@ var require_build3 = __commonJS({
                 tagClass: 3,
                 tagNumber: 0
               },
-              value: [new asn1js__namespace.Repeated({
-                name: names.extensions || TIME_STAMP_REQ_EXTENSIONS,
-                value: Extension.schema()
-              })]
+              value: [
+                new asn1js__namespace.Repeated({
+                  name: names.extensions || TIME_STAMP_REQ_EXTENSIONS,
+                  value: Extension.schema()
+                })
+              ]
             })
           ]
         });
@@ -29233,7 +29812,9 @@ var require_build3 = __commonJS({
         const asn1 = asn1js__namespace.compareSchema(schema, schema, _TimeStampReq.schema());
         AsnError.assertSchema(asn1, this.className);
         this.version = asn1.result[TIME_STAMP_REQ_VERSION].valueBlock.valueDec;
-        this.messageImprint = new MessageImprint2({ schema: asn1.result[TIME_STAMP_REQ_MESSAGE_IMPRINT] });
+        this.messageImprint = new MessageImprint2({
+          schema: asn1.result[TIME_STAMP_REQ_MESSAGE_IMPRINT]
+        });
         if (TIME_STAMP_REQ_POLICY in asn1.result)
           this.reqPolicy = asn1.result[TIME_STAMP_REQ_POLICY].valueBlock.toString();
         if (TIME_STAMP_REQ_NONCE in asn1.result)
@@ -29289,10 +29870,7 @@ var require_build3 = __commonJS({
     var TIME_STAMP_RESP = "TimeStampResp";
     var TIME_STAMP_RESP_STATUS = `${TIME_STAMP_RESP}.${STATUS}`;
     var TIME_STAMP_RESP_TOKEN = `${TIME_STAMP_RESP}.${TIME_STAMP_TOKEN}`;
-    var CLEAR_PROPS = [
-      TIME_STAMP_RESP_STATUS,
-      TIME_STAMP_RESP_TOKEN
-    ];
+    var CLEAR_PROPS = [TIME_STAMP_RESP_STATUS, TIME_STAMP_RESP_TOKEN];
     var TimeStampResp2 = class _TimeStampResp extends PkiObject {
       constructor(parameters = {}) {
         super();
@@ -29375,7 +29953,11 @@ var require_build3 = __commonJS({
         const signed = new SignedData2({ schema: this.timeStampToken.content });
         return signed.sign(privateKey, 0, hashAlgorithm, void 0, crypto3);
       }
-      async verify(verificationParameters = { signer: 0, trustedCerts: [], data: EMPTY_BUFFER }, crypto3 = getCrypto(true)) {
+      async verify(verificationParameters = {
+        signer: 0,
+        trustedCerts: [],
+        data: EMPTY_BUFFER
+      }, crypto3 = getCrypto(true)) {
         this.assertContentType();
         const signed = new SignedData2({ schema: this.timeStampToken.content });
         return signed.verify(verificationParameters, crypto3);
@@ -29611,18 +30193,31 @@ var require_build3 = __commonJS({
 });
 
 // examples/web3-agent-kit-integration-spike-v1.1/verify.source.mjs
-import { createHash as createHash2, createPublicKey as createPublicKey3 } from "node:crypto";
+import { createHash as createHash2, createPublicKey as createPublicKey4 } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // node_modules/viem/_esm/accounts/utils/publicKeyToAddress.js
+init_base();
 init_getAddress();
 init_keccak256();
 function publicKeyToAddress(publicKey) {
+  if (publicKey.length !== 132 || !publicKey.startsWith("0x04"))
+    throw new InvalidPublicKeyError({ publicKey });
   const address = keccak256(`0x${publicKey.substring(4)}`).substring(26);
   return checksumAddress(`0x${address}`);
 }
+var InvalidPublicKeyError = class extends BaseError {
+  constructor({ publicKey }) {
+    super(`Public key "${publicKey}" is invalid.`, {
+      metaMessages: [
+        "- Public key must be uncompressed: 65 bytes with a `0x04` prefix."
+      ],
+      name: "publicKeyToAddress.InvalidPublicKeyError"
+    });
+  }
+};
 
 // node_modules/viem/_esm/utils/signature/recoverPublicKey.js
 init_isHex();
@@ -29635,8 +30230,11 @@ async function recoverPublicKey({ hash, signature }) {
   const signature_ = (() => {
     if (typeof signature === "object" && "r" in signature && "s" in signature) {
       const { r, s, v, yParity } = signature;
-      const yParityOrV2 = Number(yParity ?? v);
-      const recoveryBit2 = toRecoveryBit(yParityOrV2);
+      const recoveryBit2 = (() => {
+        if (yParity === void 0 && v !== void 0 && v >= 35n)
+          return v % 2n === 0n ? 1 : 0;
+        return toRecoveryBit(Number(yParity ?? v));
+      })();
       return new secp256k12.Signature(hexToBigInt(r), hexToBigInt(s)).addRecoveryBit(recoveryBit2);
     }
     const signatureHex = isHex(signature) ? signature : toHex(signature);
@@ -29680,7 +30278,8 @@ init_base();
 var InvalidDomainError = class extends BaseError {
   constructor({ domain }) {
     super(`Invalid domain "${stringify(domain)}".`, {
-      metaMessages: ["Must be a valid EIP-712 domain."]
+      metaMessages: ["Must be a valid EIP-712 domain."],
+      name: "InvalidDomainError"
     });
   }
 };
@@ -29688,23 +30287,26 @@ var InvalidPrimaryTypeError = class extends BaseError {
   constructor({ primaryType, types }) {
     super(`Invalid primary type \`${primaryType}\` must be one of \`${JSON.stringify(Object.keys(types))}\`.`, {
       docsPath: "/api/glossary/Errors#typeddatainvalidprimarytypeerror",
-      metaMessages: ["Check that the primary type is a key in `types`."]
+      metaMessages: ["Check that the primary type is a key in `types`."],
+      name: "InvalidPrimaryTypeError"
     });
   }
 };
 var InvalidStructTypeError = class extends BaseError {
   constructor({ type }) {
     super(`Struct type "${type}" is invalid.`, {
-      metaMessages: ["Struct type must not be a Solidity type."],
+      metaMessages: [
+        'Struct type must contain only letters, digits, "_", "$" and ":", and must not be a Solidity type.'
+      ],
       name: "InvalidStructTypeError"
     });
   }
 };
 var InvalidTypedDataTypeError = class extends BaseError {
   constructor({ type }) {
-    const canonicalType = type.replace(/^(u?int)/, "$&256");
+    const isAlias = /^u?int(\[[0-9]*\])*$/.test(type);
     super(`Type "${type}" is not a valid EIP-712 type.`, {
-      metaMessages: [`Use "${canonicalType}" instead.`],
+      metaMessages: isAlias ? [`Use "${type.replace(/^(u?int)/, "$&256")}" instead.`] : void 0,
       name: "InvalidTypedDataTypeError"
     });
   }
@@ -29721,9 +30323,6 @@ function validateTypedData(parameters) {
     for (const param of struct) {
       const { name, type } = param;
       const value = data[name];
-      const baseType = type.replace(/(\[[0-9]*\])+$/, "");
-      if (baseType === "int" || baseType === "uint")
-        throw new InvalidTypedDataTypeError({ type });
       const integerMatch = type.match(integerRegex);
       if (integerMatch && (typeof value === "number" || typeof value === "bigint")) {
         const [_type, base, size_] = integerMatch;
@@ -29743,13 +30342,34 @@ function validateTypedData(parameters) {
             givenSize: size(value)
           });
       }
-      const struct2 = types[type];
-      if (struct2) {
-        validateReference(type);
-        validateData(struct2, value);
-      }
+      if (Object.hasOwn(types, type))
+        validateData(types[type], value);
+      if (type.endsWith("]"))
+        validateArray(type, value);
     }
   };
+  const validateArray = (type, value) => {
+    if (!Array.isArray(value))
+      return;
+    const inner = type.slice(0, type.lastIndexOf("["));
+    const length = type.slice(type.lastIndexOf("[") + 1, -1);
+    if (length && value.length !== Number.parseInt(length, 10))
+      throw new AbiEncodingArrayLengthMismatchError({
+        expectedLength: Number.parseInt(length, 10),
+        givenLength: value.length,
+        type
+      });
+    for (const item of value)
+      if (inner.endsWith("]"))
+        validateArray(inner, item);
+      else if (Object.hasOwn(types, inner) && item)
+        validateData(types[inner], item);
+  };
+  for (const type of Object.keys(types))
+    validateReference(type);
+  for (const struct of Object.values(types))
+    for (const field of struct ?? [])
+      validateField2(field.type, types);
   if (types.EIP712Domain && domain) {
     if (typeof domain !== "object")
       throw new InvalidDomainError({ domain });
@@ -29764,21 +30384,28 @@ function validateTypedData(parameters) {
 }
 function getTypesForEIP712Domain({ domain }) {
   return [
-    typeof domain?.name === "string" && { name: "name", type: "string" },
-    domain?.version && { name: "version", type: "string" },
-    (typeof domain?.chainId === "number" || typeof domain?.chainId === "bigint") && {
-      name: "chainId",
-      type: "uint256"
-    },
-    domain?.verifyingContract && {
+    domain?.name != null && { name: "name", type: "string" },
+    domain?.version != null && { name: "version", type: "string" },
+    domain?.chainId != null && { name: "chainId", type: "uint256" },
+    domain?.verifyingContract != null && {
       name: "verifyingContract",
       type: "address"
     },
-    domain?.salt && { name: "salt", type: "bytes32" }
+    domain?.salt != null && { name: "salt", type: "bytes32" }
   ].filter(Boolean);
 }
+function validateField2(type, types) {
+  const baseType = type.replace(/(\[[0-9]*\])+$/, "");
+  if (baseType === "int" || baseType === "uint")
+    throw new InvalidTypedDataTypeError({ type });
+  if (!Object.hasOwn(types, baseType) && !isSolidityType(baseType))
+    throw new InvalidTypedDataTypeError({ type });
+}
+function isSolidityType(type) {
+  return type === "address" || type === "bool" || type === "string" || bytesRegex.test(type) || integerRegex.test(type);
+}
 function validateReference(type) {
-  if (type === "address" || type === "bool" || type === "string" || type.startsWith("bytes") || type.startsWith("uint") || type.startsWith("int"))
+  if (!/^[A-Za-z0-9_$:]+$/.test(type) || type === "address" || type === "bool" || type === "string" || /^(u?int|bytes)[0-9]*$/.test(type))
     throw new InvalidStructTypeError({ type });
 }
 
@@ -29820,15 +30447,23 @@ function hashStruct({ data, primaryType, types }) {
   const encoded = encodeData({
     data,
     primaryType,
+    typeHashes: /* @__PURE__ */ new Map(),
     types
   });
   return keccak256(encoded);
 }
-function encodeData({ data, primaryType, types }) {
+function encodeData({ data, primaryType, typeHashes, types }) {
   const encodedTypes = [{ type: "bytes32" }];
-  const encodedValues = [hashType({ primaryType, types })];
+  const encodedValues = [
+    typeHashes.get(primaryType) ?? (() => {
+      const hash = hashType({ primaryType, types });
+      typeHashes.set(primaryType, hash);
+      return hash;
+    })()
+  ];
   for (const field of types[primaryType]) {
     const [type, value] = encodeField({
+      typeHashes,
       types,
       name: field.name,
       type: field.type,
@@ -29854,8 +30489,7 @@ function encodeType({ primaryType, types }) {
   return result;
 }
 function findTypeDependencies({ primaryType: primaryType_, types }, results = /* @__PURE__ */ new Set()) {
-  const match = primaryType_.match(/^\w*/u);
-  const primaryType = match?.[0];
+  const primaryType = primaryType_.replace(/(\[[0-9]*\])+$/, "");
   if (results.has(primaryType) || types[primaryType] === void 0) {
     return results;
   }
@@ -29865,11 +30499,11 @@ function findTypeDependencies({ primaryType: primaryType_, types }, results = /*
   }
   return results;
 }
-function encodeField({ types, name, type, value }) {
+function encodeField({ typeHashes, types, name, type, value }) {
   if (types[type] !== void 0) {
     return [
       { type: "bytes32" },
-      keccak256(encodeData({ data: value, primaryType: type, types }))
+      keccak256(encodeData({ data: value, primaryType: type, typeHashes, types }))
     ];
   }
   if (type === "bytes")
@@ -29881,6 +30515,7 @@ function encodeField({ types, name, type, value }) {
     const typeValuePairs = value.map((item) => encodeField({
       name,
       type: parsedType,
+      typeHashes,
       types,
       value: item
     }));
@@ -29930,65 +30565,8 @@ function errorCode(error) {
   return typeof error.code === "string" ? error.code : void 0;
 }
 
-// src/domain/binding.mjs
-var BINDING_CODES = Object.freeze({
-  CHAIN_MISMATCH: "CHAIN_MISMATCH",
-  SENDER_MISMATCH: "SENDER_MISMATCH",
-  RECIPIENT_MISMATCH: "RECIPIENT_MISMATCH",
-  ASSET_MISMATCH: "ASSET_MISMATCH",
-  AMOUNT_MISMATCH: "AMOUNT_MISMATCH",
-  ACTION_MISMATCH: "ACTION_MISMATCH",
-  NONCE_MISMATCH: "NONCE_MISMATCH",
-  OUTSIDE_TIME_WINDOW: "OUTSIDE_TIME_WINDOW",
-  INSUFFICIENT_FINALITY: "INSUFFICIENT_FINALITY",
-  GAS_LIMIT_EXCEEDED: "GAS_LIMIT_EXCEEDED",
-  AMBIGUOUS_TRANSFER: "AMBIGUOUS_TRANSFER",
-  EXECUTION_UNAVAILABLE: "EXECUTION_UNAVAILABLE",
-  EXECUTOR_MISMATCH: "EXECUTOR_MISMATCH",
-  CALL_TARGET_MISMATCH: "CALL_TARGET_MISMATCH",
-  CALLDATA_MISMATCH: "CALLDATA_MISMATCH",
-  TRANSACTION_VALUE_MISMATCH: "TRANSACTION_VALUE_MISMATCH",
-  AUTHORIZATION_AFTER_EXECUTION: "AUTHORIZATION_AFTER_EXECUTION",
-  OUTSIDE_AUTHORIZATION_WINDOW: "OUTSIDE_AUTHORIZATION_WINDOW"
-});
-var same = (a, b) => String(a ?? "").toLowerCase() === String(b ?? "").toLowerCase();
-function bindIntentExecution(intent, execution, now = execution.observedAt ?? Math.floor(Date.now() / 1e3)) {
-  const reasons = [];
-  const exactCall = intent.executionProfile === "priorseal.execution-profile.exact-call.v1";
-  if (execution?.executionDataAvailable === false) reasons.push(BINDING_CODES.EXECUTION_UNAVAILABLE);
-  if (execution.chainId !== intent.chainId) reasons.push(BINDING_CODES.CHAIN_MISMATCH);
-  if (!same(execution.action, intent.action)) reasons.push(BINDING_CODES.ACTION_MISMATCH);
-  if (!same(execution.sender, intent.sender)) reasons.push(BINDING_CODES.SENDER_MISMATCH);
-  if (!exactCall && !same(execution.recipient, intent.recipient)) reasons.push(BINDING_CODES.RECIPIENT_MISMATCH);
-  if (!exactCall && !same(execution.asset, intent.asset)) reasons.push(BINDING_CODES.ASSET_MISMATCH);
-  if (!exactCall && String(execution.amount ?? "") !== String(intent.amount)) reasons.push(BINDING_CODES.AMOUNT_MISMATCH);
-  if (String(execution.nonce ?? "") !== String(intent.nonce ?? "0")) reasons.push(BINDING_CODES.NONCE_MISMATCH);
-  if (intent.callTarget != null && !same(execution.target, intent.callTarget)) reasons.push(BINDING_CODES.CALL_TARGET_MISMATCH);
-  if (intent.calldataHash != null && !same(execution.calldataHash, intent.calldataHash)) reasons.push(BINDING_CODES.CALLDATA_MISMATCH);
-  if (intent.transactionValue != null && String(execution.nativeValue ?? "") !== String(intent.transactionValue)) reasons.push(BINDING_CODES.TRANSACTION_VALUE_MISMATCH);
-  const executedAt = execution.executedAt ?? execution.observedAt;
-  if (executedAt != null && executedAt > intent.validUntil) reasons.push(BINDING_CODES.OUTSIDE_TIME_WINDOW);
-  const constraints = intent.constraints ?? {};
-  if (constraints.minConfirmations != null && Number(execution.confirmations ?? 0) < Number(constraints.minConfirmations)) reasons.push(BINDING_CODES.INSUFFICIENT_FINALITY);
-  if (constraints.maxGasUsed != null) {
-    if (execution.gasUsed == null) reasons.push(BINDING_CODES.EXECUTION_UNAVAILABLE);
-    else if (BigInt(execution.gasUsed) > BigInt(constraints.maxGasUsed)) reasons.push(BINDING_CODES.GAS_LIMIT_EXCEEDED);
-  }
-  if (!exactCall && Array.isArray(execution.transfers) && execution.transfers.length > 1 && !execution.transferMatchUnique) reasons.push(BINDING_CODES.AMBIGUOUS_TRANSFER);
-  return { bound: reasons.length === 0, reasonCodes: [...new Set(reasons)] };
-}
-
-// src/domain/errors.mjs
-var PriorSealError = class extends Error {
-  code;
-  details;
-  constructor(code, message, details = {}) {
-    super(message);
-    this.name = "PriorSealError";
-    this.code = code;
-    this.details = details;
-  }
-};
+// src/domain/authorization.mjs
+import { createPublicKey as createPublicKey3, verify as verifyNodeSignature } from "node:crypto";
 
 // src/domain/canonical-json.mjs
 import { createHash } from "node:crypto";
@@ -30014,6 +30592,18 @@ function sha256Hex(value) {
 function hashJson(value) {
   return sha256Hex(canonicalize(value));
 }
+
+// src/domain/errors.mjs
+var PriorSealError = class extends Error {
+  code;
+  details;
+  constructor(code, message, details = {}) {
+    super(message);
+    this.name = "PriorSealError";
+    this.code = code;
+    this.details = details;
+  }
+};
 
 // src/shared/safe-json.mjs
 var FORBIDDEN_KEYS = /* @__PURE__ */ new Set(["__proto__", "prototype", "constructor"]);
@@ -30072,37 +30662,544 @@ function unixSeconds(value, field) {
   return result;
 }
 
+// src/domain/hyperliquid.mjs
+var HYPERLIQUID_MAINNET_CHAIN_REF = "hyperliquid:mainnet";
+var HYPERLIQUID_SPOT_IOC_PROFILE = "priorseal.execution-profile.hyperliquid-spot-ioc.v1";
+var HYPERLIQUID_SPOT_IOC_ACTION = "HYPERLIQUID_SPOT_IOC_ORDER";
+var HYPERLIQUID_MAX_SPOT_IOC_LIFETIME_MS = 5 * 6e4;
+var HYPERLIQUID_OUTCOME_ASSET_ID_MIN = 1e8;
+var HYPERLIQUID_TERMINAL_ORDER_STATUSES = [
+  "filled",
+  "canceled",
+  "marginCanceled",
+  "vaultWithdrawalCanceled",
+  "openInterestCapCanceled",
+  "selfTradeCanceled",
+  "reduceOnlyCanceled",
+  "siblingFilledCanceled",
+  "delistedCanceled",
+  "liquidatedCanceled",
+  "scheduledCancel",
+  "rejected",
+  "tickRejected",
+  "minTradeNtlRejected",
+  "perpMarginRejected",
+  "reduceOnlyRejected",
+  "badAloPxRejected",
+  "iocCancelRejected",
+  "badTriggerPxRejected",
+  "marketOrderNoLiquidityRejected",
+  "positionIncreaseAtOpenInterestCapRejected",
+  "positionFlipAtOpenInterestCapRejected",
+  "tooAggressiveAtOpenInterestCapRejected",
+  "openInterestIncreaseRejected",
+  "insufficientSpotBalanceRejected",
+  "oracleRejected",
+  "perpMaxPositionRejected"
+];
+function normalizeHyperliquidSpotIocOrder(value) {
+  const input = assertOnlyFields(value, ["assetId", "isBuy", "limitPrice", "size", "timeInForce", "clientOrderId", "expiresAfter"], "hyperliquidOrder");
+  if (!Number.isSafeInteger(input.assetId) || Number(input.assetId) < 1e4 || Number(input.assetId) >= HYPERLIQUID_OUTCOME_ASSET_ID_MIN) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "Hyperliquid spot assetId must be a spot-pair integer from 10000 through 99999999");
+  if (typeof input.isBuy !== "boolean") throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "Hyperliquid isBuy must be a boolean");
+  if (input.timeInForce !== "Ioc") throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "Only Hyperliquid IOC orders are supported");
+  if (typeof input.clientOrderId !== "string" || !/^0x[0-9a-fA-F]{32}$/.test(input.clientOrderId)) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "Hyperliquid clientOrderId must be a 16-byte hex cloid");
+  if (!Number.isSafeInteger(input.expiresAfter) || Number(input.expiresAfter) <= 0) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "Hyperliquid expiresAfter must be a positive millisecond timestamp");
+  return {
+    assetId: Number(input.assetId),
+    isBuy: input.isBuy,
+    limitPrice: decimal(input.limitPrice, "limitPrice"),
+    size: positiveDecimal(input.size, "size"),
+    timeInForce: "Ioc",
+    clientOrderId: input.clientOrderId.toLowerCase(),
+    expiresAfter: Number(input.expiresAfter)
+  };
+}
+function normalizeHyperliquidSpotIocExecution(value) {
+  const input = assertOnlyFields(value, ["assetId", "isBuy", "limitPrice", "size", "timeInForce", "clientOrderId", "expiresAfter", "orderId", "orderStatus", "filledSize", "averagePrice", "fee", "statusTimestamp"], "hyperliquidExecution");
+  const order = normalizeHyperliquidSpotIocOrder({
+    assetId: input.assetId,
+    isBuy: input.isBuy,
+    limitPrice: input.limitPrice,
+    size: input.size,
+    timeInForce: input.timeInForce,
+    clientOrderId: input.clientOrderId,
+    expiresAfter: input.expiresAfter
+  });
+  if (!/^(0|[1-9][0-9]*)$/.test(String(input.orderId ?? ""))) throw new PriorSealError("INVALID_HYPERLIQUID_EXECUTION", "Hyperliquid orderId must be an unsigned integer");
+  const disposition = hyperliquidTerminalDisposition(input.orderStatus);
+  if (!disposition) throw new PriorSealError("INVALID_HYPERLIQUID_EXECUTION", "Hyperliquid orderStatus is not terminal");
+  if (!Number.isSafeInteger(input.statusTimestamp) || Number(input.statusTimestamp) <= 0) throw new PriorSealError("INVALID_HYPERLIQUID_EXECUTION", "Hyperliquid statusTimestamp must be a positive millisecond timestamp");
+  const filledSize = decimal(input.filledSize, "filledSize");
+  const averagePrice = input.averagePrice === null ? null : positiveDecimal(input.averagePrice, "averagePrice");
+  const fee = input.fee === null ? null : decimal(input.fee, "fee");
+  if (compareDecimal(filledSize, order.size) > 0) throw new PriorSealError("INVALID_HYPERLIQUID_EXECUTION", "Hyperliquid filledSize exceeds the authorized order size");
+  if (disposition === "FILLED" && compareDecimal(filledSize, order.size) !== 0) throw new PriorSealError("INVALID_HYPERLIQUID_EXECUTION", "A filled Hyperliquid order requires complete fill evidence");
+  if (disposition === "REJECTED" && compareDecimal(filledSize, "0") !== 0) throw new PriorSealError("INVALID_HYPERLIQUID_EXECUTION", "A rejected Hyperliquid order cannot have fills");
+  if (compareDecimal(filledSize, "0") === 0 && averagePrice !== null) throw new PriorSealError("INVALID_HYPERLIQUID_EXECUTION", "A zero-fill order cannot have an average price");
+  if (compareDecimal(filledSize, "0") > 0 && averagePrice === null) throw new PriorSealError("INVALID_HYPERLIQUID_EXECUTION", "A nonzero fill requires an average price");
+  if (averagePrice !== null && (order.isBuy ? compareDecimal(averagePrice, order.limitPrice) > 0 : compareDecimal(averagePrice, order.limitPrice) < 0)) throw new PriorSealError("INVALID_HYPERLIQUID_EXECUTION", "Hyperliquid fill price exceeds the authorized IOC limit");
+  return { ...order, orderId: String(input.orderId), orderStatus: input.orderStatus, filledSize, averagePrice, fee, statusTimestamp: Number(input.statusTimestamp) };
+}
+function hyperliquidTerminalDisposition(value) {
+  if (value === "filled") return "FILLED";
+  if (typeof value !== "string" || !HYPERLIQUID_TERMINAL_ORDER_STATUSES.includes(value)) return null;
+  return value.endsWith("Rejected") || value === "rejected" ? "REJECTED" : "CANCELED";
+}
+function normalizeHyperliquidInfoObservationEvidence(value) {
+  const input = assertOnlyFields(value, ["schema", "endpointHash", "orderStatusRequestHash", "orderStatusResponseHash", "fillRequestHashes", "fillResponseHashes", "fillPageCount", "fillResponseCount", "relevantFillCount", "fillsComplete", "observedAtMillis"], "hyperliquidInfoObservation");
+  const hash = (field) => {
+    if (typeof input[field] !== "string" || !/^[0-9a-f]{64}$/.test(input[field])) throw new PriorSealError("INVALID_HYPERLIQUID_EVIDENCE", `Hyperliquid ${field} must be a SHA-256 digest`);
+    return input[field];
+  };
+  const hashes = (field) => {
+    if (!Array.isArray(input[field]) || input[field].length > 100 || input[field].some((item) => typeof item !== "string" || !/^[0-9a-f]{64}$/.test(item))) throw new PriorSealError("INVALID_HYPERLIQUID_EVIDENCE", `Hyperliquid ${field} must be a bounded digest array`);
+    return input[field];
+  };
+  const count = (field) => {
+    if (!Number.isSafeInteger(input[field]) || Number(input[field]) < 0 || Number(input[field]) > 1e6) throw new PriorSealError("INVALID_HYPERLIQUID_EVIDENCE", `Hyperliquid ${field} must be a bounded non-negative integer`);
+    return Number(input[field]);
+  };
+  if (input.schema !== "priorseal.hyperliquid-info-observation.v1") throw new PriorSealError("INVALID_HYPERLIQUID_EVIDENCE", "Unsupported Hyperliquid Info observation evidence schema");
+  if (typeof input.fillsComplete !== "boolean") throw new PriorSealError("INVALID_HYPERLIQUID_EVIDENCE", "Hyperliquid fillsComplete must be a boolean");
+  if (!Number.isSafeInteger(input.observedAtMillis) || Number(input.observedAtMillis) <= 0) throw new PriorSealError("INVALID_HYPERLIQUID_EVIDENCE", "Hyperliquid observedAtMillis must be a positive millisecond timestamp");
+  const fillRequestHashes = hashes("fillRequestHashes");
+  const fillResponseHashes = hashes("fillResponseHashes");
+  const fillPageCount = count("fillPageCount");
+  if (fillRequestHashes.length !== fillResponseHashes.length || fillPageCount !== fillRequestHashes.length) throw new PriorSealError("INVALID_HYPERLIQUID_EVIDENCE", "Hyperliquid fill evidence page counts do not agree");
+  return { schema: "priorseal.hyperliquid-info-observation.v1", endpointHash: hash("endpointHash"), orderStatusRequestHash: hash("orderStatusRequestHash"), orderStatusResponseHash: hash("orderStatusResponseHash"), fillRequestHashes, fillResponseHashes, fillPageCount, fillResponseCount: count("fillResponseCount"), relevantFillCount: count("relevantFillCount"), fillsComplete: input.fillsComplete, observedAtMillis: Number(input.observedAtMillis) };
+}
+function hyperliquidSpotAssetId(asset) {
+  const match = /^hyperliquid:mainnet\/spot:([1-9][0-9]*)$/.exec(asset);
+  if (!match || Number(match[1]) < 1e4 || Number(match[1]) >= HYPERLIQUID_OUTCOME_ASSET_ID_MIN || !Number.isSafeInteger(Number(match[1]))) throw new PriorSealError("INVALID_ASSET", "asset must be hyperliquid:mainnet/spot:<assetId>");
+  return Number(match[1]);
+}
+function sameHyperliquidSpotIocOrder(expected, observed) {
+  return Boolean(expected && observed && expected.assetId === observed.assetId && expected.isBuy === observed.isBuy && expected.limitPrice === observed.limitPrice && expected.size === observed.size && expected.timeInForce === observed.timeInForce && expected.clientOrderId === observed.clientOrderId && expected.expiresAfter === observed.expiresAfter);
+}
+function normalizeHyperliquidAccount(value, field) {
+  return evmAddress(value, field);
+}
+function normalizeHyperliquidNonce(value) {
+  const nonce = uintString(value, "nonce");
+  if (BigInt(nonce) < 1000000000000n || BigInt(nonce) > BigInt(Number.MAX_SAFE_INTEGER)) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "Hyperliquid nonce must be a safe millisecond timestamp");
+  return nonce;
+}
+function positiveDecimal(value, field) {
+  const normalized = decimal(value, field);
+  if (compareDecimal(normalized, "0") <= 0) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", `Hyperliquid ${field} must be positive`);
+  return normalized;
+}
+function decimal(value, field) {
+  if (typeof value !== "string" || !/^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,18})?$/.test(value)) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", `Hyperliquid ${field} must be a non-negative decimal string with at most 18 decimals`);
+  const [whole, fraction = ""] = value.split(".");
+  const trimmed = fraction.replace(/0+$/, "");
+  return trimmed ? `${whole}.${trimmed}` : whole;
+}
+function compareDecimal(left, right) {
+  const [leftWhole, leftFraction = ""] = left.split(".");
+  const [rightWhole, rightFraction = ""] = right.split(".");
+  const scale = Math.max(leftFraction.length, rightFraction.length);
+  const factor = 10n ** BigInt(scale);
+  const asInteger = (whole, fraction) => BigInt(whole) * factor + BigInt((fraction + "0".repeat(scale)).slice(0, scale) || "0");
+  const difference = asInteger(leftWhole, leftFraction) - asInteger(rightWhole, rightFraction);
+  return difference === 0n ? 0 : difference < 0n ? -1 : 1;
+}
+
+// src/domain/binding.mjs
+var BINDING_CODES = Object.freeze({
+  CHAIN_MISMATCH: "CHAIN_MISMATCH",
+  SENDER_MISMATCH: "SENDER_MISMATCH",
+  RECIPIENT_MISMATCH: "RECIPIENT_MISMATCH",
+  ASSET_MISMATCH: "ASSET_MISMATCH",
+  AMOUNT_MISMATCH: "AMOUNT_MISMATCH",
+  ACTION_MISMATCH: "ACTION_MISMATCH",
+  NONCE_MISMATCH: "NONCE_MISMATCH",
+  OUTSIDE_TIME_WINDOW: "OUTSIDE_TIME_WINDOW",
+  INSUFFICIENT_FINALITY: "INSUFFICIENT_FINALITY",
+  GAS_LIMIT_EXCEEDED: "GAS_LIMIT_EXCEEDED",
+  AMBIGUOUS_TRANSFER: "AMBIGUOUS_TRANSFER",
+  EXECUTION_UNAVAILABLE: "EXECUTION_UNAVAILABLE",
+  EXECUTOR_MISMATCH: "EXECUTOR_MISMATCH",
+  USER_OPERATION_HASH_MISMATCH: "USER_OPERATION_HASH_MISMATCH",
+  ENTRY_POINT_MISMATCH: "ENTRY_POINT_MISMATCH",
+  ENTRY_POINT_VERSION_MISMATCH: "ENTRY_POINT_VERSION_MISMATCH",
+  ENTRY_POINT_CODE_HASH_MISMATCH: "ENTRY_POINT_CODE_HASH_MISMATCH",
+  EIP7702_DELEGATION_MISMATCH: "EIP7702_DELEGATION_MISMATCH",
+  CALL_TARGET_MISMATCH: "CALL_TARGET_MISMATCH",
+  CALLDATA_MISMATCH: "CALLDATA_MISMATCH",
+  TRANSACTION_VALUE_MISMATCH: "TRANSACTION_VALUE_MISMATCH",
+  AUTHORIZATION_AFTER_EXECUTION: "AUTHORIZATION_AFTER_EXECUTION",
+  OUTSIDE_AUTHORIZATION_WINDOW: "OUTSIDE_AUTHORIZATION_WINDOW",
+  CHAINREF_MISMATCH: "CHAINREF_MISMATCH",
+  SOLANA_MESSAGE_MISMATCH: "SOLANA_MESSAGE_MISMATCH",
+  HYPERLIQUID_ORDER_MISMATCH: "HYPERLIQUID_ORDER_MISMATCH"
+});
+var same = (a, b) => String(a ?? "").toLowerCase() === String(b ?? "").toLowerCase();
+function bindIntentExecution(intent, execution, now = execution.observedAt ?? Math.floor(Date.now() / 1e3)) {
+  const reasons = [];
+  const exactCall = intent.executionProfile === "priorseal.execution-profile.exact-call.v1";
+  const erc4337 = intent.executionProfile === "priorseal.execution-profile.erc4337-user-operation.v1";
+  const solanaTransaction = intent.executionProfile === "priorseal.execution-profile.solana-transaction.v2";
+  const hyperliquidSpotIoc = intent.executionProfile === HYPERLIQUID_SPOT_IOC_PROFILE;
+  const exactProfile = exactCall || solanaTransaction || hyperliquidSpotIoc;
+  if (execution?.executionDataAvailable === false) reasons.push(BINDING_CODES.EXECUTION_UNAVAILABLE);
+  if (execution.chainId !== intent.chainId) reasons.push(BINDING_CODES.CHAIN_MISMATCH);
+  if ((execution.chainRef ?? null) !== (intent.chainRef ?? null)) reasons.push(BINDING_CODES.CHAINREF_MISMATCH);
+  if (!same(execution.action, intent.action)) reasons.push(BINDING_CODES.ACTION_MISMATCH);
+  if (!sameAddress(execution.sender, intent.sender, solanaTransaction)) reasons.push(BINDING_CODES.SENDER_MISMATCH);
+  if (!exactProfile && !sameAddress(execution.recipient, intent.recipient, solanaTransaction)) reasons.push(BINDING_CODES.RECIPIENT_MISMATCH);
+  if (!exactProfile && !same(execution.asset, intent.asset)) reasons.push(BINDING_CODES.ASSET_MISMATCH);
+  if (!exactProfile && String(execution.amount ?? "") !== String(intent.amount)) reasons.push(BINDING_CODES.AMOUNT_MISMATCH);
+  if (String(execution.nonce ?? "") !== String(intent.nonce ?? "0")) reasons.push(BINDING_CODES.NONCE_MISMATCH);
+  if (intent.callTarget != null && !same(execution.target, intent.callTarget)) reasons.push(BINDING_CODES.CALL_TARGET_MISMATCH);
+  if (intent.calldataHash != null && !same(execution.calldataHash, intent.calldataHash)) reasons.push(BINDING_CODES.CALLDATA_MISMATCH);
+  if (intent.transactionValue != null && String(execution.nativeValue ?? "") !== String(intent.transactionValue)) reasons.push(BINDING_CODES.TRANSACTION_VALUE_MISMATCH);
+  if (solanaTransaction && (!intent.solanaTransaction || !execution.solanaTransaction || canonicalize(intent.solanaTransaction) !== canonicalize(execution.solanaTransaction))) reasons.push(BINDING_CODES.SOLANA_MESSAGE_MISMATCH);
+  let hyperliquidOrderMatches = false;
+  if (hyperliquidSpotIoc) {
+    try {
+      hyperliquidOrderMatches = sameHyperliquidSpotIocOrder(intent.hyperliquidOrder, normalizeHyperliquidSpotIocExecution(execution.hyperliquidOrder));
+    } catch {
+      hyperliquidOrderMatches = false;
+    }
+    if (intent.chainRef !== HYPERLIQUID_MAINNET_CHAIN_REF || !hyperliquidOrderMatches) reasons.push(BINDING_CODES.HYPERLIQUID_ORDER_MISMATCH);
+    try {
+      const evidence = normalizeHyperliquidInfoObservationEvidence(execution.hyperliquidInfoObservation);
+      if (!evidence.fillsComplete) reasons.push(BINDING_CODES.EXECUTION_UNAVAILABLE);
+    } catch {
+      reasons.push(BINDING_CODES.EXECUTION_UNAVAILABLE);
+    }
+  }
+  if (erc4337 && !same(execution.userOperationHash, intent.userOperationHash)) reasons.push(BINDING_CODES.USER_OPERATION_HASH_MISMATCH);
+  if (erc4337 && !same(execution.entryPoint, intent.entryPoint)) reasons.push(BINDING_CODES.ENTRY_POINT_MISMATCH);
+  if (erc4337 && !same(execution.entryPointVersion, intent.entryPointVersion)) reasons.push(BINDING_CODES.ENTRY_POINT_VERSION_MISMATCH);
+  if (erc4337 && !same(execution.entryPointCodeHash, intent.entryPointCodeHash)) reasons.push(BINDING_CODES.ENTRY_POINT_CODE_HASH_MISMATCH);
+  if (intent.accountCallProfile != null && (!same(execution.accountCallProfile, intent.accountCallProfile) || !same(execution.accountCallTarget, intent.accountCallTarget) || String(execution.accountCallValue ?? "") !== String(intent.accountCallValue ?? "") || !same(execution.accountCallDataHash, intent.accountCallDataHash))) reasons.push(BINDING_CODES.CALLDATA_MISMATCH);
+  if (erc4337 && intent.eip7702 != null && !matchesEip7702(intent.eip7702, execution.eip7702Delegation)) reasons.push(BINDING_CODES.EIP7702_DELEGATION_MISMATCH);
+  const executedAt = execution.executedAt ?? execution.observedAt;
+  if (executedAt != null && executedAt > intent.validUntil) reasons.push(BINDING_CODES.OUTSIDE_TIME_WINDOW);
+  const constraints = intent.constraints ?? {};
+  if (constraints.minConfirmations != null && Number(execution.confirmations ?? 0) < Number(constraints.minConfirmations)) reasons.push(BINDING_CODES.INSUFFICIENT_FINALITY);
+  if (constraints.maxToleratedReorgDepth != null && Number(execution.confirmations ?? 0) <= constraints.maxToleratedReorgDepth) reasons.push(BINDING_CODES.INSUFFICIENT_FINALITY);
+  if (constraints.finalityRequirement === "RPC_FINALIZED" && execution.finalityState !== "FINALIZED") reasons.push(BINDING_CODES.INSUFFICIENT_FINALITY);
+  if (constraints.maxGasUsed != null) {
+    if (execution.gasUsed == null) reasons.push(BINDING_CODES.EXECUTION_UNAVAILABLE);
+    else if (BigInt(execution.gasUsed) > BigInt(constraints.maxGasUsed)) reasons.push(BINDING_CODES.GAS_LIMIT_EXCEEDED);
+  }
+  if (!exactCall && Array.isArray(execution.transfers) && execution.transfers.length > 1 && !execution.transferMatchUnique) reasons.push(BINDING_CODES.AMBIGUOUS_TRANSFER);
+  return { bound: reasons.length === 0, reasonCodes: [...new Set(reasons)] };
+}
+function sameAddress(a, b, caseSensitive) {
+  return caseSensitive ? String(a ?? "") === String(b ?? "") : same(a, b);
+}
+function matchesEip7702(expected, evidence) {
+  if (!evidence || !same(evidence.delegateAddress, expected.delegateAddress) || !same(evidence.delegateCodeHash, expected.delegateCodeHash) || !same(evidence.authorizationTupleHash, expected.authorizationTupleHash) || evidence.authorizationIncluded !== (expected.authorizationTupleHash != null) || evidence.operationIncluded !== true) return false;
+  if (evidence.outerTransactionStatus === "REVERTED" && evidence.operationSuccess === null) {
+    return evidence.stateAtTransactionEnd === "ACTIVE" && same(evidence.delegateAfter, expected.delegateAddress);
+  }
+  return evidence.outerTransactionStatus === "SUCCESS";
+}
+
+// src/domain/solana.mjs
+var SOLANA_TRANSACTION_PROFILE = "priorseal.execution-profile.solana-transaction.v2";
+var BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+var BASE58_MAP = new Map([...BASE58].map((character, index) => [character, index]));
+function decodeBase58(value) {
+  if (typeof value !== "string" || value.length > 0 && ![...value].every((character) => BASE58_MAP.has(character))) {
+    throw new PriorSealError("INVALID_SOLANA_BASE58", "Solana base58 value contains an invalid character");
+  }
+  if (value === "") return new Uint8Array();
+  let integer = 0n;
+  for (const character of value) integer = integer * 58n + BigInt(BASE58_MAP.get(character));
+  const body = [];
+  while (integer > 0n) {
+    body.push(Number(integer & 0xffn));
+    integer >>= 8n;
+  }
+  body.reverse();
+  let leadingZeroes = 0;
+  while (leadingZeroes < value.length && value[leadingZeroes] === "1") leadingZeroes += 1;
+  return Uint8Array.from([...new Array(leadingZeroes).fill(0), ...body]);
+}
+function isSolanaPublicKey(value) {
+  if (typeof value !== "string" || value.length < 32 || value.length > 44) return false;
+  try {
+    return decodeBase58(value).length === 32;
+  } catch {
+    return false;
+  }
+}
+function normalizeSolanaTransactionMessage(value) {
+  if (!isRecord(value)) throw new PriorSealError("INVALID_SOLANA_INTENT", "solanaTransaction must be an object");
+  assertOnlyKeys(value, ["network", "messageVersion", "transactionConfig", "feePayer", "recentBlockhash", "header", "accountKeys", "addressTableLookups", "loadedAddresses", "instructions"], "solanaTransaction");
+  if (value.network !== "mainnet-beta") throw new PriorSealError("INVALID_SOLANA_NETWORK", "Only Solana mainnet-beta is enabled for issuance");
+  if (!["legacy", "v0", "v1"].includes(String(value.messageVersion))) throw new PriorSealError("INVALID_SOLANA_INTENT", "messageVersion must be legacy, v0, or v1");
+  const messageVersion = value.messageVersion;
+  let transactionConfig;
+  if (messageVersion === "v1") {
+    if (!isRecord(value.transactionConfig)) throw new PriorSealError("INVALID_SOLANA_INTENT", "v1 transactions require transactionConfig");
+    assertOnlyKeys(value.transactionConfig, ["computeUnitLimit", "heapSize", "loadedAccountsDataSizeLimit", "priorityFeeLamports"], "solanaTransaction.transactionConfig");
+    const config = value.transactionConfig;
+    const nullableU32 = (entry, field) => entry === null ? null : safeU32(entry, field);
+    const priorityFeeLamports = config.priorityFeeLamports === null ? null : uintString(config.priorityFeeLamports, "transactionConfig.priorityFeeLamports");
+    if (priorityFeeLamports !== null && BigInt(priorityFeeLamports) > 0xffffffffffffffffn) throw new PriorSealError("INVALID_SOLANA_INTENT", "transactionConfig.priorityFeeLamports must fit in uint64");
+    transactionConfig = {
+      computeUnitLimit: nullableU32(config.computeUnitLimit, "transactionConfig.computeUnitLimit"),
+      heapSize: nullableU32(config.heapSize, "transactionConfig.heapSize"),
+      loadedAccountsDataSizeLimit: nullableU32(config.loadedAccountsDataSizeLimit, "transactionConfig.loadedAccountsDataSizeLimit"),
+      priorityFeeLamports
+    };
+    if (transactionConfig.computeUnitLimit === null || transactionConfig.computeUnitLimit === 0 || transactionConfig.loadedAccountsDataSizeLimit === null || transactionConfig.loadedAccountsDataSizeLimit === 0) throw new PriorSealError("INVALID_SOLANA_INTENT", "v1 transactions must explicitly bind positive computeUnitLimit and loadedAccountsDataSizeLimit");
+  } else if (value.transactionConfig !== void 0) {
+    throw new PriorSealError("INVALID_SOLANA_INTENT", "transactionConfig is only valid for v1 transactions");
+  }
+  if (!isSolanaPublicKey(value.feePayer) || !isSolanaPublicKey(value.recentBlockhash)) throw new PriorSealError("INVALID_SOLANA_INTENT", "feePayer and recentBlockhash must be 32-byte base58 values");
+  if (!isRecord(value.header)) throw new PriorSealError("INVALID_SOLANA_INTENT", "Solana message header is required");
+  assertOnlyKeys(value.header, ["numRequiredSignatures", "numReadonlySignedAccounts", "numReadonlyUnsignedAccounts"], "solanaTransaction.header");
+  const header = {
+    numRequiredSignatures: safeIndex(value.header.numRequiredSignatures, "numRequiredSignatures"),
+    numReadonlySignedAccounts: safeIndex(value.header.numReadonlySignedAccounts, "numReadonlySignedAccounts"),
+    numReadonlyUnsignedAccounts: safeIndex(value.header.numReadonlyUnsignedAccounts, "numReadonlyUnsignedAccounts")
+  };
+  if (!Array.isArray(value.accountKeys) || value.accountKeys.length < 1 || value.accountKeys.length > 256 || !value.accountKeys.every(isSolanaPublicKey)) throw new PriorSealError("INVALID_SOLANA_INTENT", "accountKeys must contain 1 to 256 base58 public keys");
+  const accountKeys = [...value.accountKeys];
+  if (messageVersion === "v1" && accountKeys.length > 96) throw new PriorSealError("INVALID_SOLANA_INTENT", "v1 transactions support at most 96 inline addresses");
+  if (accountKeys[0] !== value.feePayer) throw new PriorSealError("INVALID_SOLANA_INTENT", "The fee payer must be the first static account key");
+  if (new Set(accountKeys).size !== accountKeys.length) throw new PriorSealError("INVALID_SOLANA_INTENT", "Static account keys must be unique");
+  if (header.numRequiredSignatures < 1 || header.numRequiredSignatures > accountKeys.length || header.numReadonlySignedAccounts >= header.numRequiredSignatures || header.numReadonlyUnsignedAccounts > accountKeys.length - header.numRequiredSignatures) throw new PriorSealError("INVALID_SOLANA_INTENT", "Solana message header account counts are inconsistent");
+  if (!Array.isArray(value.addressTableLookups) || value.addressTableLookups.length > 32) throw new PriorSealError("INVALID_SOLANA_INTENT", "addressTableLookups must be an array with at most 32 entries");
+  if (messageVersion !== "v0" && value.addressTableLookups.length !== 0) throw new PriorSealError("INVALID_SOLANA_INTENT", "Address table lookups are only valid for v0 transactions");
+  const addressTableLookups = value.addressTableLookups.map((entry, index) => {
+    if (!isRecord(entry)) throw new PriorSealError("INVALID_SOLANA_INTENT", `addressTableLookups[${index}] must be an object`);
+    assertOnlyKeys(entry, ["accountKey", "writableIndexes", "readonlyIndexes"], `addressTableLookups[${index}]`);
+    if (!isSolanaPublicKey(entry.accountKey)) throw new PriorSealError("INVALID_SOLANA_INTENT", `addressTableLookups[${index}].accountKey is invalid`);
+    return {
+      accountKey: entry.accountKey,
+      writableIndexes: byteIndexes(entry.writableIndexes, `addressTableLookups[${index}].writableIndexes`),
+      readonlyIndexes: byteIndexes(entry.readonlyIndexes, `addressTableLookups[${index}].readonlyIndexes`)
+    };
+  });
+  if (!isRecord(value.loadedAddresses)) throw new PriorSealError("INVALID_SOLANA_INTENT", "loadedAddresses must contain resolved address-table entries");
+  assertOnlyKeys(value.loadedAddresses, ["writable", "readonly"], "solanaTransaction.loadedAddresses");
+  const writable = publicKeyList(value.loadedAddresses.writable, "loadedAddresses.writable");
+  const readonly = publicKeyList(value.loadedAddresses.readonly, "loadedAddresses.readonly");
+  const expectedWritable = addressTableLookups.reduce((sum, lookup) => sum + lookup.writableIndexes.length, 0);
+  const expectedReadonly = addressTableLookups.reduce((sum, lookup) => sum + lookup.readonlyIndexes.length, 0);
+  if (writable.length !== expectedWritable || readonly.length !== expectedReadonly) throw new PriorSealError("INVALID_SOLANA_INTENT", "Resolved address-table entries do not match lookup indexes");
+  const loadedCount = writable.length + readonly.length;
+  if (accountKeys.length + loadedCount > 256) throw new PriorSealError("INVALID_SOLANA_INTENT", "Resolved account list exceeds the supported transaction account limit");
+  if (!Array.isArray(value.instructions) || value.instructions.length < 1 || value.instructions.length > 128) throw new PriorSealError("INVALID_SOLANA_INTENT", "instructions must contain 1 to 128 compiled instructions");
+  if (messageVersion === "v1" && value.instructions.length > 64) throw new PriorSealError("INVALID_SOLANA_INTENT", "v1 transactions support at most 64 instructions");
+  const totalAccounts = accountKeys.length + loadedCount;
+  const instructions = value.instructions.map((entry, index) => {
+    if (!isRecord(entry)) throw new PriorSealError("INVALID_SOLANA_INTENT", `instructions[${index}] must be an object`);
+    assertOnlyKeys(entry, ["programIdIndex", "accountIndexes", "data"], `instructions[${index}]`);
+    const programIdIndex = safeIndex(entry.programIdIndex, `instructions[${index}].programIdIndex`);
+    if (programIdIndex >= totalAccounts) throw new PriorSealError("INVALID_SOLANA_INTENT", `instructions[${index}].programIdIndex is out of range`);
+    if (!Array.isArray(entry.accountIndexes) || entry.accountIndexes.length > 256) throw new PriorSealError("INVALID_SOLANA_INTENT", `instructions[${index}].accountIndexes must be an array`);
+    const accountIndexes = entry.accountIndexes.map((item, accountIndex) => {
+      const parsed = safeIndex(item, `instructions[${index}].accountIndexes[${accountIndex}]`);
+      if (parsed >= totalAccounts) throw new PriorSealError("INVALID_SOLANA_INTENT", `instructions[${index}].accountIndexes[${accountIndex}] is out of range`);
+      return parsed;
+    });
+    if (messageVersion === "v1" && accountIndexes.length > 255) throw new PriorSealError("INVALID_SOLANA_INTENT", "v1 instruction account counts must fit in one byte");
+    if (typeof entry.data !== "string" || entry.data.length > 8192) throw new PriorSealError("INVALID_SOLANA_INTENT", `instructions[${index}].data must be a bounded base58 string`);
+    decodeBase58(entry.data);
+    return { programIdIndex, accountIndexes, data: entry.data };
+  });
+  if (messageVersion === "v1" && (writable.length !== 0 || readonly.length !== 0)) throw new PriorSealError("INVALID_SOLANA_INTENT", "v1 transactions do not support address lookup tables");
+  return { network: "mainnet-beta", messageVersion, ...transactionConfig ? { transactionConfig } : {}, feePayer: value.feePayer, recentBlockhash: value.recentBlockhash, header, accountKeys, addressTableLookups, loadedAddresses: { writable, readonly }, instructions };
+}
+function solanaAuthorizationMessage(authorization) {
+  const { signature: _signature, ...unsigned } = authorization;
+  return `PriorSeal Solana authorization v2
+${canonicalJson(unsigned)}`;
+}
+function canonicalJson(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  const record = value;
+  return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(",")}}`;
+}
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function safeIndex(value, field) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > 255) throw new PriorSealError("INVALID_SOLANA_INTENT", `${field} must be an integer between 0 and 255`);
+  return value;
+}
+function safeU32(value, field) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > 4294967295) throw new PriorSealError("INVALID_SOLANA_INTENT", String(field) + " must be a uint32");
+  return value;
+}
+function byteIndexes(value, field) {
+  if (!Array.isArray(value) || value.length > 256) throw new PriorSealError("INVALID_SOLANA_INTENT", `${field} must be an array`);
+  const indexes = value.map((item, index) => safeIndex(item, `${field}[${index}]`));
+  if (new Set(indexes).size !== indexes.length) throw new PriorSealError("INVALID_SOLANA_INTENT", `${field} must not contain duplicates`);
+  return indexes;
+}
+function publicKeyList(value, field) {
+  if (!Array.isArray(value) || value.length > 256 || !value.every(isSolanaPublicKey)) throw new PriorSealError("INVALID_SOLANA_INTENT", `${field} must contain valid 32-byte base58 public keys`);
+  return [...value];
+}
+function assertOnlyKeys(value, allowed, field) {
+  const extra = Object.keys(value).find((key) => !allowed.includes(key));
+  if (extra) throw new PriorSealError("INVALID_SOLANA_INTENT", `${field} contains unsupported field ${extra}`);
+}
+
 // src/domain/intent.mjs
 var INTENT_SCHEMA = "priorseal.intent.v1";
 var EXACT_CALL_INTENT_SCHEMA = "priorseal.intent.v2";
 var EXACT_CALL_PROFILE = "priorseal.execution-profile.exact-call.v1";
+var ERC4337_USER_OPERATION_PROFILE = "priorseal.execution-profile.erc4337-user-operation.v1";
+var SOLANA_TRANSACTION_INTENT_PROFILE = SOLANA_TRANSACTION_PROFILE;
+var HYPERLIQUID_SPOT_IOC_INTENT_PROFILE = HYPERLIQUID_SPOT_IOC_PROFILE;
 var required = ["intentId", "chainId", "action", "asset", "amount", "sender", "recipient", "validUntil"];
 function buildIntent(inputValue) {
   assertSafeJson(inputValue);
-  const input = assertOnlyFields(inputValue, ["schema", "executionProfile", "intentId", "chainId", "chainIds", "action", "asset", "amount", "sender", "recipient", "validUntil", "nonce", "callTarget", "calldataHash", "transactionValue", "contextCommitments", "constraints"], "intent");
+  const input = assertOnlyFields(inputValue, ["schema", "executionProfile", "intentId", "chainId", "chainRef", "chainIds", "action", "asset", "amount", "sender", "recipient", "validUntil", "nonce", "callTarget", "calldataHash", "transactionValue", "entryPoint", "entryPointCodeHash", "entryPointVersion", "userOperationHash", "accountCallProfile", "accountCallTarget", "accountCallValue", "accountCallDataHash", "eip7702", "solanaTransaction", "hyperliquidOrder", "contextCommitments", "constraints"], "intent");
   if (required.some((key) => input[key] === void 0 || input[key] === null)) throw new PriorSealError("INVALID_INTENT", `Missing intent field: ${required.find((key) => input[key] == null)}`);
   const schema = input.schema ?? (input.executionProfile ? EXACT_CALL_INTENT_SCHEMA : INTENT_SCHEMA);
   if (schema !== INTENT_SCHEMA && schema !== EXACT_CALL_INTENT_SCHEMA) throw new PriorSealError("INVALID_INTENT", "intent schema is not supported");
   const exactCall = schema === EXACT_CALL_INTENT_SCHEMA;
-  if (exactCall && input.executionProfile !== EXACT_CALL_PROFILE) throw new PriorSealError("INVALID_INTENT", `intent v2 requires executionProfile ${EXACT_CALL_PROFILE}`);
-  if (!exactCall && input.executionProfile != null) throw new PriorSealError("INVALID_INTENT", "executionProfile requires priorseal.intent.v2");
-  if (exactCall && input.action !== "CONTRACT_CALL") throw new PriorSealError("INVALID_INTENT", "exact-call intents require action CONTRACT_CALL");
+  const executionProfile = input.executionProfile;
+  const erc4337 = executionProfile === ERC4337_USER_OPERATION_PROFILE;
+  const solanaTransaction = executionProfile === SOLANA_TRANSACTION_INTENT_PROFILE;
+  const hyperliquidSpotIoc = executionProfile === HYPERLIQUID_SPOT_IOC_INTENT_PROFILE;
+  if (exactCall && ![EXACT_CALL_PROFILE, ERC4337_USER_OPERATION_PROFILE, SOLANA_TRANSACTION_INTENT_PROFILE, HYPERLIQUID_SPOT_IOC_INTENT_PROFILE].includes(String(executionProfile))) throw new PriorSealError("INVALID_INTENT", "intent v2 requires a supported executionProfile");
+  if (!exactCall && executionProfile != null) throw new PriorSealError("INVALID_INTENT", "executionProfile requires priorseal.intent.v2");
+  if (executionProfile === EXACT_CALL_PROFILE && input.action !== "CONTRACT_CALL") throw new PriorSealError("INVALID_INTENT", "exact-call intents require action CONTRACT_CALL");
+  if (erc4337 && input.action !== "ERC4337_USER_OPERATION") throw new PriorSealError("INVALID_INTENT", "ERC-4337 intents require action ERC4337_USER_OPERATION");
+  if (solanaTransaction && input.action !== "SOLANA_TRANSACTION") throw new PriorSealError("INVALID_INTENT", "Solana transaction intents require action SOLANA_TRANSACTION");
+  if (hyperliquidSpotIoc && input.action !== HYPERLIQUID_SPOT_IOC_ACTION) throw new PriorSealError("INVALID_INTENT", "Hyperliquid IOC intents require action HYPERLIQUID_SPOT_IOC_ORDER");
+  if (solanaTransaction) return buildSolanaIntent(input);
+  if (hyperliquidSpotIoc) return buildHyperliquidSpotIocIntent(input);
   if (exactCall && (typeof input.chainId !== "number" || !Number.isSafeInteger(input.chainId) || input.chainId < 1)) throw new PriorSealError("INVALID_CHAIN_ID", "exact-call intent chainId must be a positive JSON integer");
-  if (exactCall && input.nonce == null) throw new PriorSealError("INVALID_INTENT", "exact-call intents require an explicit transaction nonce");
-  if (exactCall && (input.callTarget == null || input.calldataHash == null || input.transactionValue == null)) throw new PriorSealError("INVALID_INTENT", "exact-call intents require callTarget, calldataHash, and transactionValue");
+  if (erc4337 && (typeof input.chainId !== "number" || !Number.isSafeInteger(input.chainId) || input.chainId < 1)) throw new PriorSealError("INVALID_CHAIN_ID", "ERC-4337 intent chainId must be a positive JSON integer");
+  if (executionProfile === EXACT_CALL_PROFILE && input.nonce == null) throw new PriorSealError("INVALID_INTENT", "exact-call intents require an explicit transaction nonce");
+  if (executionProfile === EXACT_CALL_PROFILE && (input.callTarget == null || input.calldataHash == null || input.transactionValue == null)) throw new PriorSealError("INVALID_INTENT", "exact-call intents require callTarget, calldataHash, and transactionValue");
+  if (erc4337 && (input.nonce == null || input.entryPoint == null || input.entryPointCodeHash == null || input.entryPointVersion == null || input.userOperationHash == null)) throw new PriorSealError("INVALID_INTENT", "ERC-4337 intents require nonce, entryPoint, entryPointCodeHash, entryPointVersion, and userOperationHash");
+  if (erc4337 && !["0.6", "0.7", "0.8", "0.9"].includes(String(input.entryPointVersion))) throw new PriorSealError("INVALID_INTENT", "ERC-4337 entryPointVersion is not supported");
+  if (erc4337 && (typeof input.userOperationHash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(input.userOperationHash))) throw new PriorSealError("INVALID_INTENT", "ERC-4337 userOperationHash must be a 32-byte hash");
+  if (erc4337 && (typeof input.entryPointCodeHash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(input.entryPointCodeHash))) throw new PriorSealError("INVALID_INTENT", "ERC-4337 entryPointCodeHash must be a 32-byte hash");
+  const safe4337Call = input.accountCallProfile === "safe-4337.v1";
+  const eip7702 = input.eip7702 == null ? void 0 : assertOnlyFields(input.eip7702, ["delegateAddress", "delegateCodeHash", "authorizationTupleHash"], "intent.eip7702");
+  if (eip7702 !== void 0) {
+    if (!erc4337 || !["0.7", "0.8", "0.9"].includes(String(input.entryPointVersion))) throw new PriorSealError("INVALID_INTENT", "EIP-7702 delegation metadata requires EntryPoint v0.7, v0.8 or v0.9");
+    if (safe4337Call) throw new PriorSealError("INVALID_INTENT", "EIP-7702 delegation and Safe account profiles cannot be combined");
+    if (evmAddress(String(eip7702.delegateAddress), "intent.eip7702.delegateAddress") === `0x${"0".repeat(40)}`) throw new PriorSealError("INVALID_INTENT", "EIP-7702 delegateAddress must not be the zero address");
+    if (typeof eip7702.delegateCodeHash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(eip7702.delegateCodeHash)) throw new PriorSealError("INVALID_INTENT", "EIP-7702 delegateCodeHash must be a 32-byte hash");
+    if (eip7702.authorizationTupleHash != null && (typeof eip7702.authorizationTupleHash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(eip7702.authorizationTupleHash))) throw new PriorSealError("INVALID_INTENT", "EIP-7702 authorizationTupleHash must be a 32-byte hash");
+    if (String(input.entryPointVersion) === "0.7" && eip7702.authorizationTupleHash != null) throw new PriorSealError("INVALID_INTENT", "EntryPoint v0.7 EIP-7702 observations support predelegated accounts without a fresh authorization tuple");
+  }
+  if (input.accountCallProfile != null && !safe4337Call) throw new PriorSealError("INVALID_INTENT", "accountCallProfile is not supported");
+  if (!safe4337Call && ["accountCallTarget", "accountCallValue", "accountCallDataHash"].some((field) => input[field] != null)) throw new PriorSealError("INVALID_INTENT", "Safe account call fields require accountCallProfile safe-4337.v1");
+  if (safe4337Call && (!erc4337 || input.accountCallTarget == null || input.accountCallValue == null || input.accountCallDataHash == null)) throw new PriorSealError("INVALID_INTENT", "Safe ERC-4337 profile requires accountCallTarget, accountCallValue and accountCallDataHash");
+  if (safe4337Call && (typeof input.accountCallDataHash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(input.accountCallDataHash))) throw new PriorSealError("INVALID_INTENT", "accountCallDataHash must be a 32-byte hash");
   const chainIds = input.chainIds;
   if (chainIds != null && !Array.isArray(chainIds)) throw new PriorSealError("INVALID_INTENT", "chainIds must be an array when provided");
   const contextCommitments = normalizeContextCommitments(input.contextCommitments, exactCall);
-  const constraints = input.constraints == null ? void 0 : assertOnlyFields(input.constraints, ["minConfirmations", "maxGasUsed"], "intent.constraints");
+  const constraints = input.constraints == null ? void 0 : assertOnlyFields(input.constraints, ["minConfirmations", "maxGasUsed", "maxToleratedReorgDepth", "finalityRequirement"], "intent.constraints");
   if (constraints !== void 0) {
     if (constraints.minConfirmations != null && (!Number.isSafeInteger(Number(constraints.minConfirmations)) || Number(constraints.minConfirmations) < 0 || Number(constraints.minConfirmations) > 1e4)) throw new PriorSealError("INVALID_CONSTRAINT", "minConfirmations must be an integer between 0 and 10000");
+    if (constraints.maxToleratedReorgDepth != null && (typeof constraints.maxToleratedReorgDepth !== "number" || !Number.isSafeInteger(constraints.maxToleratedReorgDepth) || constraints.maxToleratedReorgDepth < 0 || constraints.maxToleratedReorgDepth > 9999)) throw new PriorSealError("INVALID_CONSTRAINT", "maxToleratedReorgDepth must be an integer between 0 and 9999");
+    if (constraints.finalityRequirement != null && !["CONFIRMATIONS", "RPC_FINALIZED"].includes(String(constraints.finalityRequirement))) throw new PriorSealError("INVALID_CONSTRAINT", "finalityRequirement must be CONFIRMATIONS or RPC_FINALIZED");
     if (constraints.maxGasUsed != null) uintString(constraints.maxGasUsed, "maxGasUsed");
   }
+  const normalizedConstraints = constraints === void 0 ? void 0 : {
+    ...constraints.minConfirmations != null ? { minConfirmations: constraints.minConfirmations } : {},
+    ...constraints.maxGasUsed != null ? { maxGasUsed: String(constraints.maxGasUsed) } : {},
+    ...constraints.maxToleratedReorgDepth != null ? { maxToleratedReorgDepth: constraints.maxToleratedReorgDepth } : {},
+    ...constraints.finalityRequirement != null ? { finalityRequirement: constraints.finalityRequirement } : {}
+  };
   if (input.calldataHash != null && !/^0x[0-9a-fA-F]{64}$/.test(input.calldataHash)) throw new PriorSealError("INVALID_INTENT", "calldataHash must be a 32-byte hex value");
-  const intent = { schema, ...exactCall ? { executionProfile: EXACT_CALL_PROFILE } : {}, intentId: protocolId(input.intentId, "intentId"), chainId: chainId(input.chainId), ...chainIds ? { chainIds: chainIds.map(chainId) } : {}, action: protocolId(input.action, "action"), asset: String(input.asset), amount: uintString(input.amount, "amount"), sender: evmAddress(input.sender, "sender"), recipient: evmAddress(input.recipient, "recipient"), validUntil: unixSeconds(input.validUntil, "validUntil"), nonce: uintString(input.nonce ?? "0", "nonce"), ...input.callTarget != null ? { callTarget: evmAddress(input.callTarget, "callTarget") } : {}, ...input.calldataHash != null ? { calldataHash: input.calldataHash.toLowerCase() } : {}, ...input.transactionValue != null ? { transactionValue: uintString(input.transactionValue, "transactionValue") } : {}, ...contextCommitments ? { contextCommitments } : {}, ...constraints ? { constraints: { ...constraints, ...constraints.maxGasUsed != null ? { maxGasUsed: String(constraints.maxGasUsed) } : {} } } : {} };
+  const intent = { schema, ...exactCall ? { executionProfile: String(executionProfile) } : {}, intentId: protocolId(input.intentId, "intentId"), chainId: chainId(input.chainId), ...chainIds ? { chainIds: chainIds.map(chainId) } : {}, action: protocolId(input.action, "action"), asset: String(input.asset), amount: uintString(input.amount, "amount"), sender: evmAddress(input.sender, "sender"), recipient: evmAddress(input.recipient, "recipient"), validUntil: unixSeconds(input.validUntil, "validUntil"), nonce: uintString(input.nonce ?? "0", "nonce"), ...input.callTarget != null ? { callTarget: evmAddress(input.callTarget, "callTarget") } : {}, ...input.calldataHash != null ? { calldataHash: input.calldataHash.toLowerCase() } : {}, ...input.transactionValue != null ? { transactionValue: uintString(input.transactionValue, "transactionValue") } : {}, ...erc4337 ? { entryPoint: evmAddress(String(input.entryPoint), "entryPoint"), entryPointCodeHash: String(input.entryPointCodeHash).toLowerCase(), entryPointVersion: String(input.entryPointVersion), userOperationHash: String(input.userOperationHash).toLowerCase(), ...safe4337Call ? { accountCallProfile: "safe-4337.v1", accountCallTarget: evmAddress(String(input.accountCallTarget), "accountCallTarget"), accountCallValue: uintString(input.accountCallValue, "accountCallValue"), accountCallDataHash: String(input.accountCallDataHash).toLowerCase() } : {}, ...eip7702 ? { eip7702: { delegateAddress: evmAddress(String(eip7702.delegateAddress), "intent.eip7702.delegateAddress"), delegateCodeHash: eip7702.delegateCodeHash.toLowerCase(), ...eip7702.authorizationTupleHash != null ? { authorizationTupleHash: eip7702.authorizationTupleHash.toLowerCase() } : {} } } : {} } : {}, ...contextCommitments ? { contextCommitments } : {}, ...normalizedConstraints ? { constraints: normalizedConstraints } : {} };
   const assetMatch = /^eip155:([1-9][0-9]*)\/(native|erc20:0x[0-9a-fA-F]{40})$/.exec(intent.asset);
   if (!assetMatch) throw new PriorSealError("INVALID_ASSET", "asset must be eip155:<chain>/native or eip155:<chain>/erc20:<address>");
   if (Number(assetMatch[1]) !== intent.chainId) throw new PriorSealError("INVALID_ASSET", "asset chain must match intent.chainId");
+  return { ...intent, intentHash: hashJson(intent) };
+}
+function buildHyperliquidSpotIocIntent(input) {
+  if (input.chainId !== 0 || input.chainRef !== HYPERLIQUID_MAINNET_CHAIN_REF) throw new PriorSealError("INVALID_CHAIN_ID", "Hyperliquid Core intents must identify hyperliquid:mainnet");
+  if (input.hyperliquidOrder == null) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "Hyperliquid IOC intents require hyperliquidOrder");
+  const order = normalizeHyperliquidSpotIocOrder(input.hyperliquidOrder);
+  const sender = normalizeHyperliquidAccount(input.sender, "sender");
+  const recipient = normalizeHyperliquidAccount(input.recipient, "recipient");
+  if (sender !== recipient) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "Hyperliquid IOC sender and recipient must identify the same account");
+  const nonce = normalizeHyperliquidNonce(input.nonce);
+  if (BigInt(nonce) >= BigInt(order.expiresAfter)) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "Hyperliquid order expiry must be later than its nonce");
+  if (BigInt(order.expiresAfter) - BigInt(nonce) > BigInt(HYPERLIQUID_MAX_SPOT_IOC_LIFETIME_MS)) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", `Hyperliquid IOC expiry must be within ${HYPERLIQUID_MAX_SPOT_IOC_LIFETIME_MS}ms of its nonce`);
+  const validUntil = unixSeconds(input.validUntil, "validUntil");
+  if (validUntil > Math.floor(order.expiresAfter / 1e3)) throw new PriorSealError("INVALID_HYPERLIQUID_ORDER", "PriorSeal validity must not outlive Hyperliquid order expiry");
+  if (hyperliquidSpotAssetId(String(input.asset ?? "")) !== order.assetId) throw new PriorSealError("INVALID_ASSET", "Hyperliquid asset must match hyperliquidOrder.assetId");
+  if (input.chainIds != null || input.callTarget != null || input.calldataHash != null || input.transactionValue != null || input.entryPoint != null || input.entryPointCodeHash != null || input.entryPointVersion != null || input.userOperationHash != null || input.accountCallProfile != null || input.accountCallTarget != null || input.accountCallValue != null || input.accountCallDataHash != null || input.eip7702 != null || input.solanaTransaction != null) throw new PriorSealError("INVALID_INTENT", "EVM, ERC-4337, and Solana fields are not valid in a Hyperliquid IOC intent");
+  const constraints = input.constraints == null ? void 0 : assertOnlyFields(input.constraints, ["minConfirmations", "maxGasUsed", "maxToleratedReorgDepth", "finalityRequirement"], "intent.constraints");
+  if (constraints?.maxGasUsed != null) throw new PriorSealError("INVALID_CONSTRAINT", "Hyperliquid IOC intents do not support maxGasUsed");
+  if (constraints?.finalityRequirement === "RPC_FINALIZED") throw new PriorSealError("INVALID_CONSTRAINT", "Hyperliquid IOC intents support confirmed observation only");
+  if (constraints?.minConfirmations != null && (!Number.isSafeInteger(Number(constraints.minConfirmations)) || Number(constraints.minConfirmations) < 0 || Number(constraints.minConfirmations) > 1)) throw new PriorSealError("INVALID_CONSTRAINT", "Hyperliquid IOC minConfirmations must be 0 or 1");
+  if (constraints?.maxToleratedReorgDepth != null && (typeof constraints.maxToleratedReorgDepth !== "number" || constraints.maxToleratedReorgDepth !== 0)) throw new PriorSealError("INVALID_CONSTRAINT", "Hyperliquid IOC maxToleratedReorgDepth must be 0");
+  const normalizedConstraints = constraints === void 0 ? void 0 : {
+    ...constraints.minConfirmations != null ? { minConfirmations: constraints.minConfirmations } : {},
+    ...constraints.maxToleratedReorgDepth != null ? { maxToleratedReorgDepth: 0 } : {},
+    ...constraints.finalityRequirement != null ? { finalityRequirement: "CONFIRMATIONS" } : {}
+  };
+  const intent = {
+    schema: EXACT_CALL_INTENT_SCHEMA,
+    executionProfile: HYPERLIQUID_SPOT_IOC_INTENT_PROFILE,
+    intentId: protocolId(input.intentId, "intentId"),
+    chainId: 0,
+    chainRef: HYPERLIQUID_MAINNET_CHAIN_REF,
+    action: HYPERLIQUID_SPOT_IOC_ACTION,
+    asset: String(input.asset),
+    amount: uintString(input.amount, "amount"),
+    sender,
+    recipient,
+    validUntil,
+    nonce,
+    hyperliquidOrder: order,
+    ...input.contextCommitments ? { contextCommitments: normalizeContextCommitments(input.contextCommitments, true) } : {},
+    ...normalizedConstraints ? { constraints: normalizedConstraints } : {}
+  };
+  return { ...intent, intentHash: hashJson(intent) };
+}
+function buildSolanaIntent(input) {
+  if (input.chainId !== 0 || input.chainRef !== "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp") throw new PriorSealError("INVALID_CHAIN_ID", "Solana intents must identify the Solana mainnet-beta cluster");
+  if (input.solanaTransaction == null) throw new PriorSealError("INVALID_INTENT", "Solana transaction profile requires solanaTransaction");
+  const message = normalizeSolanaTransactionMessage(input.solanaTransaction);
+  if (input.sender !== message.feePayer || input.recipient !== message.feePayer) throw new PriorSealError("INVALID_INTENT", "sender and recipient must equal the transaction fee payer");
+  if (input.nonce !== message.recentBlockhash) throw new PriorSealError("INVALID_INTENT", "nonce must equal the transaction recentBlockhash");
+  if (input.callTarget != null || input.calldataHash != null || input.transactionValue != null || input.entryPoint != null || input.userOperationHash != null || input.eip7702 != null) throw new PriorSealError("INVALID_INTENT", "EVM transaction fields are not valid in a Solana transaction profile");
+  const asset = String(input.asset ?? "");
+  if (!/^solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp\/(?:slip44:501|spl:[1-9A-HJ-NP-Za-km-z]{32,44})$/.test(asset)) throw new PriorSealError("INVALID_ASSET", "asset must identify a Solana mainnet SOL or SPL mint");
+  const validUntil = unixSeconds(input.validUntil, "validUntil");
+  const constraints = input.constraints == null ? void 0 : assertOnlyFields(input.constraints, ["minConfirmations", "maxGasUsed", "maxToleratedReorgDepth", "finalityRequirement"], "intent.constraints");
+  if (constraints?.finalityRequirement === "RPC_FINALIZED") throw new PriorSealError("INVALID_CONSTRAINT", "Solana transaction profile currently supports confirmed commitment only");
+  if (constraints?.maxGasUsed != null) uintString(constraints.maxGasUsed, "maxGasUsed");
+  if (constraints?.minConfirmations != null && (!Number.isSafeInteger(constraints.minConfirmations) || Number(constraints.minConfirmations) < 0 || Number(constraints.minConfirmations) > 1)) throw new PriorSealError("INVALID_CONSTRAINT", "Solana confirmed commitment supports minConfirmations 0 or 1");
+  if (constraints?.maxToleratedReorgDepth != null && (!Number.isSafeInteger(constraints.maxToleratedReorgDepth) || Number(constraints.maxToleratedReorgDepth) !== 0)) throw new PriorSealError("INVALID_CONSTRAINT", "Solana confirmed commitment does not support numeric reorg-depth constraints");
+  const normalizedConstraints = constraints === void 0 ? void 0 : {
+    ...constraints.minConfirmations != null ? { minConfirmations: constraints.minConfirmations } : {},
+    ...constraints.maxGasUsed != null ? { maxGasUsed: String(constraints.maxGasUsed) } : {},
+    ...constraints.maxToleratedReorgDepth != null ? { maxToleratedReorgDepth: constraints.maxToleratedReorgDepth } : {},
+    ...constraints.finalityRequirement != null ? { finalityRequirement: constraints.finalityRequirement } : {}
+  };
+  const intent = {
+    schema: EXACT_CALL_INTENT_SCHEMA,
+    executionProfile: SOLANA_TRANSACTION_INTENT_PROFILE,
+    intentId: protocolId(input.intentId, "intentId"),
+    chainId: 0,
+    chainRef: String(input.chainRef),
+    action: "SOLANA_TRANSACTION",
+    asset,
+    amount: uintString(input.amount, "amount"),
+    sender: message.feePayer,
+    recipient: message.feePayer,
+    validUntil,
+    nonce: message.recentBlockhash,
+    solanaTransaction: message,
+    ...input.contextCommitments ? { contextCommitments: normalizeContextCommitments(input.contextCommitments, true) } : {},
+    ...normalizedConstraints ? { constraints: normalizedConstraints } : {}
+  };
   return { ...intent, intentHash: hashJson(intent) };
 }
 function normalizeContextCommitments(value, exactCall) {
@@ -30153,22 +31250,28 @@ var POLICY_CODES = Object.freeze({
   PRINCIPAL_NOT_ALLOWED: "POLICY_PRINCIPAL_NOT_ALLOWED",
   AUTHORIZER_EXECUTOR_NOT_DISTINCT: "POLICY_AUTHORIZER_EXECUTOR_NOT_DISTINCT",
   MIN_CONFIRMATIONS_REQUIRED: "POLICY_MIN_CONFIRMATIONS_REQUIRED",
+  FINALIZED_BLOCK_REQUIRED: "POLICY_FINALIZED_BLOCK_REQUIRED",
+  REORG_BUFFER_REQUIRED: "POLICY_REORG_BUFFER_REQUIRED",
   INVALID_POLICY: "POLICY_INVALID",
   EXACT_CALL_SEMANTICS_UNSUPPORTED: "POLICY_EXACT_CALL_SEMANTICS_UNSUPPORTED"
 });
-var listHas = (list, value) => Array.isArray(list) && !list.map(String).map((x) => x.toLowerCase()).includes(String(value).toLowerCase());
+var listHas = (list, value, caseSensitive = false) => Array.isArray(list) && !(caseSensitive ? list.map(String).includes(String(value)) : list.map(String).map((x) => x.toLowerCase()).includes(String(value).toLowerCase()));
 function evaluateIntentPolicy(intent, policy = {}, now = Math.floor(Date.now() / 1e3)) {
   const reasonCodes = [];
+  const caseSensitiveChain = intent.chainRef?.startsWith("solana:") === true;
   if (!validRuntimePolicy(policy)) reasonCodes.push(POLICY_CODES.INVALID_POLICY);
-  if (listHas(policy.allowedChainIds, intent.chainId)) reasonCodes.push(POLICY_CODES.CHAIN_NOT_ALLOWED);
+  const chainAdmitted = Array.isArray(policy.allowedChainIds) && (policy.allowedChainIds.map(String).includes(String(intent.chainId)) || typeof intent.chainRef === "string" && policy.allowedChainIds.includes(intent.chainRef));
+  if (Array.isArray(policy.allowedChainIds) && !chainAdmitted) reasonCodes.push(POLICY_CODES.CHAIN_NOT_ALLOWED);
   if (listHas(policy.allowedActions, intent.action)) reasonCodes.push(POLICY_CODES.ACTION_NOT_ALLOWED);
-  if (listHas(policy.allowedAssets, intent.asset)) reasonCodes.push(POLICY_CODES.ASSET_NOT_ALLOWED);
-  if (listHas(policy.allowedSenders, intent.sender)) reasonCodes.push(POLICY_CODES.SENDER_NOT_ALLOWED);
-  if (listHas(policy.allowedRecipients, intent.recipient)) reasonCodes.push(POLICY_CODES.RECIPIENT_NOT_ALLOWED);
+  if (listHas(policy.allowedAssets, intent.asset, caseSensitiveChain)) reasonCodes.push(POLICY_CODES.ASSET_NOT_ALLOWED);
+  if (listHas(policy.allowedSenders, intent.sender, caseSensitiveChain)) reasonCodes.push(POLICY_CODES.SENDER_NOT_ALLOWED);
+  if (listHas(policy.allowedRecipients, intent.recipient, caseSensitiveChain)) reasonCodes.push(POLICY_CODES.RECIPIENT_NOT_ALLOWED);
   try {
     if (policy.maxAmount != null && BigInt(intent.amount) > BigInt(policy.maxAmount)) reasonCodes.push(POLICY_CODES.AMOUNT_EXCEEDED);
     if (policy.maxValiditySeconds != null && Number(intent.validUntil) > now + Number(policy.maxValiditySeconds)) reasonCodes.push(POLICY_CODES.EXPIRY_TOO_FAR);
     if (policy.minConfirmations != null && Number(intent.constraints?.minConfirmations ?? 0) < Number(policy.minConfirmations)) reasonCodes.push(POLICY_CODES.MIN_CONFIRMATIONS_REQUIRED);
+    if (policy.finalityRequirement === "RPC_FINALIZED" && intent.constraints?.finalityRequirement !== "RPC_FINALIZED") reasonCodes.push(POLICY_CODES.FINALIZED_BLOCK_REQUIRED);
+    if (policy.maxToleratedReorgDepth != null && Number(intent.constraints?.maxToleratedReorgDepth ?? -1) < Number(policy.maxToleratedReorgDepth)) reasonCodes.push(POLICY_CODES.REORG_BUFFER_REQUIRED);
   } catch {
     reasonCodes.push(POLICY_CODES.INVALID_POLICY);
   }
@@ -30181,11 +31284,11 @@ function evaluateAuthorizationPolicy(authorization, policy = {}, now = Math.floo
   if (Array.isArray(policy.principals)) {
     const matched = policy.principals.some((entry) => {
       const principal = entry;
-      return principal.id === authorization.principal.id && principal.type === authorization.principal.type && principal.account.toLowerCase() === authorization.principal.account && principal.authorizerType === authorization.authorizer.type;
+      return principal.id === authorization.principal.id && principal.type === authorization.principal.type && (authorization.authorizer.type === "solana-ed25519" ? principal.account === authorization.principal.account : principal.account.toLowerCase() === authorization.principal.account) && principal.authorizerType === authorization.authorizer.type;
     });
     if (!matched) reasonCodes.push(POLICY_CODES.PRINCIPAL_NOT_ALLOWED);
   }
-  if (policy.requireDistinctAuthorizerAndExecutor === true && String(authorization.authorizer?.address ?? "").toLowerCase() === String(authorization.delegate?.executor ?? "").toLowerCase()) {
+  if (policy.requireDistinctAuthorizerAndExecutor === true && (authorization.authorizer?.type === "solana-ed25519" ? authorization.authorizer.address === authorization.delegate?.executor : String(authorization.authorizer?.address ?? "").toLowerCase() === String(authorization.delegate?.executor ?? "").toLowerCase())) {
     reasonCodes.push(POLICY_CODES.AUTHORIZER_EXECUTOR_NOT_DISTINCT);
   }
   return { ...intentResult, allowed: reasonCodes.length === 0, reasonCodes: [...new Set(reasonCodes)] };
@@ -30198,6 +31301,8 @@ function validRuntimePolicy(policy) {
   if (fields.maxAmount != null && !/^(0|[1-9][0-9]*)$/.test(String(fields.maxAmount))) return false;
   if (fields.maxValiditySeconds != null && (!Number.isSafeInteger(fields.maxValiditySeconds) || fields.maxValiditySeconds < 0)) return false;
   if (fields.minConfirmations != null && (!Number.isSafeInteger(fields.minConfirmations) || fields.minConfirmations < 1 || fields.minConfirmations > 1e4)) return false;
+  if (fields.finalityRequirement != null && !["CONFIRMATIONS", "RPC_FINALIZED"].includes(String(fields.finalityRequirement))) return false;
+  if (fields.maxToleratedReorgDepth != null && (!Number.isSafeInteger(fields.maxToleratedReorgDepth) || fields.maxToleratedReorgDepth < 0 || fields.maxToleratedReorgDepth > 9999)) return false;
   if (fields.requireDistinctAuthorizerAndExecutor != null && typeof fields.requireDistinctAuthorizerAndExecutor !== "boolean") return false;
   return true;
 }
@@ -30569,8 +31674,10 @@ function assessCompliance({ authorization, execution, binding }) {
   const unavailableBindingReasons = binding.reasonCodes.filter((code) => ["EXECUTION_UNAVAILABLE", "INSUFFICIENT_FINALITY"].includes(code));
   if (unavailableBindingReasons.length) return assessment("NOT_ASSESSABLE", unavailableBindingReasons);
   const correlationReasons = [];
-  if (Number(execution.chainId) !== Number(authorization.intent.chainId)) correlationReasons.push("CHAIN_MISMATCH");
-  if (String(execution.sender ?? "").toLowerCase() !== authorization.delegate.executor) correlationReasons.push("EXECUTOR_MISMATCH");
+  const solana = authorization.intent.chainRef?.startsWith("solana:") === true;
+  const nonEvm = solana || authorization.intent.chainRef === "hyperliquid:mainnet";
+  if (String(execution.chainId) !== String(authorization.intent.chainId) || nonEvm && execution.chainRef !== authorization.intent.chainRef) correlationReasons.push("CHAIN_MISMATCH");
+  if (solana ? String(execution.sender ?? "") !== authorization.delegate.executor : String(execution.sender ?? "").toLowerCase() !== authorization.delegate.executor.toLowerCase()) correlationReasons.push("EXECUTOR_MISMATCH");
   if (String(execution.nonce ?? "") !== String(authorization.intent.nonce)) correlationReasons.push("NONCE_MISMATCH");
   if (correlationReasons.length) return assessment("NOT_ASSESSABLE", correlationReasons);
   return binding.bound ? assessment("COMPLIANT", []) : assessment("NON_COMPLIANT", binding.reasonCodes);
@@ -30595,6 +31702,47 @@ function assessmentUnavailableReason(execution) {
 }
 function assessment(status, reasonCodes) {
   return { schema: "priorseal.compliance-assessment.v1", status, reasonCodes: [...reasonCodes] };
+}
+
+// src/domain/temporal-evidence.mjs
+var blockHash = (value) => typeof value === "string" && /^0x[0-9a-f]{64}$/.test(value);
+var height = (value) => Number.isSafeInteger(value) && Number(value) >= 0;
+function validateTemporalEvidence(intent, execution) {
+  if (!execution) return false;
+  const constraints = intent?.constraints;
+  const criterion = constraints?.finalityRequirement ?? "CONFIRMATIONS";
+  const maxDepth = constraints?.maxToleratedReorgDepth ?? null;
+  const evidence = execution.temporalEvidence;
+  if (evidence == null) {
+    return execution.finalityState !== "FINALIZED" && (criterion !== "RPC_FINALIZED" || !["CONFIRMED", "REVERTED"].includes(execution.status ?? ""));
+  }
+  try {
+    const item = assertOnlyFields(evidence, ["schema", "criterion", "requiredConfirmations", "maxToleratedReorgDepth", "observedHeadNumber", "observedHeadHash", "finalizedBlock"], "temporal evidence");
+    if (item.schema !== "priorseal.temporal-evidence.v1" || item.criterion !== criterion || item.maxToleratedReorgDepth !== maxDepth) return false;
+    if (!height(item.requiredConfirmations) || item.requiredConfirmations > 1e4 || !height(item.observedHeadNumber)) return false;
+    if (criterion === "RPC_FINALIZED" ? !blockHash(item.observedHeadHash) : item.observedHeadHash !== null) return false;
+    if (item.requiredConfirmations < Math.max(Number(constraints?.minConfirmations ?? 0), maxDepth == null ? 0 : maxDepth + 1)) return false;
+    if (!height(execution.blockNumber) || !blockHash(execution.blockHash) || !height(execution.confirmations) || execution.blockNumber > item.observedHeadNumber) return false;
+    if (execution.confirmations !== item.observedHeadNumber - execution.blockNumber + 1) return false;
+    if (item.finalizedBlock !== null) {
+      const finalized = assertOnlyFields(item.finalizedBlock, ["number", "hash"], "finalized block");
+      if (!height(finalized.number) || finalized.number > item.observedHeadNumber || !blockHash(finalized.hash)) return false;
+      if (execution.status !== "REORGED" && finalized.number === execution.blockNumber && finalized.hash !== execution.blockHash) return false;
+      if (finalized.number === item.observedHeadNumber && finalized.hash !== item.observedHeadHash) return false;
+    }
+    const reachedDepth = execution.confirmations >= item.requiredConfirmations;
+    const reachedFinalized = item.finalizedBlock !== null && item.finalizedBlock.number >= execution.blockNumber;
+    if (["CONFIRMED", "REVERTED"].includes(execution.status ?? "")) {
+      if (!reachedDepth) return false;
+      if (criterion === "RPC_FINALIZED") return execution.finalityState === "FINALIZED" && reachedFinalized;
+      return execution.finalityState === "CONFIRMED";
+    }
+    if (execution.finalityState === "FINALIZED" || execution.finalityState === "CONFIRMED") return false;
+    if (execution.status === "PENDING" && execution.finalityState === "INSUFFICIENT_FINALITY" && reachedDepth && (criterion === "CONFIRMATIONS" || reachedFinalized)) return false;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // src/domain/authorization.mjs
@@ -30651,7 +31799,9 @@ function buildAuthorization(inputValue) {
   const intent = buildIntent(stripIntentMetadata(input.intent));
   if (input.intentHash && input.intentHash !== intent.intentHash) throw new PriorSealError("INVALID_AUTHORIZATION", "intentHash does not match intent");
   const authorizerType = String(authorizer.type ?? "");
-  if (!["eip712", "eip1271"].includes(authorizerType)) throw new PriorSealError("INVALID_AUTHORIZATION", "authorizer.type must be eip712 or eip1271");
+  if (!["eip712", "eip1271", "solana-ed25519"].includes(authorizerType)) throw new PriorSealError("INVALID_AUTHORIZATION", "authorizer.type is not supported");
+  const solana = authorizerType === "solana-ed25519";
+  if (solana !== (intent.executionProfile === SOLANA_TRANSACTION_PROFILE)) throw new PriorSealError("INVALID_AUTHORIZATION", "Solana Ed25519 authorizations require the Solana transaction execution profile");
   const principalType = String(principal.type ?? "");
   if (!["user", "organization"].includes(principalType)) throw new PriorSealError("INVALID_AUTHORIZATION", "principal.type must be user or organization");
   const issuedAt = unixSeconds(input.issuedAt, "issuedAt");
@@ -30666,16 +31816,19 @@ function buildAuthorization(inputValue) {
   if (maxUses !== "1") throw new PriorSealError("INVALID_AUTHORIZATION", "authorizations are single-use and maxUses must be 1");
   const schema = input.schema ?? AUTHORIZATION_SCHEMA;
   if (schema !== AUTHORIZATION_SCHEMA && schema !== LEGACY_AUTHORIZATION_SCHEMA) throw new PriorSealError("INVALID_AUTHORIZATION", "authorization schema is not supported");
-  const domain = schema === LEGACY_AUTHORIZATION_SCHEMA ? "priorseal/authorization/v1" : AUTHORIZATION_DOMAIN;
+  const domain = solana ? "priorseal/authorization/solana/v2" : schema === LEGACY_AUTHORIZATION_SCHEMA ? "priorseal/authorization/v1" : AUTHORIZATION_DOMAIN;
   if (input.domain && input.domain !== domain) throw new PriorSealError("INVALID_AUTHORIZATION", "authorization domain does not match schema");
+  const principalAccount = solana ? requireSolanaPublicKey(principal.account, "principal.account") : evmAddress(principal.account, "principal.account");
+  const authorizerAddress = solana ? requireSolanaPublicKey(authorizer.address, "authorizer.address") : evmAddress(authorizer.address, "authorizer.address");
+  const executor = solana ? requireSolanaPublicKey(delegate.executor, "delegate.executor") : evmAddress(delegate.executor, "delegate.executor");
   const authorization = {
     schema,
     domain,
     intent,
     intentHash: intent.intentHash,
-    principal: { type: principalType, id: protocolId(principal.id, "principal.id"), account: evmAddress(principal.account, "principal.account") },
-    authorizer: { type: authorizerType, address: evmAddress(authorizer.address, "authorizer.address") },
-    delegate: { agentId: protocolId(delegate.agentId, "delegate.agentId"), executor: evmAddress(delegate.executor, "delegate.executor") },
+    principal: { type: principalType, id: protocolId(principal.id, "principal.id"), account: principalAccount },
+    authorizer: { type: authorizerType, address: authorizerAddress },
+    delegate: { agentId: protocolId(delegate.agentId, "delegate.agentId"), executor },
     issuedAt,
     notBefore,
     expiresAt,
@@ -30693,6 +31846,7 @@ function buildAuthorization(inputValue) {
 }
 function authorizationTypedData(value) {
   const authorization = [AUTHORIZATION_SCHEMA, LEGACY_AUTHORIZATION_SCHEMA].includes(value.schema) ? value : buildAuthorization(value);
+  if (authorization.authorizer.type === "solana-ed25519") throw new PriorSealError("UNSUPPORTED_SIGNATURE_PROFILE", "Solana authorizations use the PriorSeal Solana message profile, not EIP-712");
   const legacy = authorization.schema === LEGACY_AUTHORIZATION_SCHEMA;
   return {
     domain: { name: "PriorSeal", version: legacy ? "1" : "2", chainId: authorization.intent.chainId },
@@ -30729,13 +31883,27 @@ async function verifyAuthorization(value, { now = Math.floor(Date.now() / 1e3), 
   if (authorization.issuedAt > now) return invalid3("AUTHORIZATION_ISSUED_IN_FUTURE");
   if (now < authorization.notBefore) return invalid3("AUTHORIZATION_NOT_YET_VALID");
   if (now > authorization.expiresAt) return invalid3("AUTHORIZATION_EXPIRED");
-  const typedData2 = authorizationTypedData(authorization);
   try {
-    const valid = authorization.authorizer.type === "eip1271" ? Boolean(verifyContractSignature && await verifyContractSignature({ authorization, digest: hashTypedData(typedData2), signature: authorization.signature })) : await verifyTypedData({ ...typedData2, address: authorization.authorizer.address, signature: authorization.signature });
+    const valid = authorization.authorizer.type === "solana-ed25519" ? verifySolanaAuthorizationSignature(authorization) : authorization.authorizer.type === "eip1271" ? Boolean(verifyContractSignature && await verifyContractSignature({ authorization, digest: hashTypedData(authorizationTypedData(authorization)), signature: authorization.signature })) : await verifyTypedData({ ...authorizationTypedData(authorization), address: authorization.authorizer.address, signature: authorization.signature });
     return valid ? { valid: true, code: "OK", authorization } : invalid3(authorization.authorizer.type === "eip1271" && !verifyContractSignature ? "AUTHORIZATION_VERIFIER_UNAVAILABLE" : "INVALID_AUTHORIZATION_SIGNATURE");
   } catch (error) {
     return invalid3(errorCode(error) === "AUTHORIZATION_VERIFIER_UNAVAILABLE" ? "AUTHORIZATION_VERIFIER_UNAVAILABLE" : "INVALID_AUTHORIZATION_SIGNATURE");
   }
+}
+function requireSolanaPublicKey(value, field) {
+  if (!isSolanaPublicKey(value)) throw new PriorSealError("INVALID_ADDRESS", `${field} must be a 32-byte Solana base58 public key`);
+  return value;
+}
+function verifySolanaAuthorizationSignature(authorization) {
+  const signature = authorization.signature;
+  if (typeof signature !== "string" || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(signature)) return false;
+  const signatureBytes = Buffer.from(signature, "base64");
+  if (signatureBytes.length !== 64 || signatureBytes.toString("base64") !== signature) return false;
+  const rawPublicKey = Buffer.from(decodeBase58(authorization.authorizer.address));
+  if (rawPublicKey.length !== 32) return false;
+  const spkiPrefix = Buffer.from("302a300506032b6570032100", "hex");
+  const publicKey = createPublicKey3({ key: Buffer.concat([spkiPrefix, rawPublicKey]), format: "der", type: "spki" });
+  return verifyNodeSignature(null, Buffer.from(solanaAuthorizationMessage(authorization)), publicKey, signatureBytes);
 }
 function verifyAuthorizationReceipt(receiptValue, publicKeyPem) {
   let receipt;
@@ -30763,6 +31931,7 @@ function validateAuthorizedReceiptClaims(receiptValue) {
     if (legacy && (receipt.executionStatus !== void 0 || receipt.compliance !== void 0)) return invalid3("INVALID_RECEIPT");
     if (receipt.domain !== (legacy ? "priorseal/execution-receipt/v2" : "priorseal/execution-receipt/v3")) return invalid3("INVALID_DOMAIN");
     const authorization = buildAuthorization(receipt.authorizationEvidence?.authorization);
+    if (!validateTemporalEvidence(authorization.intent, receipt.execution)) return invalid3("INVALID_TEMPORAL_EVIDENCE");
     const acceptance = receipt.authorizationEvidence?.acceptance;
     if (!acceptance || acceptance.authorizationId !== authorization.authorizationId) return invalid3("AUTHORIZATION_RECEIPT_MISMATCH");
     if (receipt.authorizationHash !== hashJson(authorization) || acceptance.authorizationHash !== receipt.authorizationHash) return invalid3("AUTHORIZATION_HASH_MISMATCH");
@@ -30787,7 +31956,8 @@ function validateAuthorizedReceiptClaims(receiptValue) {
     if (receipt.executionHash !== hashJson(receipt.execution)) return invalid3("EXECUTION_HASH_MISMATCH");
     if (receipt.receiptId !== authorizedReceiptId(receipt)) return invalid3("RECEIPT_ID_MISMATCH");
     const baseBinding = bindIntentExecution(authorization.intent, receipt.execution, receipt.issuedAt);
-    const executorMismatch = receipt.execution.sender?.toLowerCase() !== authorization.delegate.executor;
+    const solanaIdentity = authorization.authorizer.type === "solana-ed25519";
+    const executorMismatch = solanaIdentity ? receipt.execution.sender !== authorization.delegate.executor : receipt.execution.sender?.toLowerCase() !== authorization.delegate.executor;
     const executedAt = receipt.execution.executedAt ?? receipt.execution.observedAt ?? 0;
     const authorizationAfterExecution = acceptance.acceptedAt > executedAt;
     const outsideAuthorizationWindow = executedAt < authorization.notBefore || executedAt > authorization.expiresAt;
@@ -30924,6 +32094,7 @@ var FixtureError = class extends Error {
     super(detail ?? code);
     this.code = code;
   }
+  code;
 };
 function demand(condition, code, detail) {
   if (!condition) throw new FixtureError(code, detail);
@@ -30985,7 +32156,7 @@ function verifyManifest() {
   const manifest = readJson(join(fixtureDirectory, "manifest.json"));
   demand(manifest.schema === "wak-insight-priorseal.fixture-manifest.v1", "MANIFEST_SCHEMA_INVALID");
   demand(manifest.version === "v1.1", "MANIFEST_VERSION_INVALID");
-  const expected = ["README.md", "fixture/baseline.json", "fixture/cases.json", "fixture/trust-roots.json", "verify.mjs"];
+  const expected = ["fixture/baseline.json", "fixture/cases.json", "fixture/trust-roots.json", "verify.mjs"];
   demand(canonical(Object.keys(manifest.files).sort()) === canonical(expected.sort()), "MANIFEST_FILE_SET_MISMATCH");
   for (const relative of expected) {
     const bytes = readFileSync(join(directory, relative));
@@ -31021,7 +32192,7 @@ async function verifyBaseline() {
   demand(authCheck.valid, "PRIORSEAL_AUTHORIZATION_INVALID", authCheck.code);
   const acceptance = priorSeal.acceptance;
   const publicKey = roots.priorSeal.publicKeyPem;
-  demand(sha2562(createPublicKey3(publicKey).export({ type: "spki", format: "der" })) === roots.priorSeal.publicKeySpkiSha256, "PRIORSEAL_KEY_PIN_MISMATCH");
+  demand(sha2562(createPublicKey4(publicKey).export({ type: "spki", format: "der" })) === roots.priorSeal.publicKeySpkiSha256, "PRIORSEAL_KEY_PIN_MISMATCH");
   demand(acceptance.issuer === roots.priorSeal.issuer && acceptance.keyId === roots.priorSeal.keyId && verifyAuthorizationReceipt(acceptance, publicKey), "PRIORSEAL_ACCEPTANCE_INVALID");
   demand(acceptance.authorizationId === authorization.authorizationId && acceptance.intentHash === authorization.intentHash && acceptance.acceptedAt >= authorization.notBefore, "PRIORSEAL_ACCEPTANCE_MISMATCH");
   const intent = authorization.intent;
@@ -31100,7 +32271,7 @@ async function verifyLiveReceipt(report, keyPin) {
   const live = report.p1;
   demand(live?.receipt && live?.trustedKey?.publicKey && live?.wak && live?.insightPairCommitment, "P1_EVIDENCE_MISSING");
   const key = live.trustedKey;
-  demand(sha2562(createPublicKey3(key.publicKey).export({ type: "spki", format: "der" })) === keyPin, "P1_KEY_PIN_MISMATCH");
+  demand(sha2562(createPublicKey4(key.publicKey).export({ type: "spki", format: "der" })) === keyPin, "P1_KEY_PIN_MISMATCH");
   const receipt = live.receipt;
   demand(receipt.outcome === "COMPLETED" && receipt.execution.chainId === 84532 && receipt.execution.status === "CONFIRMED" && receipt.compliance?.status === "COMPLIANT" && receipt.binding?.bound === true, "P1_RECEIPT_STATUS_INVALID");
   const checked = await verifyAuthorizedReceipt(receipt, key.publicKey, { key, now: receipt.issuedAt, audience: "priorseal" });

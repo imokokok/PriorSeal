@@ -5924,15 +5924,6 @@ var NETWORK_PROFILES = {
     assetDecimals: 6,
     eip712Name: "USD Coin",
     eip712Version: "2"
-  },
-  "eip155:42161": {
-    network: "eip155:42161",
-    chainId: 42161,
-    asset: "0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
-    assetSymbol: "USDC",
-    assetDecimals: 6,
-    eip712Name: "USD Coin",
-    eip712Version: "2"
   }
 };
 function getEvmPaymentNetworkProfile(network) {

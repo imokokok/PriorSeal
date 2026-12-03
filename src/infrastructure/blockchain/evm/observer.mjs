@@ -26,7 +26,7 @@ const actionFor = (tx) => {
 function isTransferLog(log) {
   return clean(log.topics?.[0]) === TRANSFER_TOPIC && log.topics?.length === 3 && /^0x[0-9a-fA-F]{40}$/.test(log.address ?? "") && Boolean(address(log.topics[1])) && Boolean(address(log.topics[2])) && ABI_WORD.test(log.data ?? "") && hexBig(log.logIndex) !== null;
 }
-async function observeEvm({ chainId, txHash, confirmations = 0, finalityRequirement = "CONFIRMATIONS", maxToleratedReorgDepth = null, erc4337, erc4337EntryPoints = [], safe4337Trust = [], eip7702Delegates = [], rpcUrls, timeoutMs = 1e4, signal, rpcClient = createRpcClient({ timeoutMs }) }) {
+async function observeEvm({ chainId, txHash, workflow = "execution_observation", confirmations = 0, finalityRequirement = "CONFIRMATIONS", maxToleratedReorgDepth = null, erc4337, erc4337EntryPoints = [], safe4337Trust = [], eip7702Delegates = [], rpcUrls, timeoutMs = 1e4, signal, rpcClient = createRpcClient({ timeoutMs }) }) {
   if (!Number.isSafeInteger(confirmations) || confirmations < 0 || confirmations > 1e4) throw new PriorSealError("INVALID_REQUEST", "confirmations must be an integer between 0 and 10000");
   if (!["CONFIRMATIONS", "RPC_FINALIZED"].includes(finalityRequirement)) throw new PriorSealError("INVALID_REQUEST", "Unsupported finality requirement");
   if (maxToleratedReorgDepth != null && (!Number.isSafeInteger(maxToleratedReorgDepth) || maxToleratedReorgDepth < 0 || maxToleratedReorgDepth > 9999)) throw new PriorSealError("INVALID_REQUEST", "Invalid reorg tolerance depth");
@@ -47,7 +47,7 @@ async function observeEvm({ chainId, txHash, confirmations = 0, finalityRequirem
   for (const [index, url] of urls.entries()) {
     try {
       const observationSource = safeSource(chainId, index);
-      const call = (method, params) => rpcClient.call(url, method, params, signal, { chain: `eip155:${chainId}`, operation: "execution_observation", endpoint: String(index + 1) });
+      const call = (method, params) => rpcClient.call(url, method, params, signal, { chain: `eip155:${chainId}`, operation: "execution_observation", workflow, endpoint: String(index + 1) });
       const reportedChainId = await call("eth_chainId", []);
       if (Number(BigInt(reportedChainId)) !== Number(chainId)) throw new PriorSealError("RPC_CHAIN_MISMATCH", "RPC endpoint reported an unexpected chain ID");
       const tx = await call("eth_getTransactionByHash", [txHash]);

@@ -22,7 +22,6 @@ const verifierPath = join(bundle, "verify.mjs");
 await writeFile(verifierPath, (await readFile(verifierPath, "utf8")).replace(/[ \t]+$/gm, ""));
 const files = {};
 for (const relative of [
-  "README.md",
   "fixture/baseline.json",
   "fixture/cases.json",
   "fixture/trust-roots.json",

@@ -16,8 +16,8 @@ type RpcMessage = {
   transactionConfig?: { computeUnitLimit: number | null; heapSize: number | null; loadedAccountsDataSizeLimit: number | null; priorityFeeLamports: string | null };
 };
 
-export async function observeSolana({ chainId, txHash, rpcUrls, confirmations = 0, finalityRequirement, expectedTransaction, signal, fetcher = fetch, metrics = null }:
-  { chainId: number; txHash: string; rpcUrls: string[]; confirmations?: number; finalityRequirement: 'CONFIRMATIONS' | 'RPC_FINALIZED'; expectedTransaction: SolanaTransactionMessage; signal?: AbortSignal; fetcher?: typeof fetch; metrics?: RpcMetrics | null }) {
+export async function observeSolana({ chainId, txHash, rpcUrls, workflow = 'execution_observation', confirmations = 0, finalityRequirement, expectedTransaction, signal, fetcher = fetch, metrics = null }:
+  { chainId: number; txHash: string; rpcUrls: string[]; workflow?: 'execution_observation' | 'fresh_evidence_check'; confirmations?: number; finalityRequirement: 'CONFIRMATIONS' | 'RPC_FINALIZED'; expectedTransaction: SolanaTransactionMessage; signal?: AbortSignal; fetcher?: typeof fetch; metrics?: RpcMetrics | null }) {
   if (chainId !== 0 || expectedTransaction.network !== 'mainnet-beta' || expectedTransaction.feePayer === '') throw new PriorSealError('INVALID_SOLANA_OBSERVATION', 'Solana observer requires a mainnet-beta transaction intent');
   if (finalityRequirement === 'RPC_FINALIZED') return pending(chainId, txHash, 'RPC_FINALIZED is not enabled for this Solana profile');
   if (!Array.isArray(rpcUrls) || rpcUrls.length === 0) throw new PriorSealError('RPC_UNAVAILABLE', 'No Solana RPC endpoint is configured');
@@ -25,7 +25,7 @@ export async function observeSolana({ chainId, txHash, rpcUrls, confirmations = 
   let observedError: unknown;
   for (const [index, rpcUrl] of rpcUrls.entries()) {
     try {
-      const context = { chain: SOLANA_MAINNET_CAIP2, operation: 'execution_observation', endpoint: String(index + 1) };
+      const context = { chain: SOLANA_MAINNET_CAIP2, operation: 'execution_observation', workflow, endpoint: String(index + 1) };
       const genesisHash = await rpc<string>(rpcUrl, 'getGenesisHash', [], fetcher, signal, metrics, context);
       if (genesisHash !== MAINNET_GENESIS_HASH) throw new PriorSealError('SOLANA_CLUSTER_MISMATCH', 'RPC endpoint is not connected to Solana mainnet-beta');
       const statusResult = asRecord(await rpc<unknown>(rpcUrl, 'getSignatureStatuses', [[txHash], { searchTransactionHistory: true }], fetcher, signal, metrics, context), 'getSignatureStatuses result');

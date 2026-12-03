@@ -134,7 +134,7 @@ function verifyManifest() {
   const manifest = readJson(join(fixtureDirectory, 'manifest.json')) as typeof import('./fixture/manifest.json')
   demand(manifest.schema === 'wak-insight-priorseal.fixture-manifest.v1', 'MANIFEST_SCHEMA_INVALID')
   demand(manifest.version === 'v1.0.1', 'MANIFEST_VERSION_INVALID')
-  const expected = ['README.md', 'fixture/baseline.json', 'fixture/cases.json', 'fixture/trust-roots.json', 'verify.mjs']
+  const expected = ['fixture/baseline.json', 'fixture/cases.json', 'fixture/trust-roots.json', 'verify.mjs']
   demand(canonical(Object.keys(manifest.files).sort()) === canonical(expected.sort()), 'MANIFEST_FILE_SET_MISMATCH')
   for (const relative of expected) {
     const bytes = readFileSync(join(directory, relative))

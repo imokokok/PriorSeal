@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { parseScenarioMiniAppData } from '../src/scenario-mini-app-api.ts'
+import { parseScenarioAccountAddressData, parseScenarioMiniAppData } from '../src/scenario-mini-app-api.ts'
 
 const envelope = (scenario: string, input: Record<string, unknown>) =>
   JSON.stringify({ type: 'insight_telegram_scenario_v1', scenario, input })
@@ -22,7 +22,6 @@ test('Telegram Mini App accepts reviewed lending, perp, and DEX inputs', () => {
     ['synthetix-perps-v3-base', 'SOL', 'USDC'],
     ['aster-perps-bnb-mainnet', 'BTC', 'USDT'],
     ['perpl-perps-monad-mainnet', 'MON', 'AUSD'],
-    ['drift-v2-mainnet', 'SOL', 'USDC'],
   ]) {
     assert.equal(parseScenarioMiniAppData(envelope('hyperliquid_perps', {
       protocolId, action: 'open_long', assetSymbol, marginAssetSymbol, sizeUsd: 600, marginValueUsd: 300,
@@ -37,13 +36,17 @@ test('Telegram Mini App accepts reviewed lending, perp, and DEX inputs', () => {
     'bnb-pancakeswap-v3-usdt-usdc',
     'bnb-pancakeswap-v3-usdt-wbnb',
     'monad-wmon-usdc',
-    'monad-pancakeswap-v3-wmon-usdc-500',
+    'hyperevm-hyperswap-v3-whype-usdc-500',
+    'solana-jupiter-sol-usdc',
   ]) {
     const payload = parseScenarioMiniAppData(envelope('dex_swap', {
-      profileId, direction: 'token0-to-token1', amountIn: '0.01',
+      profileId, direction: 'token0-to-token1', amountIn: '0.01', maxSlippageBps: 50, deadlineUnixSeconds: Math.floor(Date.now() / 1000) + 600,
     }))
     assert.equal(payload?.scenario, 'dex_swap', profileId)
   }
+  assert.equal(parseScenarioMiniAppData(envelope('hyperliquid_perps', {
+    protocolId: 'drift-v2-mainnet', action: 'open_long', assetSymbol: 'SOL', marginAssetSymbol: 'USDC', sizeUsd: 600, marginValueUsd: 300,
+  })), null)
 })
 
 test('Telegram Mini App accepts supported multichain lending and market references', () => {
@@ -61,22 +64,56 @@ test('Telegram Mini App accepts supported multichain lending and market referenc
   assert.equal(parseScenarioMiniAppData(envelope('base_lending', { ...base, chainId: 8453, protocolId: 'fluid-vault-t1-base', marketAddress: `0x${'1'.repeat(40)}`, action: 'borrow' })), null)
 })
 
-test('Telegram Mini App rejects unknown fields, profiles, values, and oversized payloads', () => {
-  const validInput = { profileId: 'base-weth-usdc', direction: 'token0-to-token1', amountIn: '0.01' }
+test('Telegram Mini App accepts public address reads only on supported lending, Hyperliquid, and Aster lanes', () => {
+  const address = `0x${'1'.repeat(40)}`
+  const lending = parseScenarioMiniAppData(JSON.stringify({ type: 'insight_telegram_scenario_v1', scenario: 'base_lending', accountReadRequested: true, input: {
+    chainId: 8453, protocolId: 'aave-v3-base', action: 'borrow', collateralSymbol: 'WETH', loanSymbol: 'USDC',
+    collateralValueUsd: 5_000, debtValueUsd: 1_200,
+  } }))
+  assert.equal(lending?.scenario, 'base_lending')
+  assert.equal(lending?.accountReadRequested, true)
+  assert.equal(JSON.stringify(lending?.request).includes(address), false)
+  const perps = parseScenarioMiniAppData(JSON.stringify({ type: 'insight_telegram_scenario_v1', scenario: 'hyperliquid_perps', accountReadRequested: true, input: {
+    protocolId: 'hyperliquid-perps-mainnet', action: 'open_long', assetSymbol: 'BTC', marginAssetSymbol: 'USDC',
+    sizeUsd: 600, marginValueUsd: 300,
+  } }))
+  assert.equal(perps?.scenario, 'hyperliquid_perps')
+  assert.equal(perps?.accountReadRequested, true)
+  const aster = parseScenarioMiniAppData(JSON.stringify({ type: 'insight_telegram_scenario_v1', scenario: 'hyperliquid_perps', accountReadRequested: true, input: {
+    protocolId: 'aster-perps-bnb-mainnet', action: 'open_long', assetSymbol: 'BTC', marginAssetSymbol: 'USDT',
+    sizeUsd: 600, marginValueUsd: 300,
+  } }))
+  assert.equal(aster?.accountReadRequested, true)
+  assert.equal(parseScenarioMiniAppData(JSON.stringify({ type: 'insight_telegram_scenario_v1', scenario: 'hyperliquid_perps', accountReadRequested: true, input: {
+    protocolId: 'drift-v2-mainnet', action: 'open_long', assetSymbol: 'BTC', marginAssetSymbol: 'USDC',
+    sizeUsd: 600, marginValueUsd: 300, accountAddress: address,
+  } })), null)
+  assert.equal(parseScenarioMiniAppData(envelope('base_lending', {
+    chainId: 8453, protocolId: 'aave-v3-base', action: 'borrow', collateralSymbol: 'WETH', loanSymbol: 'USDC',
+    collateralValueUsd: 5_000, debtValueUsd: 1_200, accountAddress: '0x1234',
+  })), null)
+  assert.equal(parseScenarioMiniAppData(JSON.stringify({ type: 'insight_telegram_scenario_v1', scenario: 'dex_swap', accountReadRequested: true, input: {
+    profileId: 'base-weth-usdc', direction: 'token0-to-token1', amountIn: '0.01',
+  } })), null)
+  assert.deepEqual(parseScenarioAccountAddressData(JSON.stringify({
+    type: 'insight_telegram_scenario_account_address_v1', token: 'a'.repeat(24), accountAddress: address,
+  })), { token: 'a'.repeat(24), accountAddress: address })
+  assert.equal(parseScenarioAccountAddressData(JSON.stringify({
+    type: 'insight_telegram_scenario_account_address_v1', token: 'a'.repeat(24), accountAddress: address, amount: 1,
+  })), null)
+})
+
+test('Telegram Mini App rejects unknown transaction fields, profiles, invalid values, and oversized payloads', () => {
+  const validInput = { profileId: 'base-weth-usdc', direction: 'token0-to-token1', amountIn: '0.01', maxSlippageBps: 50, deadlineUnixSeconds: Math.floor(Date.now() / 1000) + 600 }
   assert.equal(parseScenarioMiniAppData('{'), null)
   assert.equal(parseScenarioMiniAppData('x'.repeat(4_097)), null)
   assert.equal(parseScenarioMiniAppData(envelope('dex_swap', { ...validInput, recipient: '0x1111111111111111111111111111111111111111' })), null)
   assert.equal(parseScenarioMiniAppData(envelope('dex_swap', {
     profileId: 'monad-pancakeswap-v3-wmon-usdc-500', direction: 'token0-to-token1', amountIn: '0.01',
-    recipient: '0x1111111111111111111111111111111111111111', maxSlippageBps: 50,
-  }))?.scenario, 'dex_swap')
+  })), null)
   assert.equal(parseScenarioMiniAppData(envelope('dex_swap', {
     profileId: 'monad-wmon-usdc', direction: 'token0-to-token1', amountIn: '0.01',
     recipient: '0x1111111111111111111111111111111111111111',
-  })), null)
-  assert.equal(parseScenarioMiniAppData(envelope('dex_swap', {
-    profileId: 'monad-pancakeswap-v3-wmon-usdc-500', direction: 'token0-to-token1', amountIn: '0.01',
-    recipient: '0x1111111111111111111111111111111111111111', maxSlippageBps: 500,
   })), null)
   assert.equal(parseScenarioMiniAppData(envelope('dex_swap', { ...validInput, profileId: 'ethereum-unreviewed-pool' })), null)
   assert.equal(parseScenarioMiniAppData(envelope('dex_swap', { ...validInput, amountIn: '0' })), null)

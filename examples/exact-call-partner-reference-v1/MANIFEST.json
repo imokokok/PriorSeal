@@ -2,12 +2,6 @@
   "schema": "priorseal.exact-call-partner-reference.manifest.v1",
   "fixtureId": "exact-call-partner-reference-v1",
   "files": {
-    "README.md": {
-      "sha256": "fa50fd9bc72793744b9c62b51952488dc46923da6c48e819778098b9fbba5198"
-    },
-    "TEST-RECORD.md": {
-      "sha256": "0aed3f20fa51757c0e56aa0807159f2d16f23192999ea61bd79e4607bda3cdbe"
-    },
     "generate-fixtures.mts": {
       "sha256": "7d57b453920904723ea05332abd7b76ffe86d14597553f91946f5fee28e5753c"
     },

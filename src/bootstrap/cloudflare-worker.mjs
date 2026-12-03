@@ -8,6 +8,11 @@ import { cloudflareRuntimeEnvironment, createCloudflareRateLimiter, evidenceBuck
 import { reconcileEvidenceArchiveOutbox } from "../infrastructure/persistence/evidence-r2.mjs";
 import { errorMessage } from "../shared/error-code.mjs";
 import { createSchemaCapabilityGuard } from "./cloudflare-schema.mjs";
+import { corsHeaders } from "../interfaces/http/cors-headers.mjs";
+import { versionPayload } from "../interfaces/http/http-metadata.mjs";
+import { AGENT8004_REGISTRATION, agentIntegrationManifest, openApiSpec } from "../interfaces/http/create-http-server.mjs";
+import { pruneExpiredIdempotencyRecords } from "../infrastructure/persistence/d1-store.mjs";
+import { handleMcpInitializedNotificationFastPath, isMcpInitializedNotificationCandidate } from "./cloudflare-mcp-notification-fast-path.mjs";
 const assertSchemaCapability = createSchemaCapabilityGuard();
 const SECURITY_HEADERS = Object.freeze({
   "content-security-policy": "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
@@ -70,9 +75,20 @@ async function withRuntime(environment, context, createRuntime, operation) {
   }
 }
 function unavailable(error) {
-  const requestId = crypto.randomUUID();
-  console.error(JSON.stringify({ level: "error", event: "worker.request_failed", requestId, message: errorMessage(error) }));
-  return withSecurityHeaders(Response.json({ error: { code: "SERVICE_UNAVAILABLE", message: "Service initialization failed", requestId } }, { status: 503, headers: { "cache-control": "no-store", "x-request-id": requestId } }));
+  const requestId2 = crypto.randomUUID();
+  console.error(JSON.stringify({ level: "error", event: "worker.request_failed", requestId: requestId2, message: errorMessage(error) }));
+  return withSecurityHeaders(Response.json({ error: { code: "SERVICE_UNAVAILABLE", message: "Service initialization failed", requestId: requestId2 } }, { status: 503, headers: { "cache-control": "no-store", "x-request-id": requestId2 } }));
+}
+function requestId(request) {
+  const suppliedRequestId = request.headers.get("x-request-id");
+  return suppliedRequestId && /^[A-Za-z0-9._-]{1,128}$/.test(suppliedRequestId) ? suppliedRequestId : crypto.randomUUID();
+}
+function workerCorsOrigins(environment) {
+  return loadRuntimeConfig(cloudflareRuntimeEnvironment(environment)).corsOrigins;
+}
+function workerCorsHeadersForRequest(request, environment) {
+  const origin = request.headers.get("origin");
+  return origin ? corsHeaders(origin, workerCorsOrigins(environment)) : {};
 }
 var stdin_default = {
   async fetch(request, environment, context) {
@@ -84,6 +100,111 @@ var stdin_default = {
     if (redirect) return redirect;
     const pathname = new URL(request.url).pathname;
     if (!isWorkerRoute(pathname)) return withSecurityHeaders(await environment.ASSETS.fetch(request));
+    if (pathname === "/i" && ["GET", "HEAD"].includes(request.method)) {
+      console.log(JSON.stringify({ level: "info", event: "experience.measurement", name: "flagship_workflow" }));
+      return withSecurityHeaders(new Response(null, { status: 302, headers: { "cache-control": "no-store", location: "https://www.oracleinsight.xyz/" } }));
+    }
+    if (request.method === "OPTIONS" && pathname !== "/mcp") {
+      try {
+        return withSecurityHeaders(new Response(null, { status: 204, headers: corsHeaders(request.headers.get("origin") ?? void 0, workerCorsOrigins(environment)) }));
+      } catch (error) {
+        return unavailable(error);
+      }
+    }
+    if (pathname === "/v1/version" && request.method === "GET") {
+      try {
+        const config = loadRuntimeConfig(cloudflareRuntimeEnvironment(environment));
+        const id = requestId(request);
+        return withSecurityHeaders(new Response(JSON.stringify(versionPayload(config.buildVersion, id)), {
+          status: 200,
+          headers: {
+            ...corsHeaders(request.headers.get("origin") ?? void 0, config.corsOrigins),
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "no-store",
+            "x-request-id": id
+          }
+        }));
+      } catch (error) {
+        return unavailable(error);
+      }
+    }
+    if (pathname === "/health/live" && ["GET", "HEAD"].includes(request.method)) {
+      try {
+        const id = requestId(request);
+        return withSecurityHeaders(new Response(request.method === "HEAD" ? null : JSON.stringify({ status: "ok", requestId: id }), {
+          status: 200,
+          headers: {
+            ...workerCorsHeadersForRequest(request, environment),
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "no-store",
+            "x-request-id": id
+          }
+        }));
+      } catch (error) {
+        return unavailable(error);
+      }
+    }
+    if (request.method === "GET" && (pathname === "/openapi/v1.json" || pathname === "/openapi.json")) {
+      try {
+        return withSecurityHeaders(new Response(JSON.stringify(openApiSpec()), {
+          status: 200,
+          headers: {
+            ...workerCorsHeadersForRequest(request, environment),
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "public, max-age=300",
+            "x-request-id": requestId(request)
+          }
+        }));
+      } catch (error) {
+        return unavailable(error);
+      }
+    }
+    if (request.method === "GET" && pathname === "/.well-known/agent8004.json") {
+      try {
+        return withSecurityHeaders(new Response(JSON.stringify(AGENT8004_REGISTRATION), {
+          status: 200,
+          headers: {
+            ...workerCorsHeadersForRequest(request, environment),
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "public, max-age=300",
+            "x-request-id": requestId(request)
+          }
+        }));
+      } catch (error) {
+        return unavailable(error);
+      }
+    }
+    if (request.method === "GET" && pathname === "/.well-known/priorseal-agent.json") {
+      try {
+        const config = loadRuntimeConfig(cloudflareRuntimeEnvironment(environment));
+        return withSecurityHeaders(new Response(JSON.stringify(agentIntegrationManifest({ version: config.buildVersion })), {
+          status: 200,
+          headers: {
+            ...corsHeaders(request.headers.get("origin") ?? void 0, config.corsOrigins),
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "public, max-age=300",
+            "x-request-id": requestId(request)
+          }
+        }));
+      } catch (error) {
+        return unavailable(error);
+      }
+    }
+    if (isMcpInitializedNotificationCandidate(request)) {
+      try {
+        const runtimeEnvironment = cloudflareRuntimeEnvironment(environment);
+        const config = loadRuntimeConfig(runtimeEnvironment);
+        const response = await handleMcpInitializedNotificationFastPath(request, {
+          version: config.buildVersion,
+          corsOrigins: config.corsOrigins,
+          trustProxy: config.trustProxy,
+          rateLimiter: createCloudflareRateLimiter(environment.HTTP_RATE_LIMITER)
+        });
+        if (response) return withSecurityHeaders(response);
+      } catch (error) {
+        return unavailable(error);
+      }
+    }
     try {
       const response = await withRuntime(environment, context, createPriorSealRuntime, async (runtime) => {
         const handler = httpServerHandler(runtime.server);
@@ -108,13 +229,19 @@ var stdin_default = {
   },
   async scheduled(_controller, environment, context) {
     context.waitUntil(withRuntime(environment, context, createPriorSealBackgroundRuntime, async (runtime) => {
+      const now = Date.now();
       const bucket = evidenceBucketBinding(environment);
       if (bucket) {
         try {
-          await reconcileEvidenceArchiveOutbox({ database: environment.DB, bucket, now: Date.now() });
+          await reconcileEvidenceArchiveOutbox({ database: environment.DB, bucket, now });
         } catch (error) {
           console.error(JSON.stringify({ level: "error", event: "evidence.reconcile_failed", message: errorMessage(error) }));
         }
+      }
+      try {
+        await pruneExpiredIdempotencyRecords(environment.DB, now);
+      } catch (error) {
+        console.error(JSON.stringify({ level: "error", event: "idempotency.expiry_cleanup_failed", message: errorMessage(error) }));
       }
       const jobs = await runtime.baseObservationWorker?.runOnce() ?? [];
       for (const job of jobs.filter((candidate) => candidate.state === "RETRY_WAIT")) {

@@ -8,32 +8,16 @@ import { HYPERCORE_X402_MAINNET, HYPERCORE_X402_TESTNET, isHypercoreNetwork } fr
 const X402_EVM_NETWORKS = Object.freeze([
   { family: "evm", network: "eip155:1", chainId: 1, name: "Ethereum", asset: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", assetName: "USD Coin", assetVersion: "2" },
   { family: "evm", network: "eip155:8453", chainId: 8453, name: "Base", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", assetName: "USD Coin", assetVersion: "2" },
-  { family: "evm", network: "eip155:10", chainId: 10, name: "OP Mainnet", asset: "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85", assetName: "USD Coin", assetVersion: "2" },
-  { family: "evm", network: "eip155:42161", chainId: 42161, name: "Arbitrum One", asset: "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", assetName: "USD Coin", assetVersion: "2" },
-  { family: "evm", network: "eip155:137", chainId: 137, name: "Polygon PoS", asset: "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359", assetName: "USD Coin", assetVersion: "2" },
-  { family: "evm", network: "eip155:43114", chainId: 43114, name: "Avalanche C-Chain", asset: "0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E", assetName: "USD Coin", assetVersion: "2" },
-  { family: "evm", network: "eip155:1329", chainId: 1329, name: "Sei", asset: "0xe15fC38F6D8c56aF07bbCBe3BAf5708A2Bf42392", assetName: "USD Coin", assetVersion: "2" },
-  { family: "evm", network: "eip155:196", chainId: 196, name: "X Layer", asset: "0xB6CEceAB302E2E4948951eE7843FC24E92933061", assetName: "USD Coin", assetVersion: "2" },
-  { family: "evm", network: "eip155:143", chainId: 143, name: "Monad", asset: "0x754704Bc059F8C67012fEd69BC8A327a5aafb603", assetName: "USDC", assetVersion: "2" },
-  { family: "evm", network: "eip155:999", chainId: 999, name: "HyperEVM", asset: "0xb88339CB7199b77E23DB6E890353E22632Ba630f", assetName: "USDC", assetVersion: "2" },
   {
     family: "evm",
     network: "eip155:56",
     chainId: 56,
     name: "BNB Smart Chain",
-    /** Binance-bridged USDC (18 decimals) as listed by the AEON facilitator's exact v2 registry (verified 2026-10-17 in Insight production); the same token PayAI settles on BSC. */
+    /** Binance-bridged USDC (18 decimals); this rail requires a facilitator that verifies its Permit2 mandate flow. */
     asset: "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d",
     assetName: "USD Coin",
     assetVersion: "2",
     assetDecimals: 18,
-    /**
-     * Binance-pegged tokens are plain ERC-20s without EIP-3009, and the
-     * facilitator serving this rail (PayAI, docs.payai.network/x402/supported-networks)
-     * only supports v2 exact Permit2 payments on BSC. Advertising the transfer
-     * method routes x402 SDK clients to Permit2 signing; the payer must grant
-     * the canonical Permit2 contract one token approval (buyer gas), after
-     * which the facilitator pays settlement gas.
-     */
     assetTransferMethod: "permit2"
   }
 ]);
