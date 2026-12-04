@@ -856,7 +856,7 @@ test('portal proxies the user-signed authorization through the server Agent cred
         acceptance: fixture.acceptance,
       })
     }
-    if (url.includes('api.telegram.org')) return Response.json({ ok: true })
+    if (new URL(url).hostname === 'api.telegram.org') return Response.json({ ok: true })
     throw new Error(`Unexpected fetch ${url}`)
   }
   try {
