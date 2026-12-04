@@ -1,6 +1,6 @@
 // Generated from x402-production-readiness.mts by npm run core:build:operations. Do not edit directly.
 import { loadRuntimeConfig } from "../src/bootstrap/runtime-config.mjs";
-import { createX402PaymentService } from "../src/infrastructure/payments/x402-exact-evm.mjs";
+import { createX402PaymentService, matchX402Route } from "../src/infrastructure/payments/x402-exact-evm.mjs";
 import { pathToFileURL } from "node:url";
 const MAX_RESPONSE_BYTES = 64 * 1024;
 const TIMEOUT_MS = 15e3;
@@ -13,12 +13,15 @@ async function runX402ProductionReadiness(environment = process.env, log = conso
   const paymentService = createX402PaymentService(x402);
   const probes = [];
   for (const route of x402.routes) {
-    const probePath = route.path.replace(/:[A-Za-z][A-Za-z0-9_]*/g, "x402-production-probe");
-    const probeResourceUrl = new URL(probePath, x402.resourceOrigin).toString();
-    const localChallenge = await paymentService.prepare(route, probeResourceUrl, void 0, AbortSignal.timeout(TIMEOUT_MS));
+    const probeUrl = new URL(route.path.replace(/:[A-Za-z][A-Za-z0-9_]*/g, "x402-production-probe"), x402.resourceOrigin);
+    if (route.operationParam && route.discoveryOperation) probeUrl.searchParams.set(route.operationParam, route.discoveryOperation);
+    const resolvedRoute = matchX402Route(x402, route.method, probeUrl.pathname, `${probeUrl.pathname}${probeUrl.search}`);
+    if (!resolvedRoute) throw new TypeError("Configured production x402 discovery operation cannot be resolved");
+    const probeResourceUrl = new URL(probeUrl.pathname, x402.resourceOrigin).toString();
+    const localChallenge = await paymentService.prepare(resolvedRoute, probeResourceUrl, void 0, AbortSignal.timeout(TIMEOUT_MS));
     if (localChallenge.kind !== "required") throw new TypeError("Local production x402 probe did not produce a payment challenge");
-    assertBazaarDiscovery(localChallenge.response, route, probeResourceUrl);
-    probes.push({ route, probeResourceUrl, localChallenge });
+    assertBazaarDiscovery(localChallenge.response, resolvedRoute, probeResourceUrl);
+    probes.push({ route: resolvedRoute, probeUrl: probeUrl.toString(), probeResourceUrl, localChallenge });
   }
   const capabilities = await readJson(new URL("/v1/capabilities", x402.resourceOrigin).toString());
   const payments = nested(capabilities.body, ["payments", "x402"]);
@@ -26,7 +29,7 @@ async function runX402ProductionReadiness(environment = process.env, log = conso
   assertExactNetworks(networksFromCapabilities(payments), x402.networks, "production API capabilities");
   assertRoutes(payments.routes, x402.routes);
   for (const probe of probes) {
-    const remoteChallenge = await readJson(probe.probeResourceUrl, { expectStatus: 402 });
+    const remoteChallenge = await readJson(probe.probeUrl, { expectStatus: 402 });
     if (remoteChallenge.headers.has("payment-response")) throw new TypeError("Unpaid production x402 probe unexpectedly returned PAYMENT-RESPONSE");
     const encodedHeader = remoteChallenge.headers.get("payment-required");
     if (!encodedHeader) throw new TypeError("Production x402 payment challenge is missing PAYMENT-REQUIRED");
@@ -101,7 +104,7 @@ function assertCompactChallengeBody(body, challenge) {
 function assertBazaarDiscovery(challenge, route, resourceUrl) {
   const resource = requireRecord(challenge.resource, "x402 Bazaar challenge resource is invalid");
   const resourceOrigin = new URL(resourceUrl).origin;
-  if (resource.serviceName !== "PriorSeal Evidence API" || JSON.stringify(resource.tags) !== JSON.stringify(["agent-evidence", "authorization", "execution", "verification", "x402"]) || resource.iconUrl !== new URL("/priorseal-mark.svg", resourceOrigin).toString()) throw new TypeError("x402 Bazaar service metadata is invalid");
+  if (resource.serviceName !== "PriorSeal Verified Action" || JSON.stringify(resource.tags) !== JSON.stringify(["agent-safety", "authorization", "execution", "verification", "x402"]) || resource.iconUrl !== new URL("/priorseal-mark.svg", resourceOrigin).toString()) throw new TypeError("x402 Bazaar service metadata is invalid");
   const extensions = requireRecord(challenge.extensions, "x402 Bazaar challenge has no extensions");
   const bazaar = requireRecord(extensions.bazaar, "x402 Bazaar challenge has no Bazaar extension");
   const info = requireRecord(bazaar.info, "x402 Bazaar challenge has invalid discovery info");
@@ -110,12 +113,14 @@ function assertBazaarDiscovery(challenge, route, resourceUrl) {
   const schema = requireRecord(bazaar.schema, "x402 Bazaar challenge has invalid schema metadata");
   const pathParams = routePathParams(route.path, resourceUrl);
   if (input.type !== "http" || input.method !== route.method || JSON.stringify(input.pathParams ?? {}) !== JSON.stringify(pathParams)) throw new TypeError("x402 Bazaar challenge input metadata differs from the configured route");
+  if (route.operationParam && (!isRecord(input.queryParams) || input.queryParams[route.operationParam] !== route.operation)) throw new TypeError("x402 Bazaar challenge does not identify the selected Verified Action operation");
   if (output.type !== "json" || output.format !== outputFormat(route.path) || !isRecord(output.example)) throw new TypeError("x402 Bazaar challenge output metadata differs from the configured route");
   if (Object.keys(pathParams).length && bazaar.routeTemplate !== route.path) throw new TypeError("x402 Bazaar challenge route template differs from the configured route");
   if (!Object.keys(pathParams).length && bazaar.routeTemplate !== void 0) throw new TypeError("x402 Bazaar challenge unexpectedly declares a route template");
   if (schema.$schema !== "https://json-schema.org/draft/2020-12/schema" || schema.type !== "object" || !isRecord(schema.properties) || !Array.isArray(schema.required) || !schema.required.includes("input")) throw new TypeError("x402 Bazaar challenge schema is invalid");
   const inputSchema = requireRecord(schema.properties.input, "x402 Bazaar challenge input schema is invalid");
   if (!Array.isArray(inputSchema.required) || !inputSchema.required.includes("type") || !inputSchema.required.includes("method") || Object.keys(pathParams).length && !inputSchema.required.includes("pathParams")) throw new TypeError("x402 Bazaar challenge input schema does not validate its declared input");
+  if (route.operationParam && !inputSchema.required.includes("queryParams")) throw new TypeError("x402 Bazaar challenge schema does not declare Verified Action operation inputs");
 }
 function routePathParams(routePath, resourceUrl) {
   const template = routePath.replace(/\/+$/, "").split("/");
@@ -125,11 +130,7 @@ function routePathParams(routePath, resourceUrl) {
   return result;
 }
 function outputFormat(path) {
-  if (path.endsWith("/bundle")) return "priorseal.verification-bundle.v1";
-  if (path.endsWith("/check")) return "priorseal.fresh-evidence-check.v1";
-  if (path.startsWith("/v1/evidence/receipts/")) return "priorseal.evidence.v1";
-  if (path === "/v1/integration-readiness") return "priorseal.integration-readiness.v1";
-  return "application/json";
+  return path === "/v1/verified-action" ? "priorseal.verified-action.v1" : "application/json";
 }
 function normalizedRequirements(value) {
   if (!Array.isArray(value) || !value.length) throw new TypeError("x402 payment challenge has no accepted requirements");
@@ -158,7 +159,7 @@ function assertRoutes(value, expected) {
   for (let index = 0; index < expected.length; index += 1) {
     const route = requireRecord(value[index], "Production API x402 capabilities contain an invalid paid route");
     const configured = expected[index];
-    if (route.method !== configured.method || route.path !== configured.path || route.description !== configured.description || route.price !== configured.price) throw new TypeError("Production API x402 capabilities paid-route schedule differs from configuration");
+    if (route.method !== configured.method || route.path !== configured.path || route.description !== configured.description || route.price !== configured.price || route.operationParam !== configured.operationParam || JSON.stringify(route.pricesByOperation ?? {}) !== JSON.stringify(configured.pricesByOperation ?? {})) throw new TypeError("Production API x402 capabilities paid-route schedule differs from configuration");
   }
 }
 function decodeBase64Json(header, name) {

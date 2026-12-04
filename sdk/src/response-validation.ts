@@ -44,8 +44,11 @@ function evidence(value: unknown): boolean {
 }
 
 function evidenceApiCapabilities(value: unknown): boolean {
-  if (!record(value) || value.schema !== 'priorseal.evidence.v1' || !hasString(value, 'receiptPath') || !Array.isArray(value.profiles) || !value.profiles.every(profile => record(profile) && hasString(profile, 'id')) || !hasString(value, 'verification') || !strings(value.boundaries) || !record(value.commerce) || !record(value.commerce.x402) || typeof value.commerce.x402.enabled !== 'boolean') return false
-  return value.commerce.x402.enabled === false || (hasString(value.commerce.x402, 'price') && hasString(value.commerce.x402, 'paymentPath') && hasString(value.commerce.x402, 'samePriceAs'))
+  if (!record(value) || value.schema !== 'priorseal.evidence.v1' || value.receiptPath !== '/v1/verified-action?operation=evidence&receiptId={receiptId}' || !Array.isArray(value.profiles) || !value.profiles.every(profile => record(profile) && hasString(profile, 'id')) || !hasString(value, 'verification') || !strings(value.boundaries) || !record(value.commerce) || !record(value.commerce.x402) || typeof value.commerce.x402.enabled !== 'boolean') return false
+  const x402 = value.commerce.x402
+  if (!x402.enabled) return true
+  if (x402.product !== 'verified_action' || x402.resource !== '/v1/verified-action' || x402.operationParam !== 'operation' || !Array.isArray(x402.operations)) return false
+  return x402.operations.length === 3 && x402.operations.every(operation => record(operation) && ['evidence', 'evidence-bundle', 'fresh-check'].includes(String(operation.operation)) && hasString(operation, 'price'))
 }
 
 function job(value: unknown): boolean {
@@ -95,12 +98,16 @@ export function validatePriorSealResponse(path: string, value: unknown): void {
     if (!job(value)) invalid(path)
   } else if (route === '/v1/receipts/verify') {
     if (!record(value.result) || typeof value.result.valid !== 'boolean' || !hasString(value.result, 'code')) invalid(path)
-  } else if (route.startsWith('/v1/evidence/receipts/')) {
-    if (!evidence(value)) invalid(path)
+  } else if (route === '/v1/verified-action') {
+    const query = new URLSearchParams(path.includes('?') ? path.slice(path.indexOf('?') + 1) : '')
+    const operation = query.get('operation')
+    if (operation === 'evidence') {
+      if (!evidence(value)) invalid(path)
+    } else if (operation === 'evidence-bundle') {
+      if (!record(value) || value.schema !== 'priorseal.verification-bundle.v1' || !receipt(value.receipt) || !record(value.keyRegistry) || !hasString(value, 'bundleHash')) invalid(path)
+    } else invalid(path)
   } else if (route.startsWith('/v1/receipts/')) {
-    if (route.endsWith('/bundle')) {
-      if (!receipt(value.receipt) || !record(value.keyRegistry)) invalid(path)
-    } else if (!receipt(value)) invalid(path)
+    if (!receipt(value)) invalid(path)
   } else if (route === '/.well-known/priorseal-keys.json') {
     if (!Array.isArray(value.keys)) invalid(path)
   } else if (route === '/v1/archive' || route === '/v1/archive/export') {

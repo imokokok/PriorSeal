@@ -11,9 +11,9 @@ import { privateKeyToAccount } from 'viem/accounts';
 
 const CONFIRMATION_FLAG = '--confirm-single-payment';
 const STAGING_ORIGIN = 'https://priorseal-staging.priorseal.workers.dev';
-const PACK_ID = 'staging-10';
-const PATH = `/v1/agent-credit-packs/${PACK_ID}/checkout`;
-const TARGET_URL = `${STAGING_ORIGIN}${PATH}`;
+const PACK_ID = 'standard-action';
+const RESOURCE_URL = `${STAGING_ORIGIN}/v1/verified-action`;
+const TARGET_URL = `${RESOURCE_URL}?operation=${PACK_ID}`;
 const NETWORK = 'eip155:84532' as const;
 const ASSET = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
 const PAY_TO = '0x5FBbbCbF2Ade44F5c604E5E55f11945E1ADdD231';
@@ -85,7 +85,7 @@ console.log(JSON.stringify({
   packId: PACK_ID,
   credits: CREDITS,
   purchaseId: purchase.purchaseId,
-  resourceUrl: TARGET_URL,
+  resourceUrl: RESOURCE_URL,
   network: NETWORK,
   asset: ASSET,
   amount: AMOUNT,
@@ -110,7 +110,7 @@ function authenticatedHeaders() { return { accept: 'application/json', 'x-priors
 
 function assertExpectedChallenge(header: string | null) {
   const challenge = decodeBase64Json(header, 'PAYMENT-REQUIRED');
-  if (challenge.x402Version !== 2 || !isRecord(challenge.resource) || challenge.resource.url !== TARGET_URL || !Array.isArray(challenge.accepts) || challenge.accepts.length !== 1) throw new TypeError('Staging Credit-pack challenge does not describe exactly one expected resource and requirement');
+  if (challenge.x402Version !== 2 || !isRecord(challenge.resource) || challenge.resource.url !== RESOURCE_URL || !Array.isArray(challenge.accepts) || challenge.accepts.length !== 1) throw new TypeError('Staging Verified Action challenge does not describe exactly one expected resource and requirement');
   const requirement = requireRecord(challenge.accepts[0], 'Staging Credit-pack challenge has an invalid requirement');
   if (requirement.scheme !== 'exact' || requirement.network !== NETWORK || requirement.amount !== AMOUNT || !sameAddress(requirement.asset, ASSET) || !sameAddress(requirement.payTo, PAY_TO)) throw new TypeError('Staging Credit-pack challenge differs from the approved Base Sepolia $0.10 test-USDC terms');
 }

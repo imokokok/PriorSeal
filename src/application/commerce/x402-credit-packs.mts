@@ -1,5 +1,5 @@
 import { hashJson } from '../../domain/hashing.mjs';
-import type { X402Config } from '../../infrastructure/payments/x402-exact-evm.mjs';
+import { matchX402Route, type X402Config } from '../../infrastructure/payments/x402-exact-evm.mjs';
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
@@ -35,12 +35,21 @@ export function parseX402CreditPacks(value: unknown, x402: X402Config | undefine
       throw new TypeError(`x402 credit pack ${index} is invalid`);
     }
     seen.add(pack.packId);
-    const checkoutPath = `/v1/agent-credit-packs/${pack.packId}/checkout`;
-    const route = x402.routes.find(candidate => candidate.path === checkoutPath);
-    if (!route || route.method !== 'GET' || route.price !== `$${pack.priceUsd}`) throw new TypeError(`x402 credit pack ${pack.packId} requires an x402 GET route at ${checkoutPath} priced $${pack.priceUsd}`);
+    const checkoutPath = `/v1/verified-action?operation=${encodeURIComponent(pack.packId)}`;
+    const routeUrl = new URL(checkoutPath, 'http://priorseal.local');
+    const route = matchX402Route(x402, 'GET', routeUrl.pathname, checkoutPath);
+    if (!route || route.method !== 'GET' || route.price !== `$${pack.priceUsd}`) throw new TypeError(`x402 credit pack ${pack.packId} requires a Verified Action operation priced $${pack.priceUsd}`);
     return { packId: pack.packId, credits: pack.credits, priceUsd: pack.priceUsd, checkoutPath };
   });
-  return { schema: 'priorseal.x402-credit-packs.v1', packs, findByPath: (path) => packs.find(pack => pack.checkoutPath === path) };
+  return {
+    schema: 'priorseal.x402-credit-packs.v1', packs,
+    findByPath: (requestUrl) => {
+      let url: URL;
+      try { url = new URL(requestUrl, 'http://priorseal.local'); } catch { return undefined; }
+      if (url.pathname !== '/v1/verified-action' || url.searchParams.getAll('operation').length !== 1) return undefined;
+      return packs.find(pack => url.searchParams.get('operation') === pack.packId && [...url.searchParams.keys()].every(key => key === 'operation'));
+    },
+  };
 }
 
 /** Derive a durable, non-secret purchase id from the payment ledger identity. */

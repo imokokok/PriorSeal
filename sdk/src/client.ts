@@ -245,7 +245,7 @@ export class PriorSealClient {
   }
 
   verificationBundle(id: string, options?: RequestOptions) {
-    return this.request<VerificationBundle>(`/v1/receipts/${encodeURIComponent(id)}/bundle`, {}, options)
+    return this.request<VerificationBundle>(`/v1/verified-action?operation=evidence-bundle&receiptId=${encodeURIComponent(id)}`, {}, options)
   }
 
   getVerificationBundle(id: string, options?: RequestOptions) {
@@ -254,7 +254,7 @@ export class PriorSealClient {
 
   /** Read a chain-neutral Evidence API envelope for an already issued receipt. */
   evidence(id: string, options?: RequestOptions) {
-    return this.request<EvidenceEnvelope>(`/v1/evidence/receipts/${encodeURIComponent(id)}`, {}, options)
+    return this.request<EvidenceEnvelope>(`/v1/verified-action?operation=evidence&receiptId=${encodeURIComponent(id)}`, {}, options)
   }
 
   getEvidence(id: string, options?: RequestOptions) {

@@ -6,18 +6,30 @@
     "resourceOrigin": "https://priorseal.xyz",
     "route": {
       "method": "GET",
-      "path": "/v1/receipts/:receiptId/bundle",
-      "description": "Export a portable PriorSeal receipt bundle",
-      "price": "$0.01"
+      "path": "/v1/verified-action",
+      "description": "PriorSeal Verified Action: one Bazaar resource with server-priced readiness, evidence, fresh-check, and Standard Action service-credit operations. Payment never authorizes or executes the subject-chain transaction.",
+      "operationParam": "operation",
+      "discoveryOperation": "standard-action",
+      "pricesByOperation": {
+        "readiness": "$0.02",
+        "evidence": "$0.02",
+        "evidence-bundle": "$0.02",
+        "fresh-check": "$0.02",
+        "standard-action": "$0.12"
+      }
     }
   },
   "payment": {
     "facilitatorUrl": "https://REPLACE_WITH_APPROVED_X402_V2_FACILITATOR",
     "facilitatorAuth": {
       "mode": "REPLACE_WITH_APPROVED_AUTH_MODE_OR_NULL",
-      "secretNames": ["REPLACE_WITH_APPROVED_FACILITATOR_SECRET_NAME"]
+      "secretNames": [
+        "REPLACE_WITH_APPROVED_FACILITATOR_SECRET_NAME"
+      ]
     },
-    "networks": ["eip155:8453"],
+    "networks": [
+      "eip155:8453"
+    ],
     "evmPayTo": "REPLACE_WITH_REVIEWED_PRODUCTION_PAYEE",
     "solanaPayTo": null,
     "timeoutMs": 15000

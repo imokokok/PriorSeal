@@ -84,19 +84,19 @@ test('x402 checkout tops up a fixed credit pack exactly once and never turns a p
     PRIORSEAL_X402_FACILITATOR_URL: 'https://facilitator.example.test',
     PRIORSEAL_X402_RESOURCE_ORIGIN: 'https://api.example.test',
     PRIORSEAL_X402_PAY_TO: `0x${'b'.repeat(40)}`,
-    PRIORSEAL_X402_ROUTES_JSON: JSON.stringify([{ method: 'GET', path: '/v1/agent-credit-packs/standard-100/checkout', description: 'Buy 100 Agent credits', price: '$1.00' }]),
+    PRIORSEAL_X402_ROUTES_JSON: JSON.stringify([{ method: 'GET', path: '/v1/verified-action', description: 'PriorSeal Verified Action capacity purchase; payment never authorizes a subject-chain transaction.', operationParam: 'operation', discoveryOperation: 'standard-action', pricesByOperation: { 'standard-action': '$1.00' }, bazaar: { input: { queryParams: { operation: 'standard-action' }, querySchema: { properties: { operation: { type: 'string', pattern: '^(standard-action)$' } }, required: ['operation'] } }, output: { format: 'priorseal.verified-action.v1', example: { schema: 'priorseal.verified-action.v1' } } } }]),
   });
   assert.ok(x402);
-  const packs = parseX402CreditPacks({ schema: 'priorseal.x402-credit-packs.v1', packs: [{ packId: 'standard-100', credits: '100', priceUsd: '1.00' }] }, x402);
+  const packs = parseX402CreditPacks({ schema: 'priorseal.x402-credit-packs.v1', packs: [{ packId: 'standard-action', credits: '100', priceUsd: '1.00' }] }, x402);
   assert.ok(packs);
-  assert.throws(() => parseX402CreditPacks({ schema: 'priorseal.x402-credit-packs.v1', packs: [{ packId: 'standard-100', credits: '100', priceUsd: '0.99' }] }, x402));
+  assert.throws(() => parseX402CreditPacks({ schema: 'priorseal.x402-credit-packs.v1', packs: [{ packId: 'standard-action', credits: '100', priceUsd: '0.99' }] }, x402));
 
   const meter = createAgentMeter(config, createMemoryStore());
   assert.ok(meter);
   const paymentLedgerId = 'xpl_0123456789abcdef0123456789abcdef';
   const purchaseId = x402CreditPurchaseId(paymentLedgerId);
   const purchase = await meter.commerce.authorizeX402CreditPack({
-    credential: secret, purchaseId, paymentLedgerId, packId: 'standard-100', credits: '100', priceUsd: '1.00', resourceUrl: 'https://api.example.test/v1/agent-credit-packs/standard-100/checkout', authorizedAt: 1_000,
+    credential: secret, purchaseId, paymentLedgerId, packId: 'standard-action', credits: '100', priceUsd: '1.00', resourceUrl: 'https://api.example.test/v1/verified-action', authorizedAt: 1_000,
   });
   assert.equal(purchase.state, 'AUTHORIZED');
   const settled = await meter.commerce.settleX402CreditPack({ purchaseId, settledAt: 1_100, settlementNetwork: 'eip155:8453', settlementTransaction: `0x${'1'.repeat(64)}` });

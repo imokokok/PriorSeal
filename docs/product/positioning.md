@@ -24,10 +24,14 @@ accounts:
 | Executor | Submission of the subject action | The transaction submitted through the integrator-owned path |
 | Reviewer | Independent review of the portable receipt | Whether the supported authorization and execution evidence match |
 
-Service billing supports x402 for eligible public, read-only evidence and fixed
-Credit-pack checkout; Agent Credits meter stateful authorization and observation
-work. These payment methods buy PriorSeal service capacity and never grant
-authority over the subject transaction.
+Public x402 discovery lists one Bazaar product and resource: **PriorSeal Verified
+Action** at `/v1/verified-action`. Its `operation` input selects a server-priced
+step: readiness `$0.02`, evidence envelope `$0.02`, evidence bundle `$0.02`,
+fresh evidence check `$0.02`, or a Standard Action capacity purchase for `$0.12`
+that grants 12 Agent Credits to an existing authenticated account. Agent
+Credits meter stateful authorization and observation work. Every payment buys
+PriorSeal service capacity; it never grants authority to sign, submit, or
+broadcast the subject-chain transaction.
 
 中文：**Verified Action 将服务付费、用户授权、集成方执行和独立复核连成一个产品流程；只有用户签署的有界授权才定义 Agent 可执行的行动范围。**
 

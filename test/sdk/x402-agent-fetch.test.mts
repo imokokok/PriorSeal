@@ -15,7 +15,7 @@ const requirement = {
 function header(value: unknown) { return btoa(JSON.stringify(value)); }
 
 test('agent x402 transport pays one policy-approved receipt-bundle challenge', async () => {
-  const challenge = { x402Version: 2, resource: { url: 'https://priorseal.test/v1/receipts/psr_test/bundle', description: 'Receipt bundle' }, accepts: [requirement] };
+  const challenge = { x402Version: 2, resource: { url: 'https://priorseal.test/v1/verified-action?operation=evidence-bundle&receiptId=psr_test', description: 'Receipt bundle' }, accepts: [requirement] };
   const signature = header({ x402Version: 2, accepted: requirement, payload: { authorization: 'opaque' } });
   const calls: Request[] = [];
   let signerCalls = 0;
@@ -35,7 +35,7 @@ test('agent x402 transport pays one policy-approved receipt-bundle challenge', a
     },
     policy: {
       allowedOrigins: ['https://priorseal.test'],
-      allowPath: pathname => /^\/v1\/receipts\/[^/]+\/bundle$/.test(pathname),
+      allowPath: pathname => pathname === '/v1/verified-action',
       maxAmountAtomic: '10000',
       allowedNetworks: ['eip155:8453'],
       allowedAssets: [requirement.asset],
@@ -52,12 +52,12 @@ test('agent x402 transport pays one policy-approved receipt-bundle challenge', a
 });
 
 test('agent x402 transport refuses a challenge over its configured spend limit', async () => {
-  const challenge = { x402Version: 2, resource: { url: 'https://priorseal.test/v1/receipts/psr_test/bundle' }, accepts: [{ ...requirement, amount: '10001' }] };
+  const challenge = { x402Version: 2, resource: { url: 'https://priorseal.test/v1/verified-action?operation=evidence-bundle&receiptId=psr_test' }, accepts: [{ ...requirement, amount: '10001' }] };
   let signerCalls = 0;
   const paidFetch = createX402AgentFetch({
     fetch: async () => new Response(JSON.stringify(challenge), { status: 402, headers: { 'payment-required': header(challenge) } }),
     signer: async () => { signerCalls += 1; return header({ x402Version: 2, accepted: requirement, payload: {} }); },
-    policy: { allowedOrigins: ['https://priorseal.test'], allowPath: pathname => pathname.endsWith('/bundle'), maxAmountAtomic: '10000' },
+    policy: { allowedOrigins: ['https://priorseal.test'], allowPath: pathname => pathname === '/v1/verified-action', maxAmountAtomic: '10000' },
   });
   await assert.rejects(paidFetch(challenge.resource.url), /No x402 payment requirement/);
   assert.equal(signerCalls, 0);

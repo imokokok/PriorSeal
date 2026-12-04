@@ -24,7 +24,8 @@ if (process.argv.length !== 7 || process.argv[2] !== RECEIPT_FLAG || !/^psr_[0-9
 }
 const receiptId = process.argv[3];
 const evidenceOutput = process.argv[5];
-const targetUrl = `${STAGING_ORIGIN}/v1/receipts/${receiptId}/bundle`;
+const RESOURCE_URL = `${STAGING_ORIGIN}/v1/verified-action`;
+const targetUrl = `${RESOURCE_URL}?operation=evidence-bundle&receiptId=${encodeURIComponent(receiptId)}`;
 const rawKey = process.env.X402_E2E_PRIVATE_KEY?.trim();
 if (!rawKey || !/^0x[0-9a-fA-F]{64}$/.test(rawKey)) {
   throw new TypeError("X402_E2E_PRIVATE_KEY must be a dedicated 32-byte 0x-prefixed Base Sepolia test-wallet key");
@@ -43,13 +44,13 @@ const guardedFetch = async (input, init) => {
     if (signedRequestCount > 1) throw new TypeError("Refusing more than one signed payment request");
   }
   const response2 = await fetch(request);
-  if (response2.status === 402) assertExpectedChallenge(response2.headers.get("payment-required"), targetUrl);
+  if (response2.status === 402) assertExpectedChallenge(response2.headers.get("payment-required"), RESOURCE_URL);
   return response2;
 };
 const initial = await guardedFetch(targetUrl, { headers: { accept: "application/json" } });
 if (initial.status !== 402) throw new TypeError(`Expected the initial staging quote to be HTTP 402, got ${initial.status}`);
 const paymentRequiredHeader = initial.headers.get("payment-required");
-const challenge = assertExpectedChallenge(paymentRequiredHeader, targetUrl);
+const challenge = assertExpectedChallenge(paymentRequiredHeader, RESOURCE_URL);
 await initial.body?.cancel();
 console.log(JSON.stringify({ stage: "quote-validated", receiptId, network: NETWORK, asset: ASSET, payTo: PAY_TO, amount: AMOUNT }));
 const client = x402Client.fromConfig({
@@ -77,7 +78,7 @@ if (settlement.success !== true || settlement.network !== NETWORK || settlement.
 }
 await evidencePack.captureResponse({
   receiptId,
-  resourceUrl: targetUrl,
+  resourceUrl: RESOURCE_URL,
   paymentRequiredHeader: requiredString(paymentRequiredHeader, "PAYMENT-REQUIRED"),
   challenge,
   bundle,
@@ -97,14 +98,14 @@ if (!localResult.valid || localResult.code !== "OK" || localResult.receiptId !==
 if (!evidenceResult.valid || evidenceResult.code !== "OK" || typeof paymentEvidenceId !== "string") {
   throw new TypeError(`x402 payment evidence did not verify locally: ${evidenceResult.code}`);
 }
-assertEvidenceBindings(paymentEvidence, targetUrl, signer.address);
+assertEvidenceBindings(paymentEvidence, RESOURCE_URL, signer.address);
 const evidenceSettlement = nested(paymentEvidence, ["payment", "settlement"]);
 if (!evidenceSettlement || evidenceSettlement.transaction !== transaction || typeof evidenceSettlement.payer !== "string" || evidenceSettlement.payer.toLowerCase() !== signer.address.toLowerCase()) {
   throw new TypeError("Signed payment evidence does not match the facilitator settlement receipt");
 }
 const persisted = await evidencePack.complete({
   receiptId,
-  resourceUrl: targetUrl,
+  resourceUrl: RESOURCE_URL,
   bundleHash: bundle.bundleHash,
   paymentEvidenceId,
   localVerification: { valid: localResult.valid, code: localResult.code, receiptId: localResult.receiptId },
@@ -116,7 +117,7 @@ console.log(JSON.stringify({
   receiptId,
   bundleHash: bundle.bundleHash,
   paymentEvidenceId,
-  resourceUrl: targetUrl,
+  resourceUrl: RESOURCE_URL,
   network: NETWORK,
   asset: ASSET,
   amount: AMOUNT,
