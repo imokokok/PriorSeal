@@ -28,6 +28,9 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
+          cache-dependency-path: |
+            sdk/package-lock.json
+            tools/sbom/package-lock.json
       # npm >= 11.5.1 is required for Trusted Publishing (OIDC auth, no
       # NODE_AUTH_TOKEN) and for --provenance. The runner's bundled npm is
       # older, so upgrade first and record the version we ended up with.
@@ -35,10 +38,10 @@ jobs:
         run: |
           npm install -g npm@^11
           npm --version
-      - name: Install dependencies
-        run: npm ci
+      - name: Install SDK dependencies
+        run: cd sdk && npm ci
       - name: Install the pinned SBOM generator
-        run: npm ci --prefix tools/sbom
+        run: cd tools/sbom && npm ci
       - name: Verify the tag matches the SDK package version and record versions
         run: |
           set -euo pipefail
