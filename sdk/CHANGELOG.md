@@ -1,9 +1,11 @@
 # Changelog
 
-## 0.16.1 — 2026-12-04
+## 0.16.2 — 2026-12-04
 
-- Re-release the HIP-4 settlement commitment SDK helpers with the corrected
-  npm publishing workflow. No SDK API changes from 0.16.0.
+- Publish the HIP-4 settlement commitment helpers introduced in 0.16.0; no
+  additional SDK API changes from that version.
+- Keep npm 11 dependency installation scoped to the SDK lock file by disabling
+  workspace discovery in the release workflow.
 
 ## 0.16.0 — 2026-12-04
 
