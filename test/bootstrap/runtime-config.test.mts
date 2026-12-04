@@ -210,3 +210,11 @@ test('production and staging Wrangler x402 route variables are valid single-reso
     assert.deepEqual(Object.keys(routes[0]?.pricesByOperation ?? {}).sort(), operations);
   }
 });
+
+
+test('production Wrangler config selects its D1 database binding', () => {
+  const config = readFileSync(new URL('../../wrangler.jsonc', import.meta.url), 'utf8');
+  const productionVars = config.match(/"vars"\s*:\s*\{([\s\S]*?)\n\s*\},\s*"secrets"\s*:/);
+  assert.ok(productionVars, 'top-level production vars should be present');
+  assert.match(productionVars[1] ?? '', /"PRIORSEAL_DATABASE_BACKEND"\s*:\s*"d1"/);
+});
