@@ -1,6 +1,7 @@
 // Generated from runtime-config.test.mts by npm run core:build:tests. Do not edit directly.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { loadRuntimeConfig } from "../../src/bootstrap/runtime-config.mjs";
 test("runtime configuration normalizes explicit startup dependencies", () => {
   const config = loadRuntimeConfig({
@@ -80,7 +81,15 @@ test("x402 Credit packs are fixed SKUs that require both the matching checkout r
     PRIORSEAL_X402_RESOURCE_ORIGIN: "https://api.example",
     PRIORSEAL_X402_PAY_TO: `0x${"b".repeat(40)}`,
     PRIORSEAL_X402_NETWORKS: "eip155:8453",
-    PRIORSEAL_X402_ROUTES_JSON: '[{"method":"GET","path":"/v1/agent-credit-packs/standard-100/checkout","description":"Buy 100 Agent credits","price":"$1.00"}]'
+    PRIORSEAL_X402_ROUTES_JSON: JSON.stringify([{
+      method: "GET",
+      path: "/v1/verified-action",
+      description: "PriorSeal Verified Action standard-action credit purchase",
+      operationParam: "operation",
+      discoveryOperation: "standard-action",
+      pricesByOperation: { "standard-action": "$1.00" },
+      bazaar: { input: { queryParams: { operation: "standard-action" }, querySchema: { properties: { operation: { type: "string", pattern: "^standard-action$" } }, required: ["operation"] } }, output: { format: "priorseal.verified-action.v1", example: { schema: "priorseal.verified-action.v1" } } }
+    }])
   };
   const agentMeter = JSON.stringify({
     schema: "priorseal.agent-meter.v1",
@@ -89,11 +98,11 @@ test("x402 Credit packs are fixed SKUs that require both the matching checkout r
     accounts: [],
     routes: []
   });
-  const packs = JSON.stringify({ schema: "priorseal.x402-credit-packs.v1", packs: [{ packId: "standard-100", credits: "100", priceUsd: "1.00" }] });
+  const packs = JSON.stringify({ schema: "priorseal.x402-credit-packs.v1", packs: [{ packId: "standard-action", credits: "100", priceUsd: "1.00" }] });
   const configured = loadRuntimeConfig({ ...x402, PRIORSEAL_AGENT_METER_JSON: agentMeter, PRIORSEAL_X402_CREDIT_PACKS_JSON: packs });
-  assert.deepEqual(configured.x402CreditPacks?.packs, [{ packId: "standard-100", credits: "100", priceUsd: "1.00", checkoutPath: "/v1/agent-credit-packs/standard-100/checkout" }]);
+  assert.deepEqual(configured.x402CreditPacks?.packs, [{ packId: "standard-action", credits: "100", priceUsd: "1.00", checkoutPath: "/v1/verified-action?operation=standard-action" }]);
   assert.throws(() => loadRuntimeConfig({ ...x402, PRIORSEAL_X402_CREDIT_PACKS_JSON: packs }), /requires PRIORSEAL_AGENT_METER_JSON/);
-  assert.throws(() => loadRuntimeConfig({ ...x402, PRIORSEAL_AGENT_METER_JSON: agentMeter, PRIORSEAL_X402_CREDIT_PACKS_JSON: packs.replace("1.00", "0.99") }), /requires an x402 GET route/);
+  assert.throws(() => loadRuntimeConfig({ ...x402, PRIORSEAL_AGENT_METER_JSON: agentMeter, PRIORSEAL_X402_CREDIT_PACKS_JSON: packs.replace("1.00", "0.99") }), /requires a Verified Action operation priced/);
 });
 test("Base Sepolia x402 is an explicit staging-only payment rail", () => {
   const x402 = {
@@ -222,4 +231,23 @@ test("runtime configuration suppresses the retired 0x Agent-meter route without 
     })
   });
   assert.deepEqual(config.agentMeter?.routes.map((route) => route.routeId), ["authorization-acceptance"]);
+});
+test("production and staging Wrangler x402 route variables are valid single-resource Verified Action maps", () => {
+  const config = readFileSync(new URL("../../wrangler.jsonc", import.meta.url), "utf8");
+  const routeLiterals = [...config.matchAll(/"PRIORSEAL_X402_ROUTES_JSON"\s*:\s*("(?:\\.|[^"\\])*")/g)];
+  assert.equal(routeLiterals.length, 2);
+  const operations = ["evidence", "evidence-bundle", "fresh-check", "readiness", "standard-action"];
+  for (const [, literal] of routeLiterals) {
+    const routes = JSON.parse(JSON.parse(literal));
+    assert.equal(routes.length, 1);
+    assert.equal(routes[0]?.path, "/v1/verified-action");
+    assert.equal(routes[0]?.operationParam, "operation");
+    assert.deepEqual(Object.keys(routes[0]?.pricesByOperation ?? {}).sort(), operations);
+  }
+});
+test("production Wrangler config selects its D1 database binding", () => {
+  const config = readFileSync(new URL("../../wrangler.jsonc", import.meta.url), "utf8");
+  const productionVars = config.match(/"vars"\s*:\s*\{([\s\S]*?)\n\s*\},\s*"secrets"\s*:/);
+  assert.ok(productionVars, "top-level production vars should be present");
+  assert.match(productionVars[1] ?? "", /"PRIORSEAL_DATABASE_BACKEND"\s*:\s*"d1"/);
 });

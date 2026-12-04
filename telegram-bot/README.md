@@ -102,6 +102,8 @@ The wallet handoff browser endpoints accept requests only from the exact configu
 
 Quote-preview expiry, assessment collection time, signed-report windows, one-time action-link expiry, authorization expiry, and chain finality are separate time concepts. A historical report or authorization window does not guarantee that market data remain fresh or that a transaction is safe.
 
+Assessment replies put the conclusion, main reasons, input summary, and source timestamp first. Additional verification details expand in place for text results; scenario assessments keep the first view concise and attach the complete signed evidence JSON for users who want the full report.
+
 ## Commands and account controls
 
 - `/start`, `/menu`, `/help`, `/language`
