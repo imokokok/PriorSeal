@@ -12,20 +12,53 @@ export type TelegramActionConstraints = {
   maxGasUsed: string | null
 }
 
+export type TelegramActionServiceFeeQuote = {
+  schema: 'priorseal.telegram-action-service-fee.v1'
+  productId: 'verified_action'
+  totalCredits: string
+  totalUsd: string
+  components: Array<{
+    routeId: 'authorization-acceptance' | 'execution-observation'
+    credits: string
+    priceUsd: string
+  }>
+  paymentMethod: 'AGENT_CREDITS'
+  payer: 'integrated_agent_account'
+  gasPayer: 'user_wallet'
+  includesFirstEvidenceBundle: true
+  x402Accepted: false
+}
+
 export type TelegramActionRequest = {
   requestId: string
   telegramUserId: number
   intentId: string
-  transaction: { chainId: number; from: string; to: string; nonce: string; value: string; data: string }
+  transaction: {
+    chainId: number
+    from: string
+    to: string
+    nonce: string
+    value: string
+    data: string
+  }
   asset: string
   amount: string
   expiresAt: number
   constraints: TelegramActionConstraints
-  contextCommitments: Array<{ namespace: string; algorithm: 'sha256' | 'keccak256'; digest: string }>
+  contextCommitments: Array<{
+    namespace: string
+    algorithm: 'sha256' | 'keccak256'
+    digest: string
+  }>
   expectedIntentHash: string
+  serviceFee?: TelegramActionServiceFeeQuote
 }
 
-export type PinnedPriorSealKey = { issuer: string; keyId: string; publicKeyPem: string }
+export type PinnedPriorSealKey = {
+  issuer: string
+  keyId: string
+  publicKeyPem: string
+}
 
 export class ActionHandoffError extends Error {
   readonly code: string
@@ -35,6 +68,136 @@ export class ActionHandoffError extends Error {
     this.code = code
     this.name = 'ActionHandoffError'
   }
+}
+
+const ACTION_FEE_COMMITMENT_NAMESPACE = 'priorseal.agent-credits.quote.v1'
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`
+  if (value && typeof value === 'object')
+    return `{${Object.entries(value as Record<string, unknown>)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, entry]) => `${JSON.stringify(key)}:${stableJson(entry)}`)
+      .join(',')}}`
+  return JSON.stringify(value) ?? 'null'
+}
+
+export function parseTelegramActionServiceFeeQuote(value: unknown): TelegramActionServiceFeeQuote | null {
+  if (
+    !isRecord(value) ||
+    !exactFields(
+      value,
+      [
+        'schema',
+        'productId',
+        'totalCredits',
+        'totalUsd',
+        'components',
+        'paymentMethod',
+        'payer',
+        'gasPayer',
+        'includesFirstEvidenceBundle',
+        'x402Accepted',
+      ],
+      [
+        'schema',
+        'productId',
+        'totalCredits',
+        'totalUsd',
+        'components',
+        'paymentMethod',
+        'payer',
+        'gasPayer',
+        'includesFirstEvidenceBundle',
+        'x402Accepted',
+      ],
+    ) ||
+    value.schema !== 'priorseal.telegram-action-service-fee.v1' ||
+    value.productId !== 'verified_action' ||
+    !uint(value.totalCredits) ||
+    value.totalCredits === '0' ||
+    typeof value.totalUsd !== 'string' ||
+    !/^(?:0|[1-9][0-9]*)\.[0-9]{1,8}$/.test(value.totalUsd) ||
+    value.paymentMethod !== 'AGENT_CREDITS' ||
+    value.payer !== 'integrated_agent_account' ||
+    value.gasPayer !== 'user_wallet' ||
+    value.includesFirstEvidenceBundle !== true ||
+    value.x402Accepted !== false ||
+    !Array.isArray(value.components) ||
+    value.components.length !== 2
+  )
+    return null
+  const components: TelegramActionServiceFeeQuote['components'] = []
+  for (const entry of value.components) {
+    if (
+      !isRecord(entry) ||
+      !exactFields(entry, ['routeId', 'credits', 'priceUsd'], ['routeId', 'credits', 'priceUsd']) ||
+      (entry.routeId !== 'authorization-acceptance' && entry.routeId !== 'execution-observation') ||
+      !uint(entry.credits) ||
+      entry.credits === '0' ||
+      typeof entry.priceUsd !== 'string' ||
+      !/^(?:0|[1-9][0-9]*)\.[0-9]{1,8}$/.test(entry.priceUsd)
+    )
+      return null
+    components.push({
+      routeId: entry.routeId,
+      credits: entry.credits,
+      priceUsd: entry.priceUsd,
+    })
+  }
+  const ids = new Set(components.map((entry) => entry.routeId))
+  if (ids.size !== 2 || BigInt(components[0]!.credits) + BigInt(components[1]!.credits) !== BigInt(value.totalCredits))
+    return null
+  const priceScale = Math.max(...components.map((entry) => entry.priceUsd.split('.')[1]!.length))
+  const toUnits = (raw: string) => {
+    const [whole, fraction] = raw.split('.') as [string, string]
+    return BigInt(`${whole}${fraction.padEnd(priceScale, '0')}`)
+  }
+  const totalUnits = toUnits(components[0]!.priceUsd) + toUnits(components[1]!.priceUsd)
+  const expectedPrice = `${totalUnits / 10n ** BigInt(priceScale)}.${(totalUnits % 10n ** BigInt(priceScale)).toString().padStart(priceScale, '0')}`
+  const [reportedWhole, reportedFraction] = value.totalUsd.split('.') as [string, string]
+  const normalizedReportedPrice = `${reportedWhole}.${reportedFraction.padEnd(priceScale, '0')}`
+  if (expectedPrice !== normalizedReportedPrice) return null
+  return {
+    schema: 'priorseal.telegram-action-service-fee.v1',
+    productId: 'verified_action',
+    totalCredits: value.totalCredits,
+    totalUsd: normalizedReportedPrice,
+    components: components.sort((left, right) => left.routeId.localeCompare(right.routeId)),
+    paymentMethod: 'AGENT_CREDITS',
+    payer: 'integrated_agent_account',
+    gasPayer: 'user_wallet',
+    includesFirstEvidenceBundle: true,
+    x402Accepted: false,
+  }
+}
+
+export async function telegramActionFeeCommitment(
+  quote: TelegramActionServiceFeeQuote,
+): Promise<{ namespace: string; algorithm: 'sha256'; digest: string }> {
+  const bytes = new TextEncoder().encode(stableJson(quote))
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+  return {
+    namespace: ACTION_FEE_COMMITMENT_NAMESPACE,
+    algorithm: 'sha256',
+    digest: `0x${[...hash].map((byte) => byte.toString(16).padStart(2, '0')).join('')}`,
+  }
+}
+
+export async function hasTelegramActionFeeCommitment(
+  quote: TelegramActionServiceFeeQuote,
+  commitments: TelegramActionRequest['contextCommitments'],
+): Promise<boolean> {
+  const expected = await telegramActionFeeCommitment(quote)
+  return (
+    commitments.filter((entry) => entry.namespace === ACTION_FEE_COMMITMENT_NAMESPACE).length === 1 &&
+    commitments.some(
+      (entry) =>
+        entry.namespace === expected.namespace &&
+        entry.algorithm === expected.algorithm &&
+        entry.digest === expected.digest,
+    )
+  )
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -59,39 +222,89 @@ export function parseTelegramActionChainAllowlist(value: string | undefined): nu
   const entries = value.split(',').map((entry) => entry.trim())
   if (entries.length > 64 || entries.some((entry) => !/^[1-9][0-9]{0,15}$/.test(entry))) return null
   const chainIds = entries.map(Number)
-  if (chainIds.some((chainId) => !Number.isSafeInteger(chainId)) || new Set(chainIds).size !== chainIds.length) return null
+  if (chainIds.some((chainId) => !Number.isSafeInteger(chainId)) || new Set(chainIds).size !== chainIds.length)
+    return null
   return chainIds
 }
 
-export async function parseTelegramActionRequest(value: unknown, now: number): Promise<TelegramActionRequest> {
-  if (!isRecord(value) || !exactFields(value,
-    ['requestId', 'telegramUserId', 'intentId', 'transaction', 'asset', 'amount', 'expiresAt', 'constraints', 'contextCommitments'],
-    ['requestId', 'telegramUserId', 'intentId', 'transaction', 'asset', 'amount', 'expiresAt', 'constraints'])) {
+export async function parseTelegramActionRequest(
+  value: unknown,
+  now: number,
+  options: { allowServiceFeeCommitment?: boolean } = {},
+): Promise<TelegramActionRequest> {
+  if (
+    !isRecord(value) ||
+    !exactFields(
+      value,
+      [
+        'requestId',
+        'telegramUserId',
+        'intentId',
+        'transaction',
+        'asset',
+        'amount',
+        'expiresAt',
+        'constraints',
+        'contextCommitments',
+      ],
+      ['requestId', 'telegramUserId', 'intentId', 'transaction', 'asset', 'amount', 'expiresAt', 'constraints'],
+    )
+  ) {
     throw new ActionHandoffError('INVALID_ACTION_REQUEST')
   }
-  if (!boundedString(value.requestId, /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, 128) ||
-      !Number.isSafeInteger(value.telegramUserId) || Number(value.telegramUserId) <= 0 ||
-      !boundedString(value.intentId, /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, 128) ||
-      typeof value.expiresAt !== 'number' || !Number.isSafeInteger(value.expiresAt) || value.expiresAt <= now + 60 || value.expiresAt > now + 86_400 ||
-      typeof value.asset !== 'string' || value.asset.trim().length < 1 || value.asset.length > 120 || /[\r\n\u0000-\u001f]/.test(value.asset) ||
-      !uint(value.amount)) throw new ActionHandoffError('INVALID_ACTION_REQUEST')
+  if (
+    !boundedString(value.requestId, /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, 128) ||
+    !Number.isSafeInteger(value.telegramUserId) ||
+    Number(value.telegramUserId) <= 0 ||
+    !boundedString(value.intentId, /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, 128) ||
+    typeof value.expiresAt !== 'number' ||
+    !Number.isSafeInteger(value.expiresAt) ||
+    value.expiresAt <= now + 60 ||
+    value.expiresAt > now + 86_400 ||
+    typeof value.asset !== 'string' ||
+    value.asset.trim().length < 1 ||
+    value.asset.length > 120 ||
+    /[\r\n\u0000-\u001f]/.test(value.asset) ||
+    !uint(value.amount)
+  )
+    throw new ActionHandoffError('INVALID_ACTION_REQUEST')
 
-  if (!isRecord(value.transaction) || !exactFields(value.transaction,
-      ['chainId', 'from', 'to', 'nonce', 'value', 'data'], ['chainId', 'from', 'to', 'nonce', 'data'])) {
+  if (
+    !isRecord(value.transaction) ||
+    !exactFields(
+      value.transaction,
+      ['chainId', 'from', 'to', 'nonce', 'value', 'data'],
+      ['chainId', 'from', 'to', 'nonce', 'data'],
+    )
+  ) {
     throw new ActionHandoffError('INVALID_ACTION_TRANSACTION')
   }
   const rawTransaction = value.transaction
   const transactionValue = rawTransaction.value === undefined ? '0' : rawTransaction.value
-  if (!Number.isSafeInteger(rawTransaction.chainId) || Number(rawTransaction.chainId) <= 0 ||
-      typeof rawTransaction.from !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(rawTransaction.from) ||
-      typeof rawTransaction.to !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(rawTransaction.to) ||
-      !uint(rawTransaction.nonce) || !uint(transactionValue) ||
-      typeof rawTransaction.data !== 'string' || !/^0x(?:[0-9a-fA-F]{2})*$/.test(rawTransaction.data) || rawTransaction.data.length > 256_002) {
+  if (
+    !Number.isSafeInteger(rawTransaction.chainId) ||
+    Number(rawTransaction.chainId) <= 0 ||
+    typeof rawTransaction.from !== 'string' ||
+    !/^0x[0-9a-fA-F]{40}$/.test(rawTransaction.from) ||
+    typeof rawTransaction.to !== 'string' ||
+    !/^0x[0-9a-fA-F]{40}$/.test(rawTransaction.to) ||
+    !uint(rawTransaction.nonce) ||
+    !uint(transactionValue) ||
+    typeof rawTransaction.data !== 'string' ||
+    !/^0x(?:[0-9a-fA-F]{2})*$/.test(rawTransaction.data) ||
+    rawTransaction.data.length > 256_002
+  ) {
     throw new ActionHandoffError('INVALID_ACTION_TRANSACTION')
   }
 
-  if (!isRecord(value.constraints) || !exactFields(value.constraints,
-      ['minConfirmations', 'finalityRequirement', 'maxToleratedReorgDepth', 'maxGasUsed'], ['minConfirmations'])) {
+  if (
+    !isRecord(value.constraints) ||
+    !exactFields(
+      value.constraints,
+      ['minConfirmations', 'finalityRequirement', 'maxToleratedReorgDepth', 'maxGasUsed'],
+      ['minConfirmations'],
+    )
+  ) {
     throw new ActionHandoffError('INVALID_ACTION_CONSTRAINTS')
   }
   const rawConstraints = value.constraints
@@ -99,22 +312,40 @@ export async function parseTelegramActionRequest(value: unknown, now: number): P
   const finalityRequirement = rawConstraints.finalityRequirement ?? 'CONFIRMATIONS'
   const maxToleratedReorgDepth = rawConstraints.maxToleratedReorgDepth ?? null
   const maxGasUsed = rawConstraints.maxGasUsed ?? null
-  if (!Number.isSafeInteger(minConfirmations) || Number(minConfirmations) < 0 || Number(minConfirmations) > 10_000 ||
-      (finalityRequirement !== 'CONFIRMATIONS' && finalityRequirement !== 'RPC_FINALIZED') ||
-      (maxToleratedReorgDepth !== null && (!Number.isSafeInteger(maxToleratedReorgDepth) || Number(maxToleratedReorgDepth) < 0 || Number(maxToleratedReorgDepth) > 9_999)) ||
-      (maxGasUsed !== null && !uint(maxGasUsed))) throw new ActionHandoffError('INVALID_ACTION_CONSTRAINTS')
+  if (
+    !Number.isSafeInteger(minConfirmations) ||
+    Number(minConfirmations) < 0 ||
+    Number(minConfirmations) > 10_000 ||
+    (finalityRequirement !== 'CONFIRMATIONS' && finalityRequirement !== 'RPC_FINALIZED') ||
+    (maxToleratedReorgDepth !== null &&
+      (!Number.isSafeInteger(maxToleratedReorgDepth) ||
+        Number(maxToleratedReorgDepth) < 0 ||
+        Number(maxToleratedReorgDepth) > 9_999)) ||
+    (maxGasUsed !== null && !uint(maxGasUsed))
+  )
+    throw new ActionHandoffError('INVALID_ACTION_CONSTRAINTS')
 
   const contextCommitments: TelegramActionRequest['contextCommitments'] = []
   if (value.contextCommitments !== undefined) {
-    if (!Array.isArray(value.contextCommitments) || value.contextCommitments.length > 16) throw new ActionHandoffError('INVALID_ACTION_CONTEXT')
+    if (!Array.isArray(value.contextCommitments) || value.contextCommitments.length > 16)
+      throw new ActionHandoffError('INVALID_ACTION_CONTEXT')
     for (const entry of value.contextCommitments) {
-      if (!isRecord(entry) || !exactFields(entry, ['namespace', 'algorithm', 'digest'], ['namespace', 'algorithm', 'digest']) ||
-          !boundedString(entry.namespace, /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, 128) ||
-          (entry.algorithm !== 'sha256' && entry.algorithm !== 'keccak256') ||
-          typeof entry.digest !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(entry.digest)) {
+      if (
+        !isRecord(entry) ||
+        !exactFields(entry, ['namespace', 'algorithm', 'digest'], ['namespace', 'algorithm', 'digest']) ||
+        !boundedString(entry.namespace, /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, 128) ||
+        (entry.namespace === ACTION_FEE_COMMITMENT_NAMESPACE && options.allowServiceFeeCommitment !== true) ||
+        (entry.algorithm !== 'sha256' && entry.algorithm !== 'keccak256') ||
+        typeof entry.digest !== 'string' ||
+        !/^0x[0-9a-fA-F]{64}$/.test(entry.digest)
+      ) {
         throw new ActionHandoffError('INVALID_ACTION_CONTEXT')
       }
-      contextCommitments.push({ namespace: entry.namespace, algorithm: entry.algorithm, digest: entry.digest.toLowerCase() })
+      contextCommitments.push({
+        namespace: entry.namespace,
+        algorithm: entry.algorithm,
+        digest: entry.digest.toLowerCase(),
+      })
     }
   }
 
@@ -134,21 +365,27 @@ export async function parseTelegramActionRequest(value: unknown, now: number): P
   }
   let expectedIntentHash: string
   try {
-    const intent = buildIntent(buildExactCallIntent({
-      transaction,
-      intentId: value.intentId,
-      asset: value.asset.trim(),
-      amount: value.amount,
-      validUntil: value.expiresAt,
-      constraints: {
-        minConfirmations: constraints.minConfirmations,
-        ...(constraints.finalityRequirement === 'RPC_FINALIZED' ? { finalityRequirement: constraints.finalityRequirement } : {}),
-        ...(constraints.maxToleratedReorgDepth === null ? {} : { maxToleratedReorgDepth: constraints.maxToleratedReorgDepth }),
-        ...(constraints.maxGasUsed === null ? {} : { maxGasUsed: constraints.maxGasUsed }),
-      },
-      ...(contextCommitments.length ? { contextCommitments } : {}),
-    }))
-      expectedIntentHash = intent.intentHash
+    const intent = buildIntent(
+      buildExactCallIntent({
+        transaction,
+        intentId: value.intentId,
+        asset: value.asset.trim(),
+        amount: value.amount,
+        validUntil: value.expiresAt,
+        constraints: {
+          minConfirmations: constraints.minConfirmations,
+          ...(constraints.finalityRequirement === 'RPC_FINALIZED'
+            ? { finalityRequirement: constraints.finalityRequirement }
+            : {}),
+          ...(constraints.maxToleratedReorgDepth === null
+            ? {}
+            : { maxToleratedReorgDepth: constraints.maxToleratedReorgDepth }),
+          ...(constraints.maxGasUsed === null ? {} : { maxGasUsed: constraints.maxGasUsed }),
+        },
+        ...(contextCommitments.length ? { contextCommitments } : {}),
+      }),
+    )
+    expectedIntentHash = intent.intentHash
   } catch {
     throw new ActionHandoffError('INVALID_ACTION_INTENT')
   }
@@ -179,62 +416,124 @@ export async function validateAcceptedAuthorization(
   request: TelegramActionRequest,
   pinned: PinnedPriorSealKey,
 ): Promise<{ authorizationId: string; intentHash: string }> {
-  if (!isRecord(value) || !isRecord(value.authorization) || !isRecord(value.acceptance)) throw new ActionHandoffError('PRIORSEAL_AUTHORIZATION_INVALID')
+  if (!isRecord(value) || !isRecord(value.authorization) || !isRecord(value.acceptance))
+    throw new ActionHandoffError('PRIORSEAL_AUTHORIZATION_INVALID')
   const authorization = value.authorization
   const acceptance = value.acceptance
-  if (authorization.authorizationId !== acceptance.authorizationId ||
-      authorization.intentHash !== request.expectedIntentHash ||
-      authorization.intentHash !== acceptance.intentHash ||
-      acceptance.status !== 'ACCEPTED' || acceptance.issuer !== pinned.issuer || acceptance.keyId !== pinned.keyId ||
-      acceptance.authorizationHash !== hashDomainJson(authorization) ||
-      !verifyAuthorizationReceipt(acceptance, pinned.publicKeyPem)) {
+  if (
+    authorization.authorizationId !== acceptance.authorizationId ||
+    authorization.intentHash !== request.expectedIntentHash ||
+    authorization.intentHash !== acceptance.intentHash ||
+    acceptance.status !== 'ACCEPTED' ||
+    acceptance.issuer !== pinned.issuer ||
+    acceptance.keyId !== pinned.keyId ||
+    acceptance.authorizationHash !== hashDomainJson(authorization) ||
+    !verifyAuthorizationReceipt(acceptance, pinned.publicKeyPem)
+  ) {
     throw new ActionHandoffError('PRIORSEAL_AUTHORIZATION_INVALID')
   }
+  return validateSubmittedAuthorization(authorization, request)
+}
+
+export async function validateSubmittedAuthorization(
+  value: unknown,
+  request: TelegramActionRequest,
+): Promise<{ authorizationId: string; intentHash: string }> {
+  if (
+    !isRecord(value) ||
+    value.schema !== 'priorseal.authorization.v2' ||
+    typeof value.authorizationId !== 'string' ||
+    !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value.authorizationId) ||
+    value.intentHash !== request.expectedIntentHash ||
+    typeof value.signature !== 'string' ||
+    !/^0x[0-9a-fA-F]{130}$/.test(value.signature) ||
+    !isRecord(value.authorizer) ||
+    !isRecord(value.intent)
+  )
+    throw new ActionHandoffError('PRIORSEAL_AUTHORIZATION_INVALID')
+  const authorization = value
   const authorizer = isRecord(authorization.authorizer) ? authorization.authorizer : null
   const intent = isRecord(authorization.intent) ? authorization.intent : null
   try {
     const signingData = await authorizationSigningData(authorization as Parameters<typeof authorizationSigningData>[0])
-    if (!('types' in signingData) || typeof authorization.signature !== 'string') throw new Error('unsupported authorization signer')
-    const signer = await recoverTypedDataAddress({ ...signingData, signature: authorization.signature as `0x${string}` })
-    if (authorizer?.type !== 'eip712' || signer.toLowerCase() !== String(authorizer.address).toLowerCase()) throw new Error('authorization signer mismatch')
+    if (!('types' in signingData) || typeof authorization.signature !== 'string')
+      throw new Error('unsupported authorization signer')
+    const signer = await recoverTypedDataAddress({
+      ...signingData,
+      signature: authorization.signature as `0x${string}`,
+    })
+    if (authorizer?.type !== 'eip712' || signer.toLowerCase() !== String(authorizer.address).toLowerCase())
+      throw new Error('authorization signer mismatch')
   } catch {
     throw new ActionHandoffError('PRIORSEAL_AUTHORIZATION_INVALID')
   }
   if (!intent) throw new ActionHandoffError('PRIORSEAL_AUTHORIZATION_SCOPE_MISMATCH')
-  const expectedIntent = buildIntent(buildExactCallIntent({
-    transaction: parseExactCallTransaction(request.transaction),
-    intentId: request.intentId,
-    asset: request.asset,
-    amount: request.amount,
-    validUntil: request.expiresAt,
-    constraints: {
-      minConfirmations: request.constraints.minConfirmations,
-      ...(request.constraints.finalityRequirement === 'RPC_FINALIZED' ? { finalityRequirement: request.constraints.finalityRequirement } : {}),
-      ...(request.constraints.maxToleratedReorgDepth === null ? {} : { maxToleratedReorgDepth: request.constraints.maxToleratedReorgDepth }),
-      ...(request.constraints.maxGasUsed === null ? {} : { maxGasUsed: request.constraints.maxGasUsed }),
-    },
-    ...(request.contextCommitments.length ? { contextCommitments: request.contextCommitments } : {}),
-  }))
+  const expectedIntent = buildIntent(
+    buildExactCallIntent({
+      transaction: parseExactCallTransaction(request.transaction),
+      intentId: request.intentId,
+      asset: request.asset,
+      amount: request.amount,
+      validUntil: request.expiresAt,
+      constraints: {
+        minConfirmations: request.constraints.minConfirmations,
+        ...(request.constraints.finalityRequirement === 'RPC_FINALIZED'
+          ? { finalityRequirement: request.constraints.finalityRequirement }
+          : {}),
+        ...(request.constraints.maxToleratedReorgDepth === null
+          ? {}
+          : {
+              maxToleratedReorgDepth: request.constraints.maxToleratedReorgDepth,
+            }),
+        ...(request.constraints.maxGasUsed === null ? {} : { maxGasUsed: request.constraints.maxGasUsed }),
+      },
+      ...(request.contextCommitments.length ? { contextCommitments: request.contextCommitments } : {}),
+    }),
+  )
   if (hashDomainJson(intent) !== hashDomainJson(expectedIntent)) {
     throw new ActionHandoffError('PRIORSEAL_AUTHORIZATION_SCOPE_MISMATCH')
   }
-  return { authorizationId: String(authorization.authorizationId), intentHash: request.expectedIntentHash }
+  return {
+    authorizationId: authorization.authorizationId,
+    intentHash: request.expectedIntentHash,
+  }
 }
 
 export async function validatePinnedPriorSealReceipt(
   value: unknown,
-  expected: { authorizationId: string; intentHash: string; txHash: string; chainId: number },
+  expected: {
+    authorizationId: string
+    intentHash: string
+    txHash: string
+    chainId: number
+  },
   pinned: PinnedPriorSealKey,
 ) {
-  if (!isRecord(value) || value.issuer !== pinned.issuer || value.keyId !== pinned.keyId ||
-      value.intentHash !== expected.intentHash || typeof value.receiptId !== 'string' ||
-      !isRecord(value.execution) || String(value.execution.txHash).toLowerCase() !== expected.txHash.toLowerCase() ||
-      Number(value.execution.chainId) !== expected.chainId || !isRecord(value.authorizationEvidence) ||
-      !isRecord(value.authorizationEvidence.authorization) || value.authorizationEvidence.authorization.authorizationId !== expected.authorizationId) {
+  if (
+    !isRecord(value) ||
+    value.issuer !== pinned.issuer ||
+    value.keyId !== pinned.keyId ||
+    value.intentHash !== expected.intentHash ||
+    typeof value.receiptId !== 'string' ||
+    !isRecord(value.execution) ||
+    String(value.execution.txHash).toLowerCase() !== expected.txHash.toLowerCase() ||
+    Number(value.execution.chainId) !== expected.chainId ||
+    !isRecord(value.authorizationEvidence) ||
+    !isRecord(value.authorizationEvidence.authorization) ||
+    value.authorizationEvidence.authorization.authorizationId !== expected.authorizationId
+  ) {
     throw new ActionHandoffError('PRIORSEAL_RECEIPT_BINDING_INVALID')
   }
   const verified = await verifyReceiptLocally(value, {
-    trustedKeys: { issuer: pinned.issuer, keyId: pinned.keyId, algorithm: 'Ed25519', publicKey: pinned.publicKeyPem, status: 'active', validFrom: null, validUntil: null },
+    trustedKeys: {
+      issuer: pinned.issuer,
+      keyId: pinned.keyId,
+      algorithm: 'Ed25519',
+      publicKey: pinned.publicKeyPem,
+      status: 'active',
+      validFrom: null,
+      validUntil: null,
+    },
     expectedAudience: 'priorseal',
   })
   if (!verified.valid) throw new ActionHandoffError(`PRIORSEAL_RECEIPT_${verified.code}`)
