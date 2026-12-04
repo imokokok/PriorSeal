@@ -7,6 +7,8 @@ export const INTEGRATION_READINESS_SCHEMA = 'priorseal.integration-readiness.v1'
 export const INTEGRATION_READINESS_DOMAIN = 'priorseal/integration-readiness/v1';
 export const INTEGRATION_READINESS_PATH = '/v1/integration-readiness';
 export const INTEGRATION_READINESS_SMOKE_PATH = '/v1/integration-readiness/smoke';
+export const VERIFIED_ACTION_PATH = '/v1/verified-action';
+export const VERIFIED_ACTION_READINESS_PATH = '/v1/verified-action?operation=readiness';
 
 export type IntegrationReadinessInspection = {
   chain: {
@@ -72,7 +74,7 @@ function inspection(value: IntegrationReadinessInspection): IntegrationReadiness
 function workflow({ chainId, subjectAddress, keyRegistryUrl }: { chainId: number; subjectAddress: string; keyRegistryUrl: string }) {
   const origin = new URL(keyRegistryUrl).origin;
   const isSmokeTest = subjectAddress === SMOKE_TEST_ADDRESS;
-  const targetTemplate = `${origin}/v1/integration-readiness?chainId=${chainId}&subjectAddress={publicEvmAddress}`;
+  const targetTemplate = `${origin}${VERIFIED_ACTION_READINESS_PATH}&chainId=${chainId}&subjectAddress={publicEvmAddress}`;
   const nextActions: IntegrationReadinessNextAction[] = [
     ...(isSmokeTest
       ? [{
@@ -111,7 +113,7 @@ function activation({ subjectAddress, keyRegistryUrl }: { subjectAddress: string
       ? 'Replace the smoke-test address with the public EOA or contract that your Agent will actually integrate before selecting an execution workflow.'
       : 'Use this real-target report as the discovery step before a bounded principal authorization, separate execution, and independent evidence verification.',
     nextActions: smoke
-      ? [{ rel: 'inspect_real_target', method: 'GET' as const, href: `${origin}${INTEGRATION_READINESS_PATH}?chainId={chainId}&subjectAddress={publicEvmAddress}` }]
+      ? [{ rel: 'inspect_real_target', method: 'GET' as const, href: `${origin}${VERIFIED_ACTION_READINESS_PATH}&chainId={chainId}&subjectAddress={publicEvmAddress}` }]
       : [
           { rel: 'read_agent_integration', method: 'GET' as const, href: `${origin}/.well-known/priorseal-agent.json` },
           { rel: 'open_first_verified_action', method: 'GET' as const, href: `${origin}/app/onboarding?start=verified-action` },
@@ -149,7 +151,7 @@ export function buildIntegrationReadiness({
   issuedAt?: number;
   expiresAt?: number;
   keyRegistry: KeyRegistryDigest;
-  payment: { protocol: 'x402'; method: 'GET'; path: typeof INTEGRATION_READINESS_PATH | typeof INTEGRATION_READINESS_SMOKE_PATH; price: string };
+  payment: { protocol: 'x402'; method: 'GET'; path: typeof VERIFIED_ACTION_READINESS_PATH; price: string };
 }) {
   const normalizedChainId = positiveInteger(chainId, 'chainId');
   const normalizedAddress = evmAddress(subjectAddress);
@@ -159,7 +161,7 @@ export function buildIntegrationReadiness({
   const normalizedExpiresAt = positiveInteger(expiresAt, 'expiresAt');
   if (normalizedExpiresAt <= normalizedIssuedAt || normalizedExpiresAt - normalizedIssuedAt > 3_600) throw new TypeError('Integration readiness expiresAt must be after issuedAt and within one hour');
   if (!keyRegistry || keyRegistry.schema !== 'priorseal.keys.v1' || !/^[0-9a-f]{64}$/.test(keyRegistry.hash) || typeof keyRegistry.url !== 'string' || !/^https:\/\//.test(keyRegistry.url)) throw new TypeError('Integration readiness key registry digest is invalid');
-  if (!payment || payment.protocol !== 'x402' || payment.method !== 'GET' || ![INTEGRATION_READINESS_PATH, INTEGRATION_READINESS_SMOKE_PATH].includes(payment.path) || typeof payment.price !== 'string' || !/^\$(?:0|[1-9]\d*)(?:\.\d{1,6})?$/.test(payment.price)) throw new TypeError('Integration readiness payment descriptor is invalid');
+  if (!payment || payment.protocol !== 'x402' || payment.method !== 'GET' || payment.path !== VERIFIED_ACTION_READINESS_PATH || typeof payment.price !== 'string' || !/^\$(?:0|[1-9]\d*)(?:\.\d{1,6})?$/.test(payment.price)) throw new TypeError('Integration readiness payment descriptor is invalid');
   const checked = inspection(result);
   const input = { chainId: normalizedChainId, subjectAddress: normalizedAddress };
   const inputHash = hashJson(input);

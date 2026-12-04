@@ -7,7 +7,7 @@ import { matchX402Route, X402_STAGING_NETWORKS, type X402Config, type X402Networ
 import type { AgentMeter } from './commerce/agent-meter.mjs';
 import type { SelfserveClaim } from './commerce/selfserve-claim.mjs';
 import type { X402CreditPacks } from './commerce/x402-credit-packs.mjs';
-import { INTEGRATION_READINESS_SMOKE_PATH } from '../domain/integration-readiness.mjs';
+import { VERIFIED_ACTION_READINESS_PATH } from '../domain/integration-readiness.mjs';
 
 type CapabilityPolicy = { allowedChainIds?: (number | string)[]; allowedActions?: unknown; allowedAssets?: string[]; allowedRecipients?: string[]; maxAmount?: string; minConfirmations?: number; maxToleratedReorgDepth?: number; finalityRequirement?: 'CONFIRMATIONS' | 'RPC_FINALIZED' };
 type CapabilityStore = { health?: () => Promise<unknown> | unknown; archiveRetention?: string };
@@ -45,9 +45,8 @@ export async function deploymentCapabilities({ issuer, audience, keyConfigured, 
   const erc4337 = evmChains.length > 0 && policy?.allowedAssets === undefined && policy?.allowedRecipients === undefined && policy?.maxAmount === undefined && (!actions || actions.includes('ERC4337_USER_OPERATION')) && erc4337EntryPoints.some(entry => evmChains.includes(entry.chainId));
   const transfer = evmChains.length > 0 && (!actions || actions.includes('TRANSFER'));
   const chains = [...evmChains, ...(solanaTransaction ? [0] : [])];
-  const evidenceBundleRoute = x402 ? matchX402Route(x402, 'GET', '/v1/receipts/evidence/bundle') : undefined;
-  const integrationReadinessRoute = x402 ? matchX402Route(x402, 'GET', '/v1/integration-readiness') : undefined;
-  const integrationReadinessSmokeRoute = x402 ? matchX402Route(x402, 'GET', INTEGRATION_READINESS_SMOKE_PATH) : undefined;
+  const evidenceBundleRoute = x402 ? matchX402Route(x402, 'GET', '/v1/verified-action', '/v1/verified-action?operation=evidence-bundle') : undefined;
+  const integrationReadinessRoute = x402 ? matchX402Route(x402, 'GET', '/v1/verified-action', VERIFIED_ACTION_READINESS_PATH) : undefined;
   const verifiedAction = agentMeter ? verifiedActionProduct(agentMeter.routes) : undefined;
   const proofConfigured = proofMode === 'issuer' || (proofMode === 'rfc3161' ? timestampConfigured : proofMode === 'witness-quorum' ? witnessConfigured : anchorConfigured);
   const rpc = rpcChainIds === undefined ? 'unknown' : chains.some(id => rpcChainIds.includes(id)) ? 'configured' : 'unavailable';
@@ -109,7 +108,7 @@ export async function deploymentCapabilities({ issuer, audience, keyConfigured, 
     schema: 'priorseal.capabilities.v1', issuer, audience,
     payments: { publicPaidCommerce: { enabled: publicPaidCommerceEnabled, mode: publicPaidCommerceEnabled ? 'PUBLIC_PAID' : 'PILOT_OPERATOR_MANAGED' }, x402: { configured: Boolean(x402), networks: x402 ? x402AvailableNetworks ?? X402_STAGING_NETWORKS
       .filter(network => x402.networks.includes(network.network) && (network.family === 'evm' ? Boolean(x402.payTo) : Boolean(x402.solanaPayTo)))
-      .map(({ family, network, chainId, name, asset, assetName }) => ({ family, network, chainId, name, asset, assetName })) : [], routes: x402?.routes.map(({ method, path, description, price }) => ({ method, path, description, price })) ?? [] }, agentCredits: { configured: Boolean(agentMeter), creditUnitUsd: agentMeter?.config.creditUnitUsd ?? null, credentialHeader: agentMeter ? 'x-priorseal-agent-key' : null, accountStatusPath: agentMeter ? '/v1/agent-accounts/self' : null, usagePath: agentMeter ? '/v1/agent-accounts/self/usage' : null, products: verifiedAction ? [verifiedAction] : [], creditPacks: x402CreditPacks ? { checkoutProtocol: 'x402', requiresAgentCredential: true, packs: x402CreditPacks.packs.map(({ packId, credits, priceUsd, checkoutPath }) => ({ packId, credits, priceUsd, method: 'GET', checkoutPath })) } : { configured: false }, routes: agentMeter?.routes.map(({ routeId, method, path, credits, priceUsd }) => ({ routeId, method, path, credits, priceUsd })) ?? [] }, selfserveClaim: selfserveClaim ? { configured: true, method: 'POST', path: '/v1/selfserve/claim', chainId: selfserveClaim.config.chainId, asset: selfserveClaim.config.usdcAddress, payTo: selfserveClaim.config.payTo, minPayUsd: selfserveClaim.config.minPayUsd, creditUnitUsd: selfserveClaim.config.creditUnitUsd } : { configured: false } },
+      .map(({ family, network, chainId, name, asset, assetName }) => ({ family, network, chainId, name, asset, assetName })) : [], routes: x402?.routes.map(({ method, path, description, price, operationParam, discoveryOperation, pricesByOperation }) => ({ method, path, description, price, ...(operationParam ? { operationParam, discoveryOperation, pricesByOperation } : {}) })) ?? [] }, agentCredits: { configured: Boolean(agentMeter), creditUnitUsd: agentMeter?.config.creditUnitUsd ?? null, credentialHeader: agentMeter ? 'x-priorseal-agent-key' : null, accountStatusPath: agentMeter ? '/v1/agent-accounts/self' : null, usagePath: agentMeter ? '/v1/agent-accounts/self/usage' : null, products: verifiedAction ? [verifiedAction] : [], creditPacks: x402CreditPacks ? { checkoutProtocol: 'x402', requiresAgentCredential: true, packs: x402CreditPacks.packs.map(({ packId, credits, priceUsd, checkoutPath }) => ({ packId, credits, priceUsd, method: 'GET', checkoutPath })) } : { configured: false }, routes: agentMeter?.routes.map(({ routeId, method, path, credits, priceUsd }) => ({ routeId, method, path, credits, priceUsd })) ?? [] }, selfserveClaim: selfserveClaim ? { configured: true, method: 'POST', path: '/v1/selfserve/claim', chainId: selfserveClaim.config.chainId, asset: selfserveClaim.config.usdcAddress, payTo: selfserveClaim.config.payTo, minPayUsd: selfserveClaim.config.minPayUsd, creditUnitUsd: selfserveClaim.config.creditUnitUsd } : { configured: false } },
     executionProfiles: [...(transfer ? ['priorseal.intent.v1'] : []), ...(exactCall ? ['priorseal.execution-profile.exact-call.v1'] : []), ...(erc4337 ? ['priorseal.execution-profile.erc4337-user-operation.v1'] : []), ...(solanaTransaction ? ['priorseal.execution-profile.solana-transaction.v2'] : []), ...(hyperliquidSpotIoc ? [HYPERLIQUID_SPOT_IOC_PROFILE] : []), ...(hyperliquidPerpIoc ? [HYPERLIQUID_PERP_IOC_PROFILE] : []), ...(hyperliquidOutcomeIoc ? [HYPERLIQUID_OUTCOME_IOC_PROFILE] : [])],
     erc4337EntryPoints: erc4337EntryPoints.filter(entry => chains.includes(entry.chainId)),
     safe4337Trust: safe4337Trust.filter(entry => evmChains.includes(entry.chainId)),
@@ -127,7 +126,7 @@ export async function deploymentCapabilities({ issuer, audience, keyConfigured, 
     checkedAt: Math.floor(now / 1000),
     evidenceApi: {
       schema: EVIDENCE_API_SCHEMA,
-      receiptPath: '/v1/evidence/receipts/{receiptId}',
+      receiptPath: '/v1/verified-action?operation=evidence&receiptId={receiptId}',
       profiles: [
         ...evidenceProfilesForChains(chains),
         ...(hyperliquidSpotIoc ? [evidenceProfileForExecution({ chainId: 0, chainRef: HYPERLIQUID_MAINNET_CHAIN_REF, action: HYPERLIQUID_SPOT_IOC_ACTION })] : []),
@@ -136,17 +135,18 @@ export async function deploymentCapabilities({ issuer, audience, keyConfigured, 
       ],
       verification: 'The response embeds a portable verification bundle. Pin issuer-key trust independently and verify locally before relying on claims.',
       boundaries: ['Does not submit transactions or custody keys.', 'Does not turn a service payment into execution authority.', 'Only receipts already issued by PriorSeal are addressable.'],
-      commerce: { x402: evidenceBundleRoute ? { enabled: true, price: evidenceBundleRoute.price, paymentPath: '/v1/evidence/receipts/{receiptId}/check', staticExportPaths: ['/v1/receipts/{receiptId}/bundle', '/v1/evidence/receipts/{receiptId}'], samePriceAs: evidenceBundleRoute.path, product: 'fresh_evidence_check' } : { enabled: false } },
+      commerce: { x402: evidenceBundleRoute ? { enabled: true, product: 'verified_action', resource: '/v1/verified-action', operationParam: 'operation', operations: ['evidence', 'evidence-bundle', 'fresh-check'].map(operation => ({ operation, price: evidenceBundleRoute.pricesByOperation?.[operation] ?? null })) } : { enabled: false } },
     },
     integrationReadiness: integrationReadinessRoute ? {
       enabled: true,
-      product: 'signed_evm_integration_readiness',
+      product: 'verified_action',
       method: 'GET',
-      path: '/v1/integration-readiness',
+      path: VERIFIED_ACTION_READINESS_PATH,
+      resource: '/v1/verified-action',
+      operation: 'readiness',
       price: integrationReadinessRoute.price,
       input: { query: ['chainId', 'subjectAddress'] },
       output: 'priorseal.integration-readiness.v1',
-      smokeTest: integrationReadinessSmokeRoute ? { path: integrationReadinessSmokeRoute.path, price: integrationReadinessSmokeRoute.price, purpose: 'Payment and signed-delivery compatibility only; it is not a real-target assessment.' } : { configured: false },
       activation: { product: 'agent_trust_activation', next: 'Run a real-target readiness report, then use the published Agent integration and live Credit options to complete one bounded, independently verifiable action.' },
       boundary: 'Read-only point-in-time EVM RPC configuration and bytecode presence check. It never proves ownership, contract safety, execution authority, or a right to transact.',
     } : { enabled: false },
