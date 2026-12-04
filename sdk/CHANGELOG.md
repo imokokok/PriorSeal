@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.16.1 — 2026-12-04
+
+- Re-release the HIP-4 settlement commitment SDK helpers with the corrected
+  npm publishing workflow. No SDK API changes from 0.16.0.
+
 ## 0.16.0 — 2026-12-04
 
 - Add `insightSettlement` to `buildHyperliquidOutcomeIocIntent` and export
