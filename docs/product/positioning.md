@@ -24,14 +24,17 @@ accounts:
 | Executor | Submission of the subject action | The transaction submitted through the integrator-owned path |
 | Reviewer | Independent review of the portable receipt | Whether the supported authorization and execution evidence match |
 
-Public x402 discovery lists one Bazaar product and resource: **PriorSeal Verified
-Action** at `/v1/verified-action`. Its `operation` input selects a server-priced
-step: readiness `$0.02`, evidence envelope `$0.02`, evidence bundle `$0.02`,
-fresh evidence check `$0.02`, or a Standard Action capacity purchase for `$0.12`
-that grants 12 Agent Credits to an existing authenticated account. Agent
-Credits meter stateful authorization and observation work. Every payment buys
-PriorSeal service capacity; it never grants authority to sign, submit, or
-broadcast the subject-chain transaction.
+Public x402 discovery exposes one Bazaar product and resource: **PriorSeal
+Verified Action** at `/v1/verified-action`. The `operation` input selects one
+service, and the server returns that operation's quote. Supported operations
+are `readiness`, `evidence`, `evidence-bundle`, `fresh-check`, and
+`standard-action`. Current production quotes are `$0.02` for each read-only
+operation and `$0.12` for Standard Action, which grants 12 Agent Credits to an
+existing authenticated account. Agent Credits meter stateful authorization and
+observation work. Evidence and Fresh Evidence Check are operation choices
+within the same Verified Action resource, not separate x402 products. Every
+payment buys the selected PriorSeal service; the principal's signed
+authorization controls the subject-chain action.
 
 中文：**Verified Action 将服务付费、用户授权、集成方执行和独立复核连成一个产品流程；只有用户签署的有界授权才定义 Agent 可执行的行动范围。**
 
@@ -55,7 +58,7 @@ broadcast the subject-chain transaction.
 | Match | Observed execution against approved boundaries | Primary value customers evaluate |
 | Review | Portable verification and user-controlled evidence handling | Included delivery; local evidence is the default |
 
-The product hierarchy is **Verified Action → Seal, Witness, Match, and Review stages → reviewed chain, venue, and action profiles**. Profiles describe supported configurations. REST, SDK, MCP, and wallet integrations are entry paths into the same workflow; x402 and Credits are service-billing methods. Public Evidence and Fresh Evidence Check are complementary read-only services that support evidence review and reuse. An execution observation without its linked authorization remains an execution fact; it does not establish authorization compliance. The default commercial promise is the [standard Verified Action profile](verified-action.md#standard-release-profile-and-advanced-profiles); advanced profiles require explicit deployment and customer scope.
+The product hierarchy is **Verified Action → Seal, Witness, Match, and Review stages → reviewed chain, venue, and action profiles**. Profiles describe supported configurations. REST, SDK, MCP, and wallet integrations are entry paths into the same workflow; x402 and Credits are service-billing methods. Evidence and Fresh Evidence Check are read-only Verified Action operations that support evidence review and reuse; they do not create additional products or x402 listings. An execution observation without its linked authorization remains an execution fact; it does not establish authorization compliance. The standard Verified Action profile is the default commercial promise; advanced profiles require explicit deployment and customer scope.
 
 ## Current product focus
 
