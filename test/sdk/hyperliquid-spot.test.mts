@@ -10,6 +10,7 @@ import {
   buildHyperliquidSpotIocBuilderFeeSubmission,
   buildHyperliquidSpotIocIntent,
   hyperliquidInsightAssessmentCommitment,
+  hyperliquidInsightOutcomeSettlementCommitment,
   buildHyperliquidSpotIocSubmission,
   executionCommerceCommitment,
   hyperliquidSpotBuilderFeeTerms,
@@ -47,6 +48,21 @@ test('SDK binds HIP-4 mainnet and the Insight assessment digest into one intent'
     algorithm: 'keccak256', digest: `0x${'c'.repeat(64)}`,
   })]);
   assert.equal(buildHyperliquidIocSubmission(intent).action.orders[0].a, 100_000_070);
+});
+
+test('SDK binds HIP-4 assessment and settlement digests without claiming source verification', () => {
+  const settlement = { algorithm: 'sha256', digest: `0x${'e'.repeat(64)}` } as const;
+  const intent = buildHyperliquidOutcomeIocIntent({
+    intentId: 'sdk-hip4-settlement-commitment', account, amount: '1', outcomeId: 7, side: 0, isBuy: true,
+    limitPrice: '0.4', size: '2', clientOrderId: `0x${'8'.repeat(32)}`,
+    nonce: '1700000000000', expiresAfter: 1_700_000_060_000, validUntil: 1_700_000_060,
+    network: 'mainnet', insightAssessment: { algorithm: 'sha256', digest: `0x${'c'.repeat(64)}` },
+    insightSettlement: settlement,
+  });
+  assert.deepEqual(intent.contextCommitments, [
+    hyperliquidInsightAssessmentCommitment('hip4', { algorithm: 'sha256', digest: `0x${'c'.repeat(64)}` }),
+    hyperliquidInsightOutcomeSettlementCommitment(settlement),
+  ]);
 });
 
 test('SDK binds HIP-3 DEX and market indexes to the builder-deployed perp asset id', () => {

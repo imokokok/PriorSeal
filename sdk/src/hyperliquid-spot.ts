@@ -32,15 +32,29 @@ export function hyperliquidInsightAssessmentCommitment(
   return parseContextCommitments([commitment])[0]!
 }
 
+/** Bind a HIP-4 settlement-check digest into an intent; this commits bytes, not their truth or provenance. */
+export function hyperliquidInsightOutcomeSettlementCommitment(
+  settlement: HyperliquidInsightAssessmentDigest
+): ContextCommitment {
+  const commitment = {
+    namespace: 'insight.hyperliquid.hip4-settlement.v1',
+    algorithm: settlement.algorithm,
+    digest: settlement.digest,
+  }
+  return parseContextCommitments([commitment])[0]!
+}
+
 function assessmentContextCommitments(
   kind: HyperliquidInsightAssessmentKind,
   existing: ContextCommitment[] | undefined,
-  assessment: HyperliquidInsightAssessmentDigest | undefined
+  assessment: HyperliquidInsightAssessmentDigest | undefined,
+  outcomeSettlement?: HyperliquidInsightAssessmentDigest
 ): ContextCommitment[] | undefined {
-  if (!existing && !assessment) return undefined
+  if (!existing && !assessment && !outcomeSettlement) return undefined
   return parseContextCommitments([
     ...(existing ?? []),
     ...(assessment ? [hyperliquidInsightAssessmentCommitment(kind, assessment)] : []),
+    ...(outcomeSettlement ? [hyperliquidInsightOutcomeSettlementCommitment(outcomeSettlement)] : []),
   ])
 }
 
@@ -192,6 +206,8 @@ export type HyperliquidOutcomeIocIntentInput = Omit<HyperliquidSpotIocIntentInpu
   network?: 'mainnet' | 'testnet'
   /** Optional digest of the canonical Insight HIP-4 assessment used by the caller. */
   insightAssessment?: HyperliquidInsightAssessmentDigest
+  /** Optional digest of an Insight HIP-4 settlement cross-check; binds the digest, not its source or truth. */
+  insightSettlement?: HyperliquidInsightAssessmentDigest
 }
 
 /** Build a HIP-4 outcome intent. The helper does not infer market rules. */
@@ -217,7 +233,9 @@ export function buildHyperliquidOutcomeIocIntent(input: HyperliquidOutcomeIocInt
   assertIocWindow(nonce, order.expiresAfter, input.validUntil)
   if (compareDecimal(order.limitPrice, '0') <= 0 || Number(order.limitPrice) > 1) throw new TypeError('HIP-4 outcome limitPrice must be greater than zero and at most one quote unit')
   validateConstraints(input.constraints)
-  const contextCommitments = assessmentContextCommitments('hip4', input.contextCommitments, input.insightAssessment)
+  const contextCommitments = assessmentContextCommitments(
+    'hip4', input.contextCommitments, input.insightAssessment, input.insightSettlement
+  )
   return {
     schema: 'priorseal.intent.v2', executionProfile: HYPERLIQUID_OUTCOME_IOC_PROFILE,
     intentId: input.intentId, chainId: 0, chainRef,
