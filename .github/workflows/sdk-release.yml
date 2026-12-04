@@ -75,6 +75,7 @@ jobs:
               --package-lock-only \
               --omit dev \
               --output-reproducible \
+              --spec-version 1.6 \
               --validate \
               --output-format JSON \
               --output-file "$sbom" \
