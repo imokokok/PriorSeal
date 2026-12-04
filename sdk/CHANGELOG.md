@@ -1,11 +1,14 @@
 # Changelog
 
-## 0.16.2 — 2026-12-04
+## 0.16.3 — 2026-12-04
 
-- Publish the HIP-4 settlement commitment helpers introduced in 0.16.0; no
-  additional SDK API changes from that version.
-- Keep npm 11 dependency installation scoped to the SDK lock file by disabling
-  workspace discovery in the release workflow.
+- Add `insightSettlement` to `buildHyperliquidOutcomeIocIntent` and export
+  `hyperliquidInsightOutcomeSettlementCommitment`, allowing callers to bind an
+  Insight HIP-4 settlement-check digest into an unsigned outcome IOC intent.
+  The commitment covers digest bytes; it does not authenticate the source or
+  prove that the settlement is correct.
+- Resolve SDK package dependencies while bundling the repository's verifier
+  source so `npm pack` works with SDK-only installation.
 
 ## 0.16.0 — 2026-12-04
 

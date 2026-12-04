@@ -39,6 +39,7 @@ jobs:
           npm install -g npm@^11
           npm --version
       - name: Install SDK dependencies
+        # npm 11 otherwise discovers the monorepo root and reads its lockfile.
         run: cd sdk && npm ci --workspaces=false --no-audit --no-fund
       - name: Install the pinned SBOM generator
         run: cd tools/sbom && npm ci --no-audit --no-fund
