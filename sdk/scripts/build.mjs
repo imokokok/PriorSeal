@@ -10,6 +10,7 @@ execFileSync("tsc", ["-p", resolve(sdkRoot, "tsconfig.json")], { cwd: sdkRoot, s
 await build({
   entryPoints: [resolve(sdkRoot, "src/verifier.ts")],
   outdir: resolve(sdkRoot, "dist"),
+  nodePaths: [resolve(sdkRoot, "node_modules")],
   splitting: true,
   chunkNames: "verifier-chunks/[name]-[hash]",
   bundle: true,
