@@ -25,7 +25,7 @@
 
 ## Email reply workflow
 
-For inbox audits and email replies, read and follow [the detailed email workflow](docs/agent-guidance/email-reply-workflow.md). Sending remains the final release step.
+For inbox audits and email replies, read and follow [the detailed email workflow](.github/agent-guidance/email-reply-workflow.md). Sending remains the final release step.
 
 ## Git identity and publishing
 
