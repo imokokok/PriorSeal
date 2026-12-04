@@ -15,7 +15,7 @@ test("x402 evidence pack is private, hashed, and excludes sensitive payment mate
 	await writer.captureResponse({
 		receiptId: "psr_deb86e8c35fea8268806afd6aeefbab7",
 		resourceUrl:
-			"https://priorseal-staging.example/v1/receipts/psr_deb86e8c35fea8268806afd6aeefbab7/bundle",
+			"https://priorseal-staging.example/v1/verified-action",
 		paymentRequiredHeader: "base64-public-challenge",
 		challenge: {
 			x402Version: 2,
@@ -41,7 +41,7 @@ test("x402 evidence pack is private, hashed, and excludes sensitive payment mate
 	const completed = await writer.complete({
 		receiptId: "psr_deb86e8c35fea8268806afd6aeefbab7",
 		resourceUrl:
-			"https://priorseal-staging.example/v1/receipts/psr_deb86e8c35fea8268806afd6aeefbab7/bundle",
+			"https://priorseal-staging.example/v1/verified-action",
 		bundleHash: "a".repeat(64),
 		paymentEvidenceId: "psp_eff42090ee9e86b9831db8d28203b2a8",
 		localVerification: { valid: true, code: "OK" },
@@ -85,7 +85,7 @@ test("x402 evidence pack refuses a raw payment signature", async (t) => {
 		() =>
 			writer.captureResponse({
 				receiptId: "psr_deb86e8c35fea8268806afd6aeefbab7",
-				resourceUrl: "https://priorseal-staging.example/bundle",
+				resourceUrl: "https://priorseal-staging.example/v1/verified-action",
 				paymentRequiredHeader: "challenge",
 				challenge: { x402Version: 2 },
 				bundle: { paymentSignature: "must-not-persist" },
@@ -102,7 +102,7 @@ test("x402 evidence pack refuses a raw payment signature", async (t) => {
 		() =>
 			writer.captureResponse({
 				receiptId: "psr_deb86e8c35fea8268806afd6aeefbab7",
-				resourceUrl: "https://priorseal-staging.example/bundle",
+				resourceUrl: "https://priorseal-staging.example/v1/verified-action",
 				paymentRequiredHeader: "challenge",
 				challenge: { x402Version: 2 },
 				bundle: { payment: { payload: "must-not-persist" } },

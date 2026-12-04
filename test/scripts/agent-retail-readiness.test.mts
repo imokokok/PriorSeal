@@ -4,6 +4,7 @@ import { runAgentRetailReadiness } from '../../scripts/agent-retail-readiness.mj
 
 const origin = 'https://priorseal.example';
 const version = 'a'.repeat(40);
+const verifiedActionPrices = { readiness: '$0.02', evidence: '$0.02', 'evidence-bundle': '$0.02', 'fresh-check': '$0.02', 'standard-action': '$0.12' };
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
@@ -16,7 +17,7 @@ function capabilities(publicPaidCommerce = false) {
     payments: {
       publicPaidCommerce: { enabled: publicPaidCommerce, mode: publicPaidCommerce ? 'PUBLIC_PAID' : 'PILOT_OPERATOR_MANAGED' },
       agentCredits: { configured: true }, selfserveClaim: { configured: publicPaidCommerce },
-      x402: publicPaidCommerce ? { configured: true, routes: [{ method: 'GET', path: '/v1/receipts/:receiptId/bundle' }] } : { configured: false, routes: [] },
+      x402: publicPaidCommerce ? { configured: true, routes: [{ method: 'GET', path: '/v1/verified-action', operationParam: 'operation', pricesByOperation: verifiedActionPrices }] } : { configured: false, routes: [] },
     },
   };
 }
@@ -33,7 +34,7 @@ function openApi() {
   return {
     openapi: '3.1.0',
     info: { version: '2.0.0' },
-    paths: { '/v1/receipts/{receiptId}/bundle': { get: { summary: 'bundle' } } },
+    paths: { '/v1/verified-action': { get: { summary: 'Verified Action' } } },
   };
 }
 
@@ -107,7 +108,7 @@ test('public Agent-and-retail readiness accepts the enabled self-service payment
       if (url.pathname === '/v1/capabilities') return json(capabilities(true));
       if (url.pathname === '/.well-known/priorseal-agent.json') return json(discovery());
       if (url.pathname === '/openapi/v1.json') return json(openApi());
-      if (url.pathname === '/.well-known/x402.json') return json({ x402Version: 2, resources: [{ resource: `${origin}/v1/receipts/receipt-1/bundle`, method: 'GET', accepts: [{ network: 'eip155:8453' }] }] });
+      if (url.pathname === '/.well-known/x402.json') return json({ x402Version: 2, resources: [{ resource: `${origin}/v1/verified-action`, method: 'GET', accepts: [{ network: 'eip155:8453' }] }] });
       if (url.pathname === '/mcp') return mcpResponse(new Request(url, init));
       throw new Error(`Unexpected request ${url}`);
     },
@@ -116,7 +117,7 @@ test('public Agent-and-retail readiness accepts the enabled self-service payment
   assert.equal(result.x402, 'PUBLIC_ENABLED');
   assert.equal(result.getRequests, 7);
   assert.equal(result.mcpRequests, 4);
-  assert.deepEqual(result.x402Manifest, { resources: 1, baseResources: 1, paths: ['/v1/receipts/{receiptId}/bundle'] });
+  assert.deepEqual(result.x402Manifest, { resources: 1, baseResources: 1, paths: ['/v1/verified-action'] });
   assert.equal(result.writesPerformed, 0);
 });
 

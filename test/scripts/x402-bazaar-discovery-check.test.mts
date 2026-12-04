@@ -3,11 +3,7 @@ import assert from 'node:assert/strict';
 import { runX402BazaarDiscoveryCheck } from '../../scripts/x402-bazaar-discovery-check.mjs';
 
 const origin = 'https://priorseal.example';
-const routeTemplates = [
-  '/v1/receipts/:receiptId/bundle',
-  '/v1/evidence/receipts/:receiptId',
-  '/v1/evidence/receipts/:receiptId/check',
-];
+const routeTemplates = ['/v1/verified-action'];
 const environment = {
   PRIORSEAL_X402_RESOURCE_ORIGIN: origin,
   PRIORSEAL_X402_CDP_API_KEY_ID: 'organizations/example/apiKeys/key-1',
@@ -15,7 +11,7 @@ const environment = {
   PRIORSEAL_X402_CDP_API_KEY_SECRET: 'QGHLFeD2HU1ncQQlJuQhaQcI+FIWGbZeW/2mIZZydJ43ZqgzFpu4sfPhJQn56pMn3vC0uDrNsQXuOtcnz0WAwg==',
 };
 
-test('Bazaar discovery checker confirms every paid PriorSeal route in the CDP catalog without a payment attempt', async (t) => {
+test('Bazaar discovery checker confirms the single Verified Action product without a payment attempt', async (t) => {
   const originalFetch = globalThis.fetch;
   const requests: Array<{ url: URL; method: string; paymentSignature: string | null }> = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -56,68 +52,50 @@ test('Bazaar discovery checker confirms every paid PriorSeal route in the CDP ca
   });
 });
 
-test('Bazaar discovery checker rejects an absent route instead of reporting a partial catalog as listed', async (t) => {
+test('Bazaar discovery checker rejects a missing Verified Action listing', async (t) => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = new URL(input instanceof URL ? input : typeof input === 'string' ? input : input.url);
     if (url.toString() === `${origin}/v1/capabilities`) return Response.json(capabilities());
-    if (url.pathname === '/platform/v2/x402/discovery/search') return Response.json({ resources: [catalogEntry(routeTemplates[0])] });
+    if (url.pathname === '/platform/v2/x402/discovery/search') return Response.json({ resources: [] });
     throw new Error(`Unexpected request: ${url}`);
   }) as typeof fetch;
   t.after(() => { globalThis.fetch = originalFetch; });
 
-  await assert.rejects(runX402BazaarDiscoveryCheck(environment, () => {}), /v1\/evidence\/receipts\/:receiptId/);
+  await assert.rejects(runX402BazaarDiscoveryCheck(environment, () => {}), /exactly one PriorSeal resource/);
 });
 
 function capabilities() {
   return {
-    payments: { x402: { configured: true, routes: [{ method: 'GET', path: routeTemplates[0] }] } },
-    evidenceApi: {
-      commerce: {
-        x402: {
-          enabled: true,
-          staticExportPaths: ['/v1/receipts/{receiptId}/bundle', '/v1/evidence/receipts/{receiptId}'],
-          paymentPath: '/v1/evidence/receipts/{receiptId}/check',
-        },
-      },
-    },
+    payments: { x402: { configured: true, routes: [{ method: 'GET', path: '/v1/verified-action', operationParam: 'operation', pricesByOperation: { readiness: '$0.02', evidence: '$0.02', 'evidence-bundle': '$0.02', 'fresh-check': '$0.02', 'standard-action': '$0.12' } }] } },
   };
 }
 
-function catalogEntry(routeTemplate: string) {
-  const concretePath = routeTemplate.replace(':receiptId', 'psr_bazaar_example');
+function catalogEntry(resourcePath: string) {
   return {
     resource: {
-      url: `${origin}${concretePath}`,
-      description: 'A paid PriorSeal evidence resource',
+      url: `${origin}${resourcePath}`,
+      description: 'PriorSeal Verified Action',
       mimeType: 'application/json',
-      serviceName: 'PriorSeal Evidence API',
-      tags: ['agent-evidence', 'authorization', 'execution', 'verification', 'x402'],
+      serviceName: 'PriorSeal Verified Action',
+      tags: ['agent-safety', 'authorization', 'execution', 'verification', 'x402'],
       iconUrl: `${origin}/priorseal-mark.svg`,
     },
     extensions: {
       bazaar: {
         info: {
-          input: { type: 'http', method: 'GET', pathParams: { receiptId: 'psr_bazaar_example' } },
-          output: { type: 'json', format: outputFormat(routeTemplate), example: { schema: outputFormat(routeTemplate) } },
+          input: { type: 'http', method: 'GET', queryParams: { operation: 'standard-action' } },
+          output: { type: 'json', format: 'priorseal.verified-action.v1', example: { schema: 'priorseal.verified-action.v1' } },
         },
         schema: {
           $schema: 'https://json-schema.org/draft/2020-12/schema',
           type: 'object',
-          properties: {
-            input: { type: 'object', required: ['type', 'method', 'pathParams'] },
-            output: { type: 'object', required: ['type'] },
-          },
+          properties: { input: { type: 'object', required: ['type', 'method', 'queryParams'] }, output: { type: 'object', required: ['type'] } },
           required: ['input'],
         },
-        routeTemplate,
       },
     },
   };
 }
 
-function outputFormat(path: string) {
-  if (path.endsWith('/bundle')) return 'priorseal.verification-bundle.v1';
-  if (path.endsWith('/check')) return 'priorseal.fresh-evidence-check.v1';
-  return 'priorseal.evidence.v1';
-}
+function outputFormat(path: string) { return path === '/v1/verified-action' ? 'priorseal.verified-action.v1' : 'application/json'; }

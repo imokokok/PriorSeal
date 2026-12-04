@@ -25,7 +25,7 @@ import { createStaticAssetHandler } from './static-assets.mjs';
 import { buildVerificationBundle } from '../../domain/verification-bundle.mjs';
 import { buildEvidenceEnvelope } from '../../domain/evidence-api.mjs';
 import { buildFreshEvidenceCheck, signFreshEvidenceCheck } from '../../domain/fresh-evidence-check.mjs';
-import { buildIntegrationReadiness, INTEGRATION_READINESS_PATH, INTEGRATION_READINESS_SMOKE_PATH, signIntegrationReadiness, type IntegrationReadinessInspection } from '../../domain/integration-readiness.mjs';
+import { buildIntegrationReadiness, INTEGRATION_READINESS_PATH, INTEGRATION_READINESS_SMOKE_PATH, VERIFIED_ACTION_PATH, VERIFIED_ACTION_READINESS_PATH, signIntegrationReadiness, type IntegrationReadinessInspection } from '../../domain/integration-readiness.mjs';
 import { assertIssuableIntentInput } from '../../domain/intent.mjs';
 import { evaluateAuthorizationPolicy, evaluateNewIntentPolicyCompatibility } from '../../domain/intent-policy.mjs';
 import { assertEd25519KeyPair } from '../../domain/ed25519.mjs';
@@ -57,7 +57,6 @@ function requester(req: IncomingMessage, trustProxy: boolean) { return trustProx
 type X402EntrySource = 'direct' | 'docs' | 'bazaar' | 'mcp' | 'sdk' | 'unknown';
 const X402_ENTRY_SOURCES = new Set<X402EntrySource>(['direct', 'docs', 'bazaar', 'mcp', 'sdk', 'unknown']);
 const EXPERIENCE_EVENTS = new Set(['choose_path', 'flagship_workflow', 'new_verified_action', 'verification_completed']);
-const ZERO_EVM_ADDRESS = '0x0000000000000000000000000000000000000000';
 
 /**
  * Attribution is intentionally bounded and optional. It is never used for
@@ -72,10 +71,9 @@ function x402EntrySource(req: IncomingMessage): X402EntrySource {
 
 /** A bounded product stage for commercial-funnel aggregates; never an identity. */
 function x402JourneyStage(path: string, requestUrl: string | undefined) {
-  if (path === INTEGRATION_READINESS_SMOKE_PATH) return 'SMOKE_TEST';
-  if (path !== INTEGRATION_READINESS_PATH) return 'PAID_RESOURCE';
+  if (path !== VERIFIED_ACTION_PATH) return 'PAID_RESOURCE';
   try {
-    return new URL(requestUrl ?? path, 'http://priorseal.local').searchParams.get('subjectAddress')?.toLowerCase() === ZERO_EVM_ADDRESS ? 'SMOKE_TEST_MISROUTED' : 'TARGET_INSPECTED';
+    return new URL(requestUrl ?? path, 'http://priorseal.local').searchParams.get('operation') === 'readiness' ? 'TARGET_INSPECTED' : 'PAID_RESOURCE';
   } catch { return 'TARGET_INSPECTED'; }
 }
 
@@ -102,7 +100,7 @@ export function createHttpServer({ archiveCredentials = null, rpcChainIds, erc43
     const path = requestPath(req);
     const deadline = createRequestDeadline(req, requestTimeoutMs); const cleanup = () => deadline.cleanup();
     res.once('close', cleanup); res.once('finish', cleanup);
-    const paidRoute = matchPaidRoute(x402, req.method, path); const cors = corsHeaders(req.headers.origin, corsOrigins);
+    const paidRoute = matchPaidRoute(x402, req.method, path, req.url); const cors = corsHeaders(req.headers.origin, corsOrigins);
     let captureResponse = false;
     let capturedResponse: { status: number; body: unknown; headers: OutgoingHttpHeaders } | undefined;
     let meterReservation: AgentUsageReservation | undefined;
@@ -114,10 +112,6 @@ export function createHttpServer({ archiveCredentials = null, rpcChainIds, erc43
       if (captureResponse) { capturedResponse = { status, body, headers: responseHeaders }; return; }
       return sendJson(res, status, body, requestId, responseHeaders);
     };
-    if (req.method === 'GET' && path === INTEGRATION_READINESS_PATH && x402JourneyStage(path, req.url) === 'SMOKE_TEST_MISROUTED') {
-      logger?.info?.({ event: 'x402.activation_invalid_entry', route: INTEGRATION_READINESS_PATH, journeyStage: 'SMOKE_TEST_MISROUTED', entrySource: x402EntrySource(req) });
-      return respond(400, errorBody('INVALID_REQUEST', `Use ${INTEGRATION_READINESS_SMOKE_PATH} for payment compatibility, or provide a non-zero public EVM address for a real-target readiness report.`, requestId));
-    }
     const dispatch = async () => {
       if (path === '/mcp' && typeof req.headers.origin === 'string' && !mcpOriginAllowed(req.headers.origin, corsOrigins)) return respond(403, errorBody('ORIGIN_FORBIDDEN', 'MCP browser origin is not allowed', requestId));
       if (req.method === 'OPTIONS') return res.writeHead(204, cors).end();
@@ -265,13 +259,15 @@ export function createHttpServer({ archiveCredentials = null, rpcChainIds, erc43
         return respond(response.status, response.body, response.headers);
       }
       if (req.method === 'GET' && path === '/v1/capabilities') return respond(200, await readDeploymentCapabilities(), { 'cache-control': 'no-store' });
-      if (req.method === 'GET' && (path === INTEGRATION_READINESS_PATH || path === INTEGRATION_READINESS_SMOKE_PATH)) {
-        if (paidRoute?.path !== path) throw new PriorSealError('NOT_FOUND', 'Route not found');
+      if (req.method === 'GET' && path === VERIFIED_ACTION_PATH) {
+        const url = new URL(req.url ?? path, 'http://priorseal.local');
+        const operation = paidRoute?.operation;
+        if (!operation) throw new PriorSealError('INVALID_REQUEST', 'Select one supported Verified Action operation');
+        assertVerifiedActionQuery(url, operation);
+        if (operation === 'readiness') {
         if (!privateKeyPem || !publicKeyPem) throw new PriorSealError('ISSUER_NOT_CONFIGURED', 'Integration readiness requires a configured issuer key');
         if (!integrationReadinessInspector || !x402) throw new PriorSealError('RPC_UNAVAILABLE', 'Integration readiness inspection is not configured');
-        const input = path === INTEGRATION_READINESS_SMOKE_PATH
-          ? integrationReadinessSmokeInput(new URL(req.url ?? path, 'http://priorseal.local'))
-          : integrationReadinessInput(new URL(req.url ?? path, 'http://priorseal.local'));
+        const input = integrationReadinessInput(url);
         const inspected = await integrationReadinessInspector({ ...input, signal: deadline.signal });
         const registry = keyRegistryDocument(issuer, keyRegistry);
         const report = buildIntegrationReadiness({
@@ -281,9 +277,23 @@ export function createHttpServer({ archiveCredentials = null, rpcChainIds, erc43
           keyId,
           issuedAt: Math.floor(now() / 1000),
           keyRegistry: { schema: registry.schema, hash: hashJson(registry), url: new URL('/.well-known/priorseal-keys.json', x402.resourceOrigin).toString() },
-          payment: { protocol: 'x402', method: 'GET', path: path === INTEGRATION_READINESS_SMOKE_PATH ? INTEGRATION_READINESS_SMOKE_PATH : INTEGRATION_READINESS_PATH, price: paidRoute.price },
+          payment: { protocol: 'x402', method: 'GET', path: VERIFIED_ACTION_READINESS_PATH, price: paidRoute.price },
         });
         return respond(200, signIntegrationReadiness(report, privateKeyPem));
+        }
+        if (operation === 'evidence-bundle' || operation === 'evidence' || operation === 'fresh-check') {
+          const receiptId = verifiedActionReceiptId(url);
+          const receipt = await store.getReceipt(receiptId);
+          if (!receipt) throw new PriorSealError('RECEIPT_NOT_FOUND', 'Receipt not found');
+          if (operation === 'evidence-bundle') return respond(200, buildVerificationBundle({ receipt, keyRegistry: keyRegistryDocument(issuer, keyRegistry), assembledAt: Math.floor(now() / 1000) }));
+          if (operation === 'evidence') {
+            const bundle = buildVerificationBundle({ receipt, keyRegistry: keyRegistryDocument(issuer, keyRegistry), assembledAt: Math.floor(now() / 1000) });
+            return respond(200, buildEvidenceEnvelope(bundle));
+          }
+          if (!privateKeyPem || !publicKeyPem) throw new PriorSealError('ISSUER_NOT_CONFIGURED', 'Fresh evidence checks require a configured issuer key');
+          const checked = await createFreshEvidenceCheck({ receipt, keyRegistry, publicKeyPem, authorizationAudience, verifyContractSignature, observer, issuer, keyId, privateKeyPem, now: Math.floor(now() / 1000), signal: deadline.signal });
+          return respond(200, checked);
+        }
       }
       if (agentMeter && req.method === 'GET' && path === '/v1/agent-accounts/self/usage') {
         const limit = agentUsageLimit(new URL(req.url ?? '/', 'http://priorseal.local').searchParams.get('limit'));
@@ -318,7 +328,7 @@ export function createHttpServer({ archiveCredentials = null, rpcChainIds, erc43
         const purchase = await agentMeter.commerce.getX402CreditPackPurchase({ credential: typeof req.headers['x-priorseal-agent-key'] === 'string' ? req.headers['x-priorseal-agent-key'] : undefined, purchaseId: creditPurchaseMatch[1] });
         return respond(200, { purchase, requestId }, { 'cache-control': 'private, no-store' });
       }
-      const creditPack = req.method === 'GET' ? x402CreditPacks?.findByPath(path) : undefined;
+      const creditPack = req.method === 'GET' ? x402CreditPacks?.findByPath(req.url ?? path) : undefined;
       if (creditPack) {
         if (!agentMeter || !paymentContext || !paymentResourceUrl) throw new PriorSealError('NOT_FOUND', 'Credit-pack checkout is not configured');
         const paymentLedgerId = x402PaymentLedgerId(paymentContext, paymentResourceUrl);
@@ -411,23 +421,6 @@ export function createHttpServer({ archiveCredentials = null, rpcChainIds, erc43
       if (jobStatusMatch && observationWorker) { const status = await observationWorker.getStatus(decodeURIComponent(jobStatusMatch[1])); if (!status) throw new PriorSealError('NOT_FOUND', 'Observation job not found'); return respond(200, { ...status, requestId }); }
       const jobMatch = req.method === 'GET' && path.match(/^\/v1\/observation-jobs\/([^/]+)$/);
       if (jobMatch && observationWorker) { const job = await observationWorker.get(decodeURIComponent(jobMatch[1])); if (!job) throw new PriorSealError('NOT_FOUND', 'Observation job not found'); return respond(200, job); }
-      const bundleMatch = req.method === 'GET' && path.match(/^\/v1\/receipts\/([^/]+)\/bundle$/);
-      if (bundleMatch) { const receipt = await store.getReceipt(decodeURIComponent(bundleMatch[1])); if (!receipt) throw new PriorSealError('RECEIPT_NOT_FOUND', 'Receipt not found'); return respond(200, buildVerificationBundle({ receipt, keyRegistry: keyRegistryDocument(issuer, keyRegistry), assembledAt: Math.floor(now() / 1000) })); }
-      const freshCheckMatch = req.method === 'GET' && path.match(/^\/v1\/evidence\/receipts\/([^/]+)\/check$/);
-      if (freshCheckMatch) {
-        if (!privateKeyPem || !publicKeyPem) throw new PriorSealError('ISSUER_NOT_CONFIGURED', 'Fresh evidence checks require a configured issuer key');
-        const receipt = await store.getReceipt(decodeURIComponent(freshCheckMatch[1]));
-        if (!receipt) throw new PriorSealError('RECEIPT_NOT_FOUND', 'Receipt not found');
-        const checked = await createFreshEvidenceCheck({ receipt, keyRegistry, publicKeyPem, authorizationAudience, verifyContractSignature, observer, issuer, keyId, privateKeyPem, now: Math.floor(now() / 1000), signal: deadline.signal });
-        return respond(200, checked);
-      }
-      const evidenceMatch = req.method === 'GET' && path.match(/^\/v1\/evidence\/receipts\/([^/]+)$/);
-      if (evidenceMatch) {
-        const receipt = await store.getReceipt(decodeURIComponent(evidenceMatch[1]));
-        if (!receipt) throw new PriorSealError('RECEIPT_NOT_FOUND', 'Receipt not found');
-        const bundle = buildVerificationBundle({ receipt, keyRegistry: keyRegistryDocument(issuer, keyRegistry), assembledAt: Math.floor(now() / 1000) });
-        return respond(200, buildEvidenceEnvelope(bundle));
-      }
       const match = req.method === 'GET' && path.match(/^\/v1\/receipts\/([^/]+)$/);
       if (match) { const receipt = await store.getReceipt(decodeURIComponent(match[1])); if (!receipt) throw new PriorSealError('RECEIPT_NOT_FOUND', 'Receipt not found'); return respond(200, receipt); }
       if (req.method === 'POST' && path === '/v1/receipts/verify') {
@@ -445,7 +438,7 @@ export function createHttpServer({ archiveCredentials = null, rpcChainIds, erc43
       if (req.method === 'GET' && path === '/.well-known/priorseal-keys.json') return respond(200, { ...keyRegistryDocument(issuer, keyRegistry), requestId }, { 'cache-control': 'public, max-age=300' });
       if (req.method === 'GET' && path === '/.well-known/agent8004.json') return respond(200, AGENT8004_REGISTRATION, { 'cache-control': 'public, max-age=300' });
       if (req.method === 'GET' && path === '/.well-known/priorseal-agent.json') {
-        return respond(200, agentIntegrationManifest({ version }), { 'cache-control': 'public, max-age=300' });
+        return respond(200, agentIntegrationManifest({ version, x402 }), { 'cache-control': 'public, max-age=300' });
       }
       if ((req.method === 'GET' && (path === '/.well-known/x402.json' || path === '/.well-known/x402'))) {
         if (!x402 || !x402Payments) throw new PriorSealError('NOT_FOUND', 'Route not found');
@@ -490,10 +483,14 @@ export function createHttpServer({ archiveCredentials = null, rpcChainIds, erc43
       }
     };
     try {
+      if (['GET', 'HEAD'].includes(req.method ?? '') && isRetiredX402Resource(path)) {
+        respond(410, { schema: 'priorseal.error.v1', code: 'X402_RESOURCE_RETIRED', message: 'This x402 resource has been retired. Use the single PriorSeal Verified Action resource and select its operation.', replacement: VERIFIED_ACTION_PATH, requestId }, { link: `<${VERIFIED_ACTION_PATH}>; rel="successor-version"`, 'cache-control': 'no-store' });
+        return;
+      }
       // A Credit-pack checkout is x402-funded capacity acquisition, never a
       // metered API call itself. Exclude it even if an operator accidentally
       // includes the checkout path in the Agent Meter route list.
-      if (agentMeter && path !== '/mcp' && !x402CreditPacks?.findByPath(path)) {
+      if (agentMeter && path !== '/mcp' && path !== VERIFIED_ACTION_PATH && !x402CreditPacks?.findByPath(req.url ?? path)) {
         try {
           const credential = typeof req.headers['x-priorseal-agent-key'] === 'string' ? req.headers['x-priorseal-agent-key'] : undefined;
           const requestKey = typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'] : undefined;
@@ -611,7 +608,7 @@ export function createHttpServer({ archiveCredentials = null, rpcChainIds, erc43
           }
           let paymentBoundBody = completedResponse.body;
           logger?.info?.({ event: 'x402.settlement_succeeded', route: paidRoute.path, price: paidRoute.price, network: paymentContext.requirement.network, attempts: settlement.attempts, entrySource, journeyStage });
-          const creditPack = x402CreditPacks?.findByPath(path);
+          const creditPack = x402CreditPacks?.findByPath(req.url ?? path);
           if (creditPack) {
             let pendingPurchaseId: string | undefined;
             try {
@@ -774,16 +771,18 @@ async function createFreshEvidenceCheck({ receipt: receiptValue, keyRegistry, pu
 }
 
 function paidEvidenceHandoff({ receiptId, kind, x402, publicPaidCommerceEnabled }: { receiptId: string; kind: 'bundle' | 'envelope' | 'fresh-check'; x402?: X402Config; publicPaidCommerceEnabled: boolean }) {
-  const encodedReceiptId = encodeURIComponent(receiptId);
-  const suffix = kind === 'bundle' ? '/bundle' : kind === 'envelope' ? '' : '/check';
-  const path = kind === 'bundle' ? `/v1/receipts/${encodedReceiptId}/bundle` : `/v1/evidence/receipts/${encodedReceiptId}${suffix}`;
+  const operation = kind === 'bundle' ? 'evidence-bundle' : kind === 'envelope' ? 'evidence' : 'fresh-check';
+  const url = new URL(VERIFIED_ACTION_PATH, x402?.resourceOrigin ?? 'https://priorseal.xyz');
+  url.searchParams.set('operation', operation);
+  url.searchParams.set('receiptId', receiptId);
   const enabled = Boolean(x402 && publicPaidCommerceEnabled);
   return {
     schema: 'priorseal.paid-resource-handoff.v1',
     status: enabled ? 'PAYMENT_REQUIRED' : 'PAYMENT_NOT_CONFIGURED',
-    product: kind === 'fresh-check' ? 'fresh_evidence_check' : kind === 'bundle' ? 'verification_bundle_export' : 'evidence_envelope_export',
+    product: 'verified_action',
+    operation,
     receiptId,
-    payment: enabled ? { protocol: 'x402', method: 'GET', url: new URL(path, x402!.resourceOrigin).toString(), discovery: new URL('/v1/capabilities', x402!.resourceOrigin).toString() } : { protocol: 'x402', availability: 'not_configured', discovery: '/v1/capabilities' },
+    payment: enabled ? { protocol: 'x402', method: 'GET', url: url.toString(), expectedPrice: matchX402Route(x402, 'GET', url.pathname, `${url.pathname}${url.search}`)?.price ?? null, discovery: new URL('/v1/capabilities', x402!.resourceOrigin).toString() } : { protocol: 'x402', availability: 'not_configured', discovery: '/v1/capabilities' },
     boundary: 'This free MCP result is a purchase handoff. It does not include the paid evidence resource or give payment authority over a subject-chain action.',
   };
 }
@@ -819,19 +818,32 @@ function paymentEvidenceId(body: unknown) {
   return typeof value === 'string' && /^psp_[0-9a-f]{32}$/.test(value) ? value : undefined;
 }
 
-/** The Evidence API is a paid presentation of the same portable bundle, never a free bundle-export bypass. */
-function matchPaidRoute(config: X402Config | undefined, method: string | undefined, path: string) {
-  const direct = matchX402Route(config, method, path);
-  if (direct) return direct;
-  const freshCheck = ['GET', 'HEAD'].includes(method?.toUpperCase() ?? '') ? path.match(/^\/v1\/evidence\/receipts\/([^/]+)\/check$/) : null;
-  if (freshCheck) {
-    const bundleRoute = matchX402Route(config, method, `/v1/receipts/${freshCheck[1]}/bundle`);
-    return bundleRoute ? { ...bundleRoute, path: '/v1/evidence/receipts/:receiptId/check', description: 'Perform a newly signed, read-only chain re-observation of an authorization-bound receipt' } : undefined;
+function matchPaidRoute(config: X402Config | undefined, method: string | undefined, path: string, requestUrl?: string) {
+  return matchX402Route(config, method, path, requestUrl);
+}
+
+function isRetiredX402Resource(path: string) {
+  return path === INTEGRATION_READINESS_PATH
+    || path === INTEGRATION_READINESS_SMOKE_PATH
+    || /^\/v1\/receipts\/[^/]+\/bundle$/.test(path)
+    || /^\/v1\/evidence\/receipts\/[^/]+(?:\/check)?$/.test(path)
+    || /^\/v1\/agent-credit-packs\/[^/]+\/checkout$/.test(path);
+}
+
+function assertVerifiedActionQuery(url: URL, operation: string) {
+  const expected = operation === 'readiness' ? ['operation', 'chainId', 'subjectAddress']
+    : operation === 'standard-action' ? ['operation'] : ['operation', 'receiptId'];
+  const keys = [...url.searchParams.keys()];
+  if (keys.some(key => !expected.includes(key)) || expected.some(key => url.searchParams.getAll(key).length > 1) || url.searchParams.get('operation') !== operation) {
+    throw new PriorSealError('INVALID_REQUEST', 'Verified Action query parameters do not match the selected operation');
   }
-  const evidence = ['GET', 'HEAD'].includes(method?.toUpperCase() ?? '') ? path.match(/^\/v1\/evidence\/receipts\/([^/]+)$/) : null;
-  if (!evidence) return undefined;
-  const bundleRoute = matchX402Route(config, method, `/v1/receipts/${evidence[1]}/bundle`);
-  return bundleRoute ? { ...bundleRoute, path: '/v1/evidence/receipts/:receiptId', description: 'Export a chain-neutral Evidence API envelope with a portable verification bundle' } : undefined;
+  if (expected.includes('receiptId')) verifiedActionReceiptId(url);
+}
+
+function verifiedActionReceiptId(url: URL) {
+  const value = url.searchParams.get('receiptId');
+  if (!value || value.length > 128 || !/^[A-Za-z0-9_-]+$/.test(value)) throw new PriorSealError('INVALID_REQUEST', 'A valid receiptId is required for this Verified Action operation');
+  return value;
 }
 
 /**
@@ -843,15 +855,15 @@ function matchPaidRoute(config: X402Config | undefined, method: string | undefin
 export const AGENT8004_REGISTRATION = Object.freeze({
   type: 'https://eips.ethereum.org/EIPS/eip-8004#registration-v1',
   name: 'PriorSeal',
-  description: 'Verifiable evidence space for AI agent work: signed authorizations and observed executions are bound into portable receipts with RFC-3161 timestamps, witness quorum, and optional on-chain anchoring, independently verifiable by third parties. Reproducible decision-input evidence samples (HyperEVM and BNB Smart Chain) are published in the sibling Insight repository (github.com/imokokok/Insight) under docs/evidence/. Pay-per-call x402 v2 receipt-bundle export in USDC.',
+  description: 'Verified Action links a principal\'s explicit bounded authorization to observed execution and a portable receipt for independent review. Pay-per-operation x402 v2 service access uses USDC; payment never authorizes or broadcasts a subject-chain transaction.',
   services: [
     { name: 'OpenAPI', endpoint: 'https://priorseal.xyz/openapi/v1.json', version: '2.0.0' },
   ],
   x402Support: true,
   x402: {
-    paymentEndpoint: 'https://priorseal.xyz/v1/receipts/{receiptId}/bundle',
+    paymentEndpoint: 'https://priorseal.xyz/v1/verified-action?operation={operation}',
     manifest: 'https://priorseal.xyz/openapi/v1.json',
-    pricePerRequest: '0.02',
+    pricing: { readiness: '0.02', evidence: '0.02', 'evidence-bundle': '0.02', 'fresh-check': '0.02', 'standard-action': '0.12' },
     acceptedTokens: ['USDC'],
     networks: ['eip155:1', 'eip155:8453', 'eip155:56', 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp'],
     payTo: '0x5FBbbCbF2Ade44F5c604E5E55f11945E1ADdD231',
@@ -863,14 +875,15 @@ export const AGENT8004_REGISTRATION = Object.freeze({
 function keyRegistryDocument(issuer: string, keyRegistry: ReturnType<typeof createKeyRegistry>) { return { schema: 'priorseal.keys.v1', issuer, keys: keyRegistry.list(), verifierVersion: '3.0.0', schemaVersions: ['priorseal.intent.v1', 'priorseal.intent.v2', 'priorseal.execution-profile.exact-call.v1', 'priorseal.execution-profile.erc4337-user-operation.v1', 'priorseal.execution-profile.solana-transaction.v2', 'priorseal.context-commitment.v1', 'priorseal.authorization.v1', 'priorseal.authorization.v2', 'priorseal.rfc3161-evidence.v1', 'priorseal.execution-receipt.v1', 'priorseal.execution-receipt.v2', 'priorseal.execution-receipt.v3', 'priorseal.temporal-evidence.v1', 'priorseal.compliance-assessment.v1', 'priorseal.x402-payment-evidence.v1', 'priorseal.verification-bundle.v1', 'priorseal.evidence.v1', 'priorseal.evidence-profile.v1', 'priorseal.fresh-evidence-check.v1', 'priorseal.integration-readiness.v1'] }; }
 
 /** Public, non-secret guidance for an agent host before it attempts a protected integration. */
-export function agentIntegrationManifest({ version }: { version: string }) {
+export function agentIntegrationManifest({ version, x402 }: { version: string; x402?: X402Config }) {
+  const verifiedActionRoute = x402?.routes.find(route => route.path === VERIFIED_ACTION_PATH);
   return {
     schema: 'priorseal.agent-integration.v1',
     service: 'PriorSeal',
     version,
-    discovery: { capabilities: '/v1/capabilities', openapi: '/openapi/v1.json', mcp: '/mcp', issuerKeys: '/.well-known/priorseal-keys.json', evidence: '/v1/evidence/receipts/{receiptId}', freshEvidenceCheck: '/v1/evidence/receipts/{receiptId}/check', integrationReadinessSmoke: '/v1/integration-readiness/smoke?chainId={chainId}', integrationReadiness: '/v1/integration-readiness?chainId={chainId}&subjectAddress={address}' },
-    commerce: { x402: { discovery: '/v1/capabilities', paidResources: ['verification_bundle_export', 'evidence_envelope_export', 'fresh_evidence_check', 'integration_readiness_report', 'agent_credit_pack_checkout'], mcpBehavior: 'FREE_DISCOVERY_AND_PURCHASE_HANDOFF_ONLY', creditPacks: 'A fixed x402 credit pack tops up an existing authenticated Agent account only after settlement. It is never subject-transaction authority.' } },
-    workflowGuidance: { integrationReadiness: 'Use /v1/integration-readiness/smoke only to verify payment and signed delivery. For product evaluation, call /v1/integration-readiness with a non-zero public EOA or contract actually intended for integration, then follow its signed activation.nextActions.' },
+    discovery: { capabilities: '/v1/capabilities', openapi: '/openapi/v1.json', mcp: '/mcp', issuerKeys: '/.well-known/priorseal-keys.json', verifiedAction: VERIFIED_ACTION_PATH },
+    commerce: { x402: { discovery: '/v1/capabilities', product: 'verified_action', paidResources: [VERIFIED_ACTION_PATH], operationParam: 'operation', operations: verifiedActionRoute?.pricesByOperation ?? {}, mcpBehavior: 'FREE_DISCOVERY_AND_PURCHASE_HANDOFF_ONLY', standardAction: 'Funds service Credits for an existing authenticated Agent account after settlement; it does not authorize or execute a subject-chain transaction.' } },
+    workflowGuidance: { integrationReadiness: `Call ${VERIFIED_ACTION_READINESS_PATH}&chainId={chainId}&subjectAddress={address} for a signed assessment of the public EOA or contract actually intended for integration, then follow its signed activation.nextActions.` },
     safety: {
       executionMode: 'PROPOSAL_AND_PRINCIPAL_CONFIRMATION',
       principalSignature: 'REQUIRED_FOR_EVERY_EXACT_ACTION',
@@ -946,7 +959,7 @@ const INTEGRATION_READINESS_OPENAPI = {
   },
 };
 
-const OPENAPI = { openapi: '3.1.0', info: { title: 'PriorSeal API', version: '2.0.0', description: 'Explicit, pre-execution authorization linked to observed EVM or Solana execution through independently verifiable receipts.' }, paths: { '/v1/capabilities': { get: { summary: 'Deployment configuration and workflow capabilities' } }, '/v1/integration-readiness': { get: { summary: 'Issue a signed, read-only EVM integration-readiness report (x402 when enabled)' } }, '/v1/agent-credit-packs/{packId}/checkout': { get: { summary: 'Purchase a fixed Agent Credits pack with x402 for an existing authenticated Agent account' } }, '/v1/agent-credit-packs/purchases/{purchaseId}': { get: { summary: 'Read the authenticated account’s x402 Credit-pack delivery status' } }, '/v1/archive': { get: { summary: 'List private uploaded evidence with a project bearer credential' }, post: { summary: 'Archive immutable evidence with a writer credential' } }, '/v1/archive/export': { get: { summary: 'Export a private snapshot page including raw artifacts' } }, '/v1/archive/{entryId}': { get: { summary: 'Read private project evidence' } }, '/v1/intents': { post: { summary: 'Create a legacy unsigned intent draft', deprecated: true, responses: { '201': { description: 'Created' } } } }, '/v1/authorizations/prepare': { post: { summary: 'Canonicalize an authorization and return EIP-712 typed data or a Solana message' } }, '/v1/authorizations': { post: { summary: 'Verify and accept a signed authorization' } }, '/v1/authorizations/{authorizationId}': { get: { summary: 'Read authorization state' } }, '/v1/authorizations/{authorizationId}/transparency': { get: { summary: 'Read signed transparency evidence and any verified external anchor' } }, '/v1/executions/observe': { post: { summary: 'Observe EVM or Solana execution against an authorization; metered success includes its first portable evidence bundle' } }, '/v1/observation-jobs/{jobId}': { get: { summary: 'Read automatic finality observation job' } }, '/v1/observation-jobs/{jobId}/status': { get: { summary: 'Read lightweight observation job status for polling' } }, '/v1/receipts/{receiptId}': { get: { summary: 'Read receipt' } }, '/v1/receipts/{receiptId}/bundle': { get: { summary: 'Export portable receipt evidence and key-discovery metadata (x402 when enabled)' } }, '/v1/evidence/receipts/{receiptId}': { get: { summary: 'Read a chain-neutral evidence envelope with the portable verification bundle (x402 when enabled)' } }, '/v1/evidence/receipts/{receiptId}/check': { get: { summary: 'Re-observe an authorization-bound transaction and return a newly signed fresh evidence check (x402 when enabled)' } }, '/v1/receipts/verify': { post: { summary: 'Convenience verification, not authority' } }, '/.well-known/priorseal-keys.json': { get: { summary: 'Read the issuer public-key registry' } }, '/.well-known/agent8004.json': { get: { summary: 'Read the ERC-8004 agent registration record' } }, '/.well-known/priorseal-agent.json': { get: { summary: 'Read safe Agent integration discovery' } }, '/v1/version': { get: { summary: 'Read service and protocol versions' } }, '/health/live': { get: { summary: 'Liveness' } }, '/health/ready': { get: { summary: 'Readiness' } } } };
+const OPENAPI = { openapi: '3.1.0', info: { title: 'PriorSeal API', version: '2.0.0', description: 'Explicit, pre-execution authorization linked to observed EVM or Solana execution through independently verifiable receipts.' }, paths: { '/v1/capabilities': { get: { summary: 'Deployment configuration and workflow capabilities' } }, '/v1/verified-action': { get: { summary: 'Single dynamically priced PriorSeal Verified Action resource; payment buys service capacity, not transaction authority', parameters: [{ name: 'operation', in: 'query', required: true, schema: { type: 'string', enum: ['readiness', 'evidence', 'evidence-bundle', 'fresh-check', 'standard-action'] } }, { name: 'chainId', in: 'query', required: false, schema: { type: 'integer', minimum: 1 } }, { name: 'subjectAddress', in: 'query', required: false, schema: { type: 'string', pattern: '^0x[0-9a-fA-F]{40}$' } }, { name: 'receiptId', in: 'query', required: false, schema: { type: 'string', minLength: 1, maxLength: 128 } }], responses: { '200': { description: 'Operation-specific Verified Action output. Readiness returns a signed report; evidence operations return portable evidence; standard-action returns an authenticated Credit purchase.' }, '400': { description: 'Unsupported operation or invalid operation inputs.' }, '402': { description: 'Payment Required. The PAYMENT-REQUIRED header carries the live x402 v2 quote.' } }, 'x-operation-responses': { readiness: INTEGRATION_READINESS_OPENAPI.responses['200'] } } }, '/v1/integration-readiness': { get: { summary: 'Retired x402 resource. Returns HTTP 410; use /v1/verified-action?operation=readiness.', deprecated: true, responses: { '410': { description: 'Retired. Use the Verified Action resource.' } } } }, '/v1/agent-credit-packs/{packId}/checkout': { get: { summary: 'Retired x402 resource. Returns HTTP 410; use /v1/verified-action?operation=standard-action.', deprecated: true, responses: { '410': { description: 'Retired. Use the Verified Action resource.' } } } }, '/v1/agent-credit-packs/purchases/{purchaseId}': { get: { summary: 'Read the authenticated account’s x402 Credit-pack delivery status' } }, '/v1/archive': { get: { summary: 'List private uploaded evidence with a project bearer credential' }, post: { summary: 'Archive immutable evidence with a writer credential' } }, '/v1/archive/export': { get: { summary: 'Export a private snapshot page including raw artifacts' } }, '/v1/archive/{entryId}': { get: { summary: 'Read private project evidence' } }, '/v1/intents': { post: { summary: 'Create a legacy unsigned intent draft', deprecated: true, responses: { '201': { description: 'Created' } } } }, '/v1/authorizations/prepare': { post: { summary: 'Canonicalize an authorization and return EIP-712 typed data or a Solana message' } }, '/v1/authorizations': { post: { summary: 'Verify and accept a signed authorization' } }, '/v1/authorizations/{authorizationId}': { get: { summary: 'Read authorization state' } }, '/v1/authorizations/{authorizationId}/transparency': { get: { summary: 'Read signed transparency evidence and any verified external anchor' } }, '/v1/executions/observe': { post: { summary: 'Observe EVM or Solana execution against an authorization; metered success includes its first portable evidence bundle' } }, '/v1/observation-jobs/{jobId}': { get: { summary: 'Read automatic finality observation job' } }, '/v1/observation-jobs/{jobId}/status': { get: { summary: 'Read lightweight observation job status for polling' } }, '/v1/receipts/{receiptId}': { get: { summary: 'Read receipt' } }, '/v1/receipts/{receiptId}/bundle': { get: { summary: 'Retired x402 resource. Returns HTTP 410; use /v1/verified-action?operation=evidence-bundle&receiptId={receiptId}.', deprecated: true, responses: { '410': { description: 'Retired. Use the Verified Action resource.' } } } }, '/v1/evidence/receipts/{receiptId}': { get: { summary: 'Retired x402 resource. Returns HTTP 410; use /v1/verified-action?operation=evidence&receiptId={receiptId}.', deprecated: true, responses: { '410': { description: 'Retired. Use the Verified Action resource.' } } } }, '/v1/evidence/receipts/{receiptId}/check': { get: { summary: 'Retired x402 resource. Returns HTTP 410; use /v1/verified-action?operation=fresh-check&receiptId={receiptId}.', deprecated: true, responses: { '410': { description: 'Retired. Use the Verified Action resource.' } } } }, '/v1/receipts/verify': { post: { summary: 'Convenience verification, not authority' } }, '/.well-known/priorseal-keys.json': { get: { summary: 'Read the issuer public-key registry' } }, '/.well-known/agent8004.json': { get: { summary: 'Read the ERC-8004 agent registration record' } }, '/.well-known/priorseal-agent.json': { get: { summary: 'Read safe Agent integration discovery' } }, '/v1/version': { get: { summary: 'Read service and protocol versions' } }, '/health/live': { get: { summary: 'Liveness' } }, '/health/ready': { get: { summary: 'Readiness' } } } };
 
 export function openApiSpec() {
   return {
@@ -954,8 +967,8 @@ export function openApiSpec() {
     paths: {
       ...OPENAPI.paths,
       '/v1/market-context/verify': { post: { summary: 'Verify a fresh signed Insight DEX quote as read-only market context' } },
-      '/v1/integration-readiness/smoke': { get: { summary: 'Verify x402 payment and signed delivery compatibility without inspecting an Agent target' } },
-      '/v1/integration-readiness': { get: INTEGRATION_READINESS_OPENAPI },
+      '/v1/integration-readiness/smoke': { get: { summary: 'Retired x402 resource. Returns HTTP 410; use /v1/verified-action?operation=readiness.', deprecated: true, responses: { '410': { description: 'Retired. Use the Verified Action resource.' } } } },
+      '/v1/integration-readiness': { get: { summary: 'Retired x402 resource. Returns HTTP 410; use /v1/verified-action?operation=readiness.', deprecated: true, responses: { '410': { description: 'Retired. Use the Verified Action resource.' } } } },
     },
   };
 }
@@ -986,15 +999,6 @@ function integrationReadinessInput(url: URL) {
   const subjectAddressRaw = url.searchParams.get('subjectAddress') ?? '';
   try { return { chainId, subjectAddress: getAddress(subjectAddressRaw).toLowerCase() }; }
   catch { throw new PriorSealError('INVALID_REQUEST', 'Integration readiness subjectAddress must be a valid EVM address'); }
-}
-
-function integrationReadinessSmokeInput(url: URL) {
-  const entries = [...url.searchParams.entries()];
-  if (!entries.length) return { chainId: 8453, subjectAddress: ZERO_EVM_ADDRESS };
-  if (entries.length !== 1 || entries[0][0] !== 'chainId' || !/^[1-9][0-9]{0,9}$/.test(entries[0][1])) throw new PriorSealError('INVALID_REQUEST', 'Integration readiness smoke test accepts only one positive chainId query parameter');
-  const chainId = Number(entries[0][1]);
-  if (!Number.isSafeInteger(chainId)) throw new PriorSealError('INVALID_REQUEST', 'Integration readiness smoke-test chainId must be a safe integer');
-  return { chainId, subjectAddress: ZERO_EVM_ADDRESS };
 }
 
 function controlledExecutionWorkflow() {

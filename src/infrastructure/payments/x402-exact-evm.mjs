@@ -34,8 +34,8 @@ const PAYMENT_HEADER_LIMIT = 64 * 1024;
 const MAX_TIMEOUT_MS = 2147483647;
 const RESERVED_FACILITATOR_HEADERS = /* @__PURE__ */ new Set(["content-type", "content-length", "host", "connection", "transfer-encoding", "payment-signature", "payment-required", "payment-response"]);
 const BAZAAR_SERVICE = Object.freeze({
-  serviceName: "PriorSeal Evidence API",
-  tags: ["agent-evidence", "authorization", "execution", "verification", "x402"],
+  serviceName: "PriorSeal Verified Action",
+  tags: ["agent-safety", "authorization", "execution", "verification", "x402"],
   iconUrl: "/priorseal-mark.svg"
 });
 const X402_TRUST_EXTENSION = Object.freeze({
@@ -122,10 +122,33 @@ function parseHypercoreMerchantConfig(raw, timeoutMs, fetcher) {
     ...fetcher ? { fetcher } : {}
   });
 }
-function matchX402Route(config, method, path) {
+function matchX402Route(config, method, path, requestUrl) {
   const upperMethod = method?.toUpperCase();
   if (!config || upperMethod !== "GET" && upperMethod !== "HEAD") return void 0;
-  return config.routes.find((route) => route.regex.test(path));
+  const route = config.routes.find((candidate) => candidate.regex.test(path));
+  if (!route?.pricesByOperation || !route.operationParam || !route.discoveryOperation) return route;
+  let operation = route.discoveryOperation;
+  if (requestUrl !== void 0) {
+    let url;
+    try {
+      url = new URL(requestUrl, "http://priorseal.local");
+    } catch {
+      return void 0;
+    }
+    const values = url.searchParams.getAll(route.operationParam);
+    if (values.length === 0 && upperMethod === "HEAD") operation = route.discoveryOperation;
+    else if (values.length === 1) operation = values[0];
+    else return void 0;
+  }
+  const price = route.pricesByOperation[operation];
+  if (!price) return void 0;
+  const query = route.bazaar?.input;
+  return {
+    ...route,
+    operation,
+    price,
+    ...query ? { bazaar: { ...route.bazaar, input: { ...query, queryParams: { ...query.queryParams, [route.operationParam]: operation } } } } : {}
+  };
 }
 async function discoverX402AvailableNetworks(config, signal) {
   const supported = await getSupportedNetworks(config, signal);
@@ -315,7 +338,7 @@ function parseRoutes(value) {
   if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > 64) throw new TypeError("PRIORSEAL_X402_ROUTES_JSON must be an array with 1 to 64 GET routes");
   const seen = /* @__PURE__ */ new Set();
   return parsed.map((entry, index) => {
-    if (!isRecord(entry) || !sameKeys(entry, ["method", "path", "description", "price"], ["bazaar"])) throw new TypeError(`x402 route ${index} must contain method, path, description, price, and optional bazaar metadata only`);
+    if (!isRecord(entry) || !sameKeys(entry, ["method", "path", "description"], ["price", "pricesByOperation", "operationParam", "discoveryOperation", "bazaar"])) throw new TypeError(`x402 route ${index} has unknown or missing fields`);
     if (entry.method !== "GET") throw new TypeError(`x402 route ${index} must use GET so a failed settlement cannot follow a write operation`);
     if (typeof entry.path !== "string" || !entry.path.startsWith("/v1/") || entry.path.includes("?") || entry.path.includes("#") || entry.path.includes("\\") || entry.path.includes("//")) throw new TypeError(`x402 route ${index} must be a clean /v1/ path pattern`);
     const path = entry.path.replace(/\/$/, "");
@@ -324,10 +347,35 @@ function parseRoutes(value) {
     seen.add(key);
     if (path.split("/").some((segment) => segment === "." || segment === ".." || segment.startsWith(":") && !/^:[A-Za-z][A-Za-z0-9_]*$/.test(segment))) throw new TypeError(`x402 route ${index} contains an invalid path segment`);
     if (typeof entry.description !== "string" || !entry.description.trim() || entry.description.length > 300) throw new TypeError(`x402 route ${index} must have a description of at most 300 characters`);
-    if (typeof entry.price !== "string") throw new TypeError(`x402 route ${index} must have a USD price string`);
-    priceToAtomicUnits(entry.price);
+    const dynamicFields = ["pricesByOperation", "operationParam", "discoveryOperation"].filter((field) => Object.hasOwn(entry, field));
+    const dynamic = dynamicFields.length > 0;
+    if (dynamic) {
+      if (dynamicFields.length !== 3 || Object.hasOwn(entry, "price") || path.includes(":") || typeof entry.operationParam !== "string" || !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(entry.operationParam) || typeof entry.discoveryOperation !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(entry.discoveryOperation) || !isRecord(entry.pricesByOperation)) throw new TypeError(`x402 route ${index} dynamic pricing metadata is invalid`);
+      const operationPrices = entry.pricesByOperation;
+      const operations = Object.keys(operationPrices);
+      if (operations.length < 1 || operations.length > 16 || operations.some((operation) => !/^[a-z][a-z0-9-]{0,63}$/.test(operation) || typeof operationPrices[operation] !== "string")) throw new TypeError(`x402 route ${index} operation prices are invalid`);
+      for (const price of Object.values(operationPrices)) priceToAtomicUnits(price);
+      if (!operations.includes(entry.discoveryOperation)) throw new TypeError(`x402 route ${index} discovery operation is not priced`);
+    } else {
+      if (typeof entry.price !== "string") throw new TypeError(`x402 route ${index} must have a USD price string`);
+      priceToAtomicUnits(entry.price);
+    }
     const regex = new RegExp(`^${path.split("/").map((segment) => segment.startsWith(":") ? "[^/]+" : escapeRegex(segment)).join("/")}/?$`);
     const bazaar = entry.bazaar === void 0 ? void 0 : parseBazaarDiscovery(entry.bazaar, index);
+    if (dynamic) {
+      const input = bazaar?.input;
+      const operationSchema = input?.querySchema.properties[entry.operationParam];
+      if (!input || input.queryParams[entry.operationParam] !== entry.discoveryOperation || !operationSchema || !operationSchema.pattern) throw new TypeError(`x402 route ${index} Bazaar query metadata must declare its dynamic operation`);
+      let operationPattern;
+      try {
+        operationPattern = new RegExp(operationSchema.pattern);
+      } catch {
+        throw new TypeError(`x402 route ${index} operation pattern is invalid`);
+      }
+      if (Object.keys(entry.pricesByOperation).some((operation) => !operationPattern.test(operation))) throw new TypeError(`x402 route ${index} Bazaar operation schema does not cover every priced operation`);
+      const pricesByOperation = Object.fromEntries(Object.entries(entry.pricesByOperation));
+      return { method: "GET", path, description: entry.description.trim(), price: pricesByOperation[entry.discoveryOperation], pricesByOperation, operationParam: entry.operationParam, discoveryOperation: entry.discoveryOperation, ...bazaar ? { bazaar } : {}, regex };
+    }
     return { method: "GET", path, description: entry.description.trim(), price: entry.price, ...bazaar ? { bazaar } : {}, regex };
   });
 }
@@ -451,42 +499,13 @@ function bazaarSchema(pathParamNames, querySchema) {
   };
 }
 function bazaarOutput(path) {
-  if (path.endsWith("/bundle")) {
+  if (path === "/v1/verified-action") {
     return {
       type: "json",
-      format: "priorseal.verification-bundle.v1",
-      example: {
-        schema: "priorseal.verification-bundle.v1",
-        receipt: { receiptId: "psr_example", executionStatus: "COMPLETED" },
-        keyRegistry: { schema: "priorseal.keys.v1", keys: [] },
-        bundleHash: "0".repeat(64)
-      }
+      format: "priorseal.verified-action.v1",
+      example: { schema: "priorseal.verified-action.v1", operation: "evidence", serviceCapacityOnly: true }
     };
   }
-  if (path.endsWith("/check")) {
-    return {
-      type: "json",
-      format: "priorseal.fresh-evidence-check.v1",
-      example: {
-        schema: "priorseal.fresh-evidence-check.v1",
-        checkId: "psc_example",
-        receiptVerification: { valid: true, code: "OK" },
-        current: { status: "CONFIRMED", finalityState: "FINALIZED" },
-        issuer: "priorseal.xyz",
-        algorithm: "Ed25519"
-      }
-    };
-  }
-  if (path.startsWith("/v1/evidence/receipts/")) return {
-    type: "json",
-    format: "priorseal.evidence.v1",
-    example: {
-      schema: "priorseal.evidence.v1",
-      evidenceId: "pse_example",
-      subject: { receiptId: "psr_example" },
-      verification: { method: "verification_bundle", required: "VERIFY_LOCALLY_WITH_INDEPENDENT_ISSUER_KEY_TRUST" }
-    }
-  };
   return {
     type: "json",
     format: "application/json",

@@ -53,10 +53,6 @@ function array(value: unknown, label: string): unknown[] {
 }
 
 function canonicalOpenApiPath(resourcePath: string): string {
-  if (/^\/v1\/receipts\/[^/]+\/bundle$/.test(resourcePath)) return '/v1/receipts/{receiptId}/bundle';
-  if (/^\/v1\/evidence\/receipts\/[^/]+\/check$/.test(resourcePath)) return '/v1/evidence/receipts/{receiptId}/check';
-  if (/^\/v1\/evidence\/receipts\/[^/]+$/.test(resourcePath)) return '/v1/evidence/receipts/{receiptId}';
-  if (/^\/v1\/agent-credit-packs\/[^/]+\/checkout$/.test(resourcePath)) return '/v1/agent-credit-packs/{packId}/checkout';
   return resourcePath;
 }
 
@@ -168,6 +164,11 @@ export async function runAgentRetailReadiness({ env = process.env, fetcher = fet
     ? x402.configured === true && Array.isArray(x402.routes) && x402.routes.length > 0
     : x402.configured === false && Array.isArray(x402.routes) && x402.routes.length === 0,
   expectPublicPaidCommerce ? 'Public x402 payment acceptance is not enabled' : 'x402 payment acceptance is unexpectedly enabled during the pilot');
+  if (expectPublicPaidCommerce) {
+    assert(Array.isArray(x402.routes) && x402.routes.length === 1, 'Public x402 must publish exactly one Verified Action resource');
+    const route = record(x402.routes[0], 'Verified Action x402 route');
+    assert(route.path === '/v1/verified-action' && route.method === 'GET' && route.operationParam === 'operation' && route.pricesByOperation !== null && typeof route.pricesByOperation === 'object' && !Array.isArray(route.pricesByOperation), 'Public x402 route is not the dynamically priced Verified Action resource');
+  }
 
   assert(agent.body.schema === 'priorseal.agent-integration.v1' && agent.body.service === 'PriorSeal', 'Agent discovery document is unavailable');
   assert(agent.body.version === releaseVersion, 'Agent discovery document version differs from the deployed release');
@@ -185,7 +186,7 @@ export async function runAgentRetailReadiness({ env = process.env, fetcher = fet
     const x402 = await get('/.well-known/x402.json');
     assert(x402.body.x402Version === 2, 'Published x402 manifest is not x402 v2');
     const resources = array(x402.body.resources, 'x402 manifest resources').map((value, index) => record(value, `x402 manifest resource ${index + 1}`));
-    assert(resources.length > 0, 'Published x402 manifest has no paid resources');
+    assert(resources.length === 1, 'Published x402 manifest must contain exactly one paid Verified Action resource');
     const paths: string[] = [];
     let baseResources = 0;
     for (const [index, resource] of resources.entries()) {
