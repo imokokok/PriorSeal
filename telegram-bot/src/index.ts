@@ -175,6 +175,7 @@ async function sendTelegramMessage(
   chatId: number,
   text: string,
   replyMarkup?: Record<string, unknown>,
+  parseMode?: 'HTML',
 ): Promise<boolean> {
   if (!env.TELEGRAM_BOT_TOKEN) return false
   try {
@@ -185,6 +186,7 @@ async function sendTelegramMessage(
         chat_id: chatId,
         text,
         disable_web_page_preview: true,
+        ...(parseMode ? { parse_mode: parseMode } : {}),
         ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
       }),
       signal: AbortSignal.timeout(10_000),
@@ -195,6 +197,49 @@ async function sendTelegramMessage(
     const result: unknown = JSON.parse(resultText)
     return isRecord(result) && result.ok === true
   } catch { return false }
+}
+
+function escapeTelegramHtml(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+function assessmentResultPresentation(text: string, locale: 'en' | 'zh'): { caption: string; expandableText: string; hasDetails: boolean } {
+  const reportIdLines: string[] = []
+  const billingLines: string[] = []
+  const lines = text.split('\n').filter((line) => {
+    if (/^(?:Report ID:|报告 ID：)/.test(line)) {
+      reportIdLines.push(line)
+      return false
+    }
+    if (/^(?:Sponsored trial:|Sponsored pilot:|赞助试用：|赞助试点：|Insight credits charged:|Charged \d+ Insight credits\b|本次扣除 Insight 积分：|本次扣除 \d+ Insight 积分)/.test(line)) {
+      billingLines.push(line)
+      return false
+    }
+    return true
+  })
+  const sourceIndex = lines.findIndex((line, index) => index > 0 && /(?:evidence sources?|source evidence|证据来源|来源证据)/i.test(line))
+  const detailMarkerIndex = lines.findIndex((line, index) => index > 0 && /^(?:Insight signature|Insight 签名|Signed report verification|签名报告核验|PriorSeal Verified Action|交易权限|Transaction authority)/i.test(line))
+  const fallbackIndex = Math.min(lines.length, Math.max(3, lines.length - 3))
+  const detailStart = sourceIndex >= 0
+    ? sourceIndex + 1
+    : detailMarkerIndex >= 0 ? detailMarkerIndex : fallbackIndex
+  const visibleLines = [...lines.slice(0, detailStart), ...reportIdLines, ...billingLines].filter((line) => line.trim().length > 0)
+  const detailLines = lines.slice(detailStart).filter((line) => line.trim().length > 0)
+  const summary = visibleLines.join('\n')
+  if (!detailLines.length) return { caption: text, expandableText: text, hasDetails: false }
+
+  const detailLabel = locale === 'zh' ? '展开查看完整来源与核验细节' : 'Expand for full sources and verification details'
+  const attachmentNote = locale === 'zh' ? '完整证据 JSON 文件已附上。' : 'The complete evidence JSON is attached.'
+  const maxSummaryLength = 1_024 - attachmentNote.length - 2
+  let boundedSummary = summary
+  if (boundedSummary.length > maxSummaryLength) {
+    boundedSummary = boundedSummary.slice(0, maxSummaryLength - 1).trimEnd()
+    if (/[\uD800-\uDBFF]$/.test(boundedSummary)) boundedSummary = boundedSummary.slice(0, -1)
+    boundedSummary += '…'
+  }
+  const caption = `${boundedSummary}\n\n${attachmentNote}`
+  const expandableText = `${escapeTelegramHtml(summary)}\n\n<b>${detailLabel}</b>\n<blockquote expandable>${escapeTelegramHtml(detailLines.join('\n'))}</blockquote>`
+  return { caption, expandableText, hasDetails: true }
 }
 
 async function answerTelegramCallback(env: Env, callbackQueryId: string, text?: string): Promise<void> {
@@ -1813,6 +1858,7 @@ export default {
     let reply: string | null = null
     let replyMarkup: Record<string, unknown> | undefined
     let evidenceDocument: { recordId: number; value: unknown } | undefined
+    let expandableAssessmentResult = false
     let linkedScenarioReportRecordId: number | null = null
     let reservedFreeTrial = false
     let reservedSponsoredBudget = false
@@ -1854,6 +1900,7 @@ export default {
           : `Report ID: ${update.update_id}. To bind this report to your next wallet authorization, include "insightAssessmentRecordId": ${update.update_id} in the /authorize JSON.`}\n${assessed.text}\n${locale === 'zh' ? '本报告中的市场数据是评估时的快照，不是实时报价。' : 'The market data in this report is a snapshot at the assessment time, not a live quote.'}`
         evidenceDocument = { recordId: update.update_id, value: report }
         successfulPolymarketAssessment = true
+        expandableAssessmentResult = true
       } catch (error) {
         const code = safeOperationalErrorCode(error)
         console.error(JSON.stringify({ event: 'telegram_scenario_assessment_failed', code, scenario: confirmedScenario.scenario }))
@@ -1937,6 +1984,7 @@ export default {
                 price: confirmedKalshi.referencePrice, tickSize: confirmedKalshi.tickSize,
               }, locale)
               successfulPolymarketAssessment = true
+              expandableAssessmentResult = true
             } else {
               const globalBudget = env.STATE.getByName('sponsored-trial-global-v1')
               if (!globalBudget.reserveSponsoredTrialBudget(update.update_id, cost, Math.floor(Date.now() / 1000))) {
@@ -1952,6 +2000,7 @@ export default {
                     price: confirmedKalshi.referencePrice, tickSize: confirmedKalshi.tickSize,
                   }, locale)
                   successfulPolymarketAssessment = true
+                  expandableAssessmentResult = true
                   reply += locale === 'zh' ? '\n赞助试点：未扣除你的积分。' : '\nSponsored pilot: no user credits were charged.'
                 }
               }
@@ -2437,6 +2486,7 @@ export default {
               : await checkPolymarketOutcome(env, requestedSlug, requestedSide, linked, locale, confirmedReference ?? undefined)
             if (priceMarket && (priceContractEndTimeMs(requestedSlug) ?? 0) <= Date.now()) throw new Error('MARKET_CLOSED_DURING_ASSESSMENT')
             successfulPolymarketAssessment = true
+            expandableAssessmentResult = true
           } catch (error) {
             const reason = error instanceof Error ? error.message : 'UNKNOWN'
             const failureCode = safeOperationalErrorCode(reason)
@@ -2524,6 +2574,7 @@ export default {
               : await checkPolymarketOutcome(env, requestedSlug, requestedSide, undefined, locale, confirmedReference ?? undefined)
             if (priceMarket && (priceContractEndTimeMs(requestedSlug) ?? 0) <= Date.now()) throw new Error('MARKET_CLOSED_DURING_ASSESSMENT')
             successfulPolymarketAssessment = true
+            expandableAssessmentResult = true
             reply += locale === 'zh'
               ? '\n赞助试用：未扣除你的积分。试用后请使用 /link 绑定 Insight 账户以继续。'
               : '\nSponsored trial: no user credits were charged. Link your Insight account with /link to continue after this sample.'
@@ -2557,9 +2608,12 @@ export default {
     }
 
     if (command.command === 'check' && !replyMarkup) replyMarkup = localizedMenu(locale, env)
+    const assessmentPresentation = expandableAssessmentResult && reply !== null
+      ? assessmentResultPresentation(reply, locale)
+      : null
     let delivered: boolean
     if (evidenceDocument) {
-      const reportDelivered = await sendTelegramEvidenceRecord(env, message.chat.id, reply ?? '', evidenceDocument.recordId, evidenceDocument.value)
+      const reportDelivered = await sendTelegramEvidenceRecord(env, message.chat.id, assessmentPresentation?.caption ?? reply ?? '', evidenceDocument.recordId, evidenceDocument.value)
       if (!reportDelivered) {
         if (linkedScenarioReportRecordId !== null)
           object.deleteScenarioAssessment(linkedScenarioReportRecordId, message.chat.id)
@@ -2576,8 +2630,9 @@ export default {
         ? (locale === 'zh' ? '评估报告文件发送失败，冲正暂未确认。请先用 /account 查看余额并联系支持，不要重复提交。' : 'The report file could not be delivered and reversal is not confirmed. Check /account and contact support before retrying.')
         : (locale === 'zh' ? '评估报告文件发送失败；系统已确认本次没有扣费或已完成冲正。请稍后重新请求。' : 'The report file could not be delivered; the system confirmed no charge remains for this attempt. Please retry later.'), replyMarkup)
     } else delivered = await sendTelegramMessage(env, message.chat.id,
-      reply ?? (locale === 'zh' ? '请求未完成，没有交付评估结果；请从 /menu 重新开始。' : 'The request did not complete and no assessment result was delivered. Restart from /menu.'),
-      replyMarkup)
+      assessmentPresentation?.expandableText ?? reply ?? (locale === 'zh' ? '请求未完成，没有交付评估结果；请从 /menu 重新开始。' : 'The request did not complete and no assessment result was delivered. Restart from /menu.'),
+      replyMarkup,
+      assessmentPresentation?.hasDetails ? 'HTML' : undefined)
     if (delivered && linkedAssessmentForRefund && !successfulPolymarketAssessment) {
       try {
         await refundUndeliveredAssessment(env, linkedAssessmentForRefund.telegramUserId, linkedAssessmentForRefund.updateId, linkedAssessmentForRefund.product ?? 'assessment')
