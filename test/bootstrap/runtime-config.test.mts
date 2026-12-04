@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { loadRuntimeConfig } from '../../src/bootstrap/runtime-config.mjs';
 
 test('runtime configuration normalizes explicit startup dependencies', () => {
@@ -189,4 +190,19 @@ test('runtime configuration suppresses the retired 0x Agent-meter route without 
     }),
   });
   assert.deepEqual(config.agentMeter?.routes.map(route => route.routeId), ['authorization-acceptance']);
+});
+
+test('production and staging Wrangler x402 route variables are valid single-resource Verified Action maps', () => {
+  const config = readFileSync(new URL('../../wrangler.jsonc', import.meta.url), 'utf8');
+  const routeLiterals = [...config.matchAll(/"PRIORSEAL_X402_ROUTES_JSON"\s*:\s*("(?:\\.|[^"\\])*")/g)];
+  assert.equal(routeLiterals.length, 2);
+
+  const operations = ['evidence', 'evidence-bundle', 'fresh-check', 'readiness', 'standard-action'];
+  for (const [, literal] of routeLiterals) {
+    const routes = JSON.parse(JSON.parse(literal)) as Array<{ path: string; operationParam: string; pricesByOperation: Record<string, string> }>;
+    assert.equal(routes.length, 1);
+    assert.equal(routes[0]?.path, '/v1/verified-action');
+    assert.equal(routes[0]?.operationParam, 'operation');
+    assert.deepEqual(Object.keys(routes[0]?.pricesByOperation ?? {}).sort(), operations);
+  }
 });
