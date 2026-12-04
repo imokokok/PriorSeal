@@ -444,7 +444,7 @@ test('x402 Ethereum mainnet is advertised, verified, and settled through the HTT
   assert.ok(capabilities.payments.x402.networks.some(network => network.network === 'eip155:1'));
 });
 
-test('OpenAPI publishes one Verified Action resource with dynamic operations and retires former x402 routes', async (t) => {
+test('OpenAPI publishes one Verified Action resource and omits former paid x402 entries', async (t) => {
   const server = await serverFor(t);
   const response = await request(server, '/openapi/v1.json');
   assert.equal(response.status, 200);
@@ -458,8 +458,34 @@ test('OpenAPI publishes one Verified Action resource with dynamic operations and
   assert.deepEqual(operation.parameters?.[0], { name: 'operation', in: 'query', required: true, schema: { type: 'string', enum: ['readiness', 'evidence', 'evidence-bundle', 'fresh-check', 'standard-action'] } });
   assert.equal(operation.responses?.['402'] !== undefined, true);
   assert.match(operation['x-operation-responses']?.readiness.description ?? '', /signed, read-only integration-readiness report/);
-  assert.equal(document.paths['/v1/integration-readiness'].get.deprecated, true);
-  assert.equal(document.paths['/v1/evidence/receipts/{receiptId}'].get.deprecated, true);
+  for (const path of [
+    '/v1/integration-readiness',
+    '/v1/integration-readiness/smoke',
+    '/v1/agent-credit-packs/{packId}/checkout',
+    '/v1/receipts/{receiptId}/bundle',
+    '/v1/evidence/receipts/{receiptId}',
+    '/v1/evidence/receipts/{receiptId}/check',
+  ]) assert.equal(document.paths[path], undefined, `${path} must not be advertised as a product entry`);
+  assert.ok(document.paths['/v1/agent-credit-packs/purchases/{purchaseId}'], 'the authenticated status lookup remains available for existing purchases');
+  assert.match(document.paths['/v1/agent-credit-packs/purchases/{purchaseId}'].get.summary, /existing authenticated service-credit purchase/);
+});
+
+test('retired x402 product URLs return a no-charge 410 compatibility response', async (t) => {
+  const server = await serverFor(t);
+  const paths = [
+    '/v1/integration-readiness',
+    '/v1/integration-readiness/smoke',
+    '/v1/agent-credit-packs/standard-100/checkout',
+    '/v1/receipts/receipt-old/bundle',
+    '/v1/evidence/receipts/receipt-old',
+    '/v1/evidence/receipts/receipt-old/check',
+  ];
+  for (const path of paths) {
+    const response = await request(server, path);
+    assert.equal(response.status, 410, path);
+    assert.equal(response.headers['payment-required'], undefined, `${path} must not issue a payment challenge`);
+    assert.equal((response.json() as unknown as { code: string }).code, 'X402_RESOURCE_RETIRED');
+  }
 });
 
 test('x402 integration readiness is receipt-independent, exposes Bazaar query metadata, and signs the delivered report', async (t) => {
