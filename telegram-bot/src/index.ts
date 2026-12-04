@@ -1,6 +1,7 @@
 import { verifyInsightPolymarketGuardDecision } from '../../sdk/src/insight-polymarket-guard.js'
 import { verifyInsightPolymarketMarketAssessmentAttestation } from '../../sdk/src/insight-polymarket-market-assessment.js'
 import { createTelegramUserActionRequest, handleTelegramActionHandoffApi } from './action-handoff-api.js'
+import { commandOf, type BotCommand } from './command-parser.ts'
 import { keccak256, toBytes } from 'viem'
 import {
   collectMarketEvidence,
@@ -67,7 +68,6 @@ type TelegramMessage = { chat: { id: number }; from?: { id: number; language_cod
 type TelegramCallbackQuery = { id: string; from: { id: number; language_code?: string }; message?: TelegramMessage; data?: string }
 type TelegramUpdate = { update_id: number; message?: TelegramMessage; callback_query?: TelegramCallbackQuery }
 type GuardVerdict = 'ALLOW' | 'CAUTION' | 'BLOCK'
-type BotCommand = 'start' | 'help' | 'menu' | 'usage' | 'privacy' | 'language' | 'cancel' | 'check' | 'kalshi' | 'evidence' | 'evidence-record' | 'link' | 'unlink' | 'account' | 'lending' | 'perp' | 'swap' | 'authorize' | 'scenario-run'
 type PolymarketReference = { kind: 'event' | 'market'; value: string; allowEventFallback: boolean }
 type TelegramScenario = 'base_lending' | 'hyperliquid_perps' | 'dex_swap'
 
@@ -76,8 +76,6 @@ const MAX_RESPONSE_BYTES = 512 * 1024
 const PROTOCOL_ID = 'polymarket-prediction-mainnet'
 const INSIGHT_POLYMARKET_EVENTS_URL = 'https://www.oracleinsight.xyz/polymarket/markets'
 const INSIGHT_POLYMARKET_POSITIONS_URL = 'https://www.oracleinsight.xyz/polymarket'
-const COMMAND_PATTERN = /^\/(start|help|menu|usage|privacy|language|cancel|check|kalshi|evidence-record|evidence|link|unlink|account|lending|perp|swap|authorize)(?:@[a-z0-9_]+)?(?:\s+([\s\S]*))?$/i
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
@@ -166,15 +164,6 @@ function parseUpdate(value: unknown): TelegramUpdate | null {
   return {
     update_id: value.update_id as number,
   }
-}
-
-function commandOf(text: string): { command: BotCommand; args: string } | null {
-  const match = COMMAND_PATTERN.exec(text.trim())
-  if (!match) return null
-  const command = match[1]?.toLowerCase()
-  if (command !== 'start' && command !== 'help' && command !== 'menu' && command !== 'usage' && command !== 'privacy' && command !== 'language' && command !== 'cancel' && command !== 'check' && command !== 'kalshi' && command !== 'evidence' && command !== 'evidence-record' && command !== 'link' && command !== 'unlink' && command !== 'account' &&
-      command !== 'lending' && command !== 'perp' && command !== 'swap') return null
-  return { command, args: match[2]?.trim() ?? '' }
 }
 
 function isSupportedPriceContractSlug(slug: string): boolean {
