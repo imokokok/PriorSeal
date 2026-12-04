@@ -6,6 +6,9 @@
     "node": ">=22"
   },
   "devDependencies": {
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "ajv-formats-draft2019": "1.6.1",
     "@cyclonedx/cyclonedx-npm": "7.0.1",
     "libxmljs2": "0.37.0"
   },

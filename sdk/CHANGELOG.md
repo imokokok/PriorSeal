@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.16.3 — 2026-12-04
+## 0.16.4 — 2026-12-05
 
 - Add `insightSettlement` to `buildHyperliquidOutcomeIocIntent` and export
   `hyperliquidInsightOutcomeSettlementCommitment`, allowing callers to bind an
@@ -9,6 +9,8 @@
   prove that the settlement is correct.
 - Resolve SDK package dependencies while bundling the repository's verifier
   source so `npm pack` works with SDK-only installation.
+- Pin the release SBOM to CycloneDX 1.6 and install the JSON validation peers
+  required by the CycloneDX tool.
 
 ## 0.16.0 — 2026-12-04
 
