@@ -989,9 +989,9 @@ function mcpIdentifier(argumentsValue: Record<string, unknown>, field: string, c
 }
 
 function integrationReadinessInput(url: URL) {
-  const allowed = new Set(['chainId', 'subjectAddress']);
+  const allowed = new Set(['operation', 'chainId', 'subjectAddress']);
   const values = [...url.searchParams.entries()];
-  if (values.length !== 2 || values.some(([name]) => !allowed.has(name)) || new Set(values.map(([name]) => name)).size !== 2) throw new PriorSealError('INVALID_REQUEST', 'Integration readiness requires exactly one chainId and one subjectAddress query parameter');
+  if (values.length !== 3 || values.some(([name]) => !allowed.has(name)) || new Set(values.map(([name]) => name)).size !== 3 || url.searchParams.get('operation') !== 'readiness') throw new PriorSealError('INVALID_REQUEST', 'Integration readiness requires operation=readiness, exactly one chainId, and exactly one subjectAddress query parameter');
   const chainIdRaw = url.searchParams.get('chainId') ?? '';
   if (!/^[1-9][0-9]{0,9}$/.test(chainIdRaw)) throw new PriorSealError('INVALID_REQUEST', 'Integration readiness chainId must be a positive EVM chain ID');
   const chainId = Number(chainIdRaw);
