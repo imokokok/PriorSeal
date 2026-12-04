@@ -34,6 +34,7 @@
     "PRIORSEAL_PUBLIC_PAID_COMMERCE_ENABLED": "true",
     "PRIORSEAL_CORS_ORIGINS": "https://priorseal.xyz,https://www.priorseal.xyz",
     "PRIORSEAL_TRUST_PROXY": "true",
+    "PRIORSEAL_DATABASE_BACKEND": "d1",
     "PRIORSEAL_X402_FACILITATOR_URL": "https://api.cdp.coinbase.com/platform/v2/x402",
     "PRIORSEAL_X402_FACILITATOR_AUTH_MODE": "cdp",
     "PRIORSEAL_X402_RESOURCE_ORIGIN": "https://priorseal.xyz",
