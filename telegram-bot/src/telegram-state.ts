@@ -11,13 +11,37 @@ type CheckCommand = 'check' | 'other'
 type Reservation = 'reserved' | 'duplicate' | 'in_progress' | 'rate_limited'
 type ScenarioRequestValue = string | number | boolean | null
 type ScenarioRequest = { scenario: string; input: Record<string, ScenarioRequestValue> }
+type ScenarioAssessment = {
+  recordId: number
+  telegramUserId: number
+  scenario: 'base_lending' | 'hyperliquid_perps' | 'dex_swap'
+  requestJson: string
+  decisionJson: string
+  validUntil: number
+  createdAt: number
+}
 const EVIDENCE_RETENTION_SECONDS = 30 * 86_400
+const SCENARIO_ASSESSMENT_RETENTION_SECONDS = 30 * 86_400
 const MAX_SOURCE_EVIDENCE_RECORDS = 100
 const EVENT_MARKET_PAGE_SIZE = 8
 type EventMarketOption = { id: string; slug: string; question: string; label: string }
 export const SPONSORED_TRIAL_MONTHLY_CREDIT_CAP = 200
 export const MAX_SCENARIO_REQUESTS_PER_HOUR = 60
 export const MAX_SCENARIO_REQUESTS_PER_DAY = 500
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function canonicalJson(value: unknown, depth = 0): string {
+  if (depth > 64) throw new TypeError('Insight report JSON is too deeply nested')
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value) ?? 'null'
+  if (typeof value === 'number' && Number.isFinite(value)) return JSON.stringify(value) ?? 'null'
+  if (Array.isArray(value)) return `[${value.map((entry) => canonicalJson(entry, depth + 1)).join(',')}]`
+  if (!isRecord(value) || Object.keys(value).some((key) => ['__proto__', 'prototype', 'constructor'].includes(key)))
+    throw new TypeError('Insight report is not canonical JSON')
+  return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key], depth + 1)}`).join(',')}}`
+}
 
 /** Per-chat durable update deduplication and rolling usage limits. */
 export class TelegramBotState extends DurableObject<Env> {
@@ -124,6 +148,7 @@ export class TelegramBotState extends DurableObject<Env> {
         request_json TEXT,
         request_hash TEXT NOT NULL,
         intent_hash TEXT NOT NULL,
+        insight_assessment_json TEXT,
         status TEXT NOT NULL,
         authorization_id TEXT,
         tx_hash TEXT,
@@ -142,16 +167,31 @@ export class TelegramBotState extends DurableObject<Env> {
         link_expires_at INTEGER NOT NULL,
         retention_expires_at INTEGER NOT NULL
       )`)
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS scenario_assessments (
+        record_id INTEGER PRIMARY KEY,
+        telegram_user_id TEXT NOT NULL,
+        scenario TEXT NOT NULL,
+        request_json TEXT NOT NULL,
+        decision_json TEXT NOT NULL,
+        valid_until INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        retention_expires_at INTEGER NOT NULL
+      )`)
+      ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS scenario_assessments_user_time ON scenario_assessments(telegram_user_id, created_at)')
+      ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS scenario_assessments_expiry ON scenario_assessments(valid_until, retention_expires_at)')
       const actionColumns = ctx.storage.sql.exec<{ name: string }>('PRAGMA table_info(action_handoffs)').toArray()
       if (!actionColumns.some((column) => column.name === 'notification_delivered')) {
         ctx.storage.sql.exec('ALTER TABLE action_handoffs ADD COLUMN notification_delivered INTEGER NOT NULL DEFAULT 0')
+      }
+      if (!actionColumns.some((column) => column.name === 'insight_assessment_json')) {
+        ctx.storage.sql.exec('ALTER TABLE action_handoffs ADD COLUMN insight_assessment_json TEXT')
       }
       ctx.storage.sql.exec("UPDATE action_handoffs SET status='RECEIPT_VERIFIED' WHERE status='VERIFIED'")
       ctx.storage.sql.exec("UPDATE action_handoffs SET chain_id=CAST(json_extract(request_json, '$.transaction.chainId') AS INTEGER) WHERE chain_id IS NULL AND request_json IS NOT NULL")
       ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS action_handoffs_user_status ON action_handoffs(telegram_user_id, status)')
       ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS action_handoffs_expiry ON action_handoffs(expires_at, retention_expires_at)')
       const nextExpiry = ctx.storage.sql.exec<{ expires_at: number }>(
-        'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs)',
+        'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs UNION ALL SELECT retention_expires_at AS expires_at FROM scenario_assessments)',
       ).toArray()[0]?.expires_at
       if (typeof nextExpiry === 'number') await ctx.storage.setAlarm(nextExpiry * 1000)
     })
@@ -278,7 +318,8 @@ export class TelegramBotState extends DurableObject<Env> {
     const now = Math.floor(Date.now() / 1000)
     this.ctx.storage.sql.exec('DELETE FROM source_evidence WHERE expires_at <= ?', now)
     this.ctx.storage.sql.exec('DELETE FROM scenario_quotes WHERE expires_at <= ?', now)
-    this.ctx.storage.sql.exec("UPDATE action_handoffs SET status='EXPIRED', token=NULL, request_json=NULL, updated_at=? WHERE status='PENDING' AND (expires_at <= ? OR link_expires_at <= ?)", now, now, now)
+    this.ctx.storage.sql.exec('DELETE FROM scenario_assessments WHERE retention_expires_at <= ?', now)
+    this.ctx.storage.sql.exec("UPDATE action_handoffs SET status='EXPIRED', token=NULL, request_json=NULL, insight_assessment_json=NULL, updated_at=? WHERE status='PENDING' AND (expires_at <= ? OR link_expires_at <= ?)", now, now, now)
     this.ctx.storage.sql.exec('UPDATE action_handoffs SET request_json=NULL, token=NULL WHERE token IS NOT NULL AND link_expires_at <= ?', now)
     this.ctx.storage.sql.exec('DELETE FROM action_handoffs WHERE retention_expires_at <= ?', now)
     await this.scheduleExpiryAlarm()
@@ -286,7 +327,7 @@ export class TelegramBotState extends DurableObject<Env> {
 
   private async scheduleExpiryAlarm(): Promise<void> {
     const nextExpiry = this.ctx.storage.sql.exec<{ expires_at: number }>(
-      'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs)',
+      'SELECT MIN(expires_at) AS expires_at FROM (SELECT expires_at FROM source_evidence UNION ALL SELECT expires_at FROM scenario_quotes UNION ALL SELECT link_expires_at AS expires_at FROM action_handoffs WHERE token IS NOT NULL UNION ALL SELECT retention_expires_at AS expires_at FROM action_handoffs UNION ALL SELECT retention_expires_at AS expires_at FROM scenario_assessments)',
     ).toArray()[0]?.expires_at
     if (typeof nextExpiry === 'number') await this.ctx.storage.setAlarm(nextExpiry * 1000)
     else await this.ctx.storage.deleteAlarm()
@@ -617,6 +658,113 @@ export class TelegramBotState extends DurableObject<Env> {
     this.ctx.storage.sql.exec('DELETE FROM scenario_quotes WHERE telegram_user_id = ?', String(telegramUserId))
   }
 
+  storeScenarioAssessment(
+    recordId: number,
+    telegramUserId: number,
+    scenario: ScenarioAssessment['scenario'],
+    requestJson: string,
+    decisionJson: string,
+    validUntil: number,
+    now: number,
+  ): boolean {
+    const allowedScenarios = ['base_lending', 'hyperliquid_perps', 'dex_swap']
+    if (
+      !Number.isSafeInteger(recordId) || recordId <= 0 ||
+      !Number.isSafeInteger(telegramUserId) || telegramUserId <= 0 ||
+      !allowedScenarios.includes(scenario) ||
+      !Number.isSafeInteger(now) || now < 0 ||
+      !Number.isSafeInteger(validUntil) || validUntil <= now ||
+      validUntil > now + SCENARIO_ASSESSMENT_RETENTION_SECONDS ||
+      typeof requestJson !== 'string' || typeof decisionJson !== 'string' ||
+      new TextEncoder().encode(requestJson).byteLength + new TextEncoder().encode(decisionJson).byteLength > 64 * 1024
+    ) throw new TypeError('Invalid signed Insight scenario assessment')
+    let request: unknown
+    let decision: unknown
+    try {
+      request = JSON.parse(requestJson) as unknown
+      decision = JSON.parse(decisionJson) as unknown
+    } catch {
+      throw new TypeError('Invalid signed Insight scenario assessment JSON')
+    }
+    if (
+      !isRecord(request) || request.scenario !== scenario || !isRecord(request.input) ||
+      !isRecord(decision) || decision.schema !== 'insight.telegram-scenario-assessment.v2' || decision.scenario !== scenario ||
+      !isRecord(decision.assessment) || !isRecord(decision.assessment.request) ||
+      !isRecord(decision.attestation) || !isRecord(decision.attestation.data) ||
+      decision.attestation.data.validUntil !== validUntil ||
+      canonicalJson(request) !== canonicalJson(decision.assessment.request)
+    ) throw new TypeError('Invalid signed Insight scenario assessment shape')
+    const sql = this.ctx.storage.sql
+    sql.exec('DELETE FROM scenario_assessments WHERE retention_expires_at <= ?', now)
+    sql.exec(`INSERT OR IGNORE INTO scenario_assessments (
+      record_id, telegram_user_id, scenario, request_json, decision_json, valid_until, created_at, retention_expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    recordId, String(telegramUserId), scenario, requestJson, decisionJson, validUntil, now,
+    Math.min(validUntil, now + SCENARIO_ASSESSMENT_RETENTION_SECONDS))
+    const stored = sql.exec<{ telegram_user_id: string; request_json: string; decision_json: string; valid_until: number }>(
+      'SELECT telegram_user_id, request_json, decision_json, valid_until FROM scenario_assessments WHERE record_id = ? LIMIT 1',
+      recordId,
+    ).toArray()[0]
+    return Boolean(stored && stored.telegram_user_id === String(telegramUserId) && stored.request_json === requestJson &&
+      stored.decision_json === decisionJson && stored.valid_until === validUntil)
+  }
+
+  getScenarioAssessment(recordId: number, telegramUserId: number, now: number): ScenarioAssessment | null {
+    if (!Number.isSafeInteger(recordId) || recordId <= 0 || !Number.isSafeInteger(telegramUserId) || telegramUserId <= 0 ||
+        !Number.isSafeInteger(now) || now < 0) return null
+    const sql = this.ctx.storage.sql
+    sql.exec('DELETE FROM scenario_assessments WHERE retention_expires_at <= ?', now)
+    const row = sql.exec<{
+      record_id: number
+      telegram_user_id: string
+      scenario: string
+      request_json: string
+      decision_json: string
+      valid_until: number
+      created_at: number
+      retention_expires_at: number
+    }>(
+      'SELECT record_id, telegram_user_id, scenario, request_json, decision_json, valid_until, created_at, retention_expires_at FROM scenario_assessments WHERE record_id = ? LIMIT 1',
+      recordId,
+    ).toArray()[0]
+    if (!row || row.telegram_user_id !== String(telegramUserId) || row.valid_until <= now ||
+        row.retention_expires_at <= now || !['base_lending', 'hyperliquid_perps', 'dex_swap'].includes(row.scenario)) return null
+    if (new TextEncoder().encode(row.request_json).byteLength + new TextEncoder().encode(row.decision_json).byteLength > 64 * 1024)
+      return null
+    try {
+      const request: unknown = JSON.parse(row.request_json)
+      const decision: unknown = JSON.parse(row.decision_json)
+      if (
+        !isRecord(request) || request.scenario !== row.scenario || !isRecord(request.input) ||
+        !isRecord(decision) || decision.schema !== 'insight.telegram-scenario-assessment.v2' || decision.scenario !== row.scenario ||
+        !isRecord(decision.assessment) || !isRecord(decision.attestation) || !isRecord(decision.attestation.data) ||
+        decision.attestation.data.validUntil !== row.valid_until ||
+        canonicalJson(request) !== canonicalJson(decision.assessment.request)
+      ) return null
+    } catch {
+      return null
+    }
+    return {
+      recordId: row.record_id,
+      telegramUserId,
+      scenario: row.scenario as ScenarioAssessment['scenario'],
+      requestJson: row.request_json,
+      decisionJson: row.decision_json,
+      validUntil: row.valid_until,
+      createdAt: row.created_at,
+    }
+  }
+
+  deleteScenarioAssessment(recordId: number, telegramUserId: number): void {
+    if (!Number.isSafeInteger(recordId) || recordId <= 0 || !Number.isSafeInteger(telegramUserId) || telegramUserId <= 0)
+      throw new TypeError('Invalid Insight scenario assessment reference')
+    this.ctx.storage.sql.exec(
+      'DELETE FROM scenario_assessments WHERE record_id = ? AND telegram_user_id = ?',
+      recordId,
+      String(telegramUserId),
+    )
+  }
+
   async clearPendingAssessmentState(telegramUserId: number): Promise<void> {
     if (!Number.isSafeInteger(telegramUserId) || telegramUserId <= 0) throw new TypeError('Invalid Telegram user id')
     const userId = String(telegramUserId)
@@ -631,7 +779,7 @@ export class TelegramBotState extends DurableObject<Env> {
     ]) {
       sql.exec(`DELETE FROM ${table} WHERE telegram_user_id = ?`, userId)
     }
-    sql.exec("UPDATE action_handoffs SET status='CANCELLED', token=NULL, request_json=NULL, updated_at=? WHERE telegram_user_id=? AND status='PENDING'", Math.floor(Date.now() / 1000), userId)
+    sql.exec("UPDATE action_handoffs SET status='CANCELLED', token=NULL, request_json=NULL, insight_assessment_json=NULL, updated_at=? WHERE telegram_user_id=? AND status='PENDING'", Math.floor(Date.now() / 1000), userId)
     await this.scheduleExpiryAlarm()
   }
 
@@ -645,6 +793,21 @@ export class TelegramBotState extends DurableObject<Env> {
         !/^[a-f0-9]{32}$/.test(token) || !/^[0-9a-f]{64}$/.test(requestHash) || !/^[0-9a-f]{64}$/.test(intentHash) ||
         new TextEncoder().encode(requestJson).byteLength > 260_000 || !Number.isSafeInteger(expiresAt) || !Number.isSafeInteger(linkExpiresAt) ||
         !Number.isSafeInteger(now) || expiresAt <= now || linkExpiresAt <= now || linkExpiresAt > expiresAt) throw new TypeError('Invalid PriorSeal action handoff')
+    let parsedRequest: unknown
+    try { parsedRequest = JSON.parse(requestJson) as unknown } catch { throw new TypeError('Invalid PriorSeal action request JSON') }
+    if (!isRecord(parsedRequest)) throw new TypeError('Invalid PriorSeal action request JSON')
+    let insightAssessmentJson: string | null = null
+    if (parsedRequest.insightAssessment !== undefined) {
+      const assessment = parsedRequest.insightAssessment
+      if (!isRecord(assessment) || Object.keys(assessment).length !== 2 || !isRecord(assessment.request) || !isRecord(assessment.decision) ||
+          (isRecord(assessment.request.input) && Object.hasOwn(assessment.request.input, 'accountAddress')) ||
+          !isRecord(assessment.decision.attestation) || !isRecord(assessment.decision.attestation.data) ||
+          !Number.isSafeInteger(assessment.decision.attestation.data.validUntil) || Number(assessment.decision.attestation.data.validUntil) < expiresAt) {
+        throw new TypeError('Invalid bound Insight assessment in action request')
+      }
+      insightAssessmentJson = JSON.stringify({ request: assessment.request, decision: assessment.decision })
+      if (new TextEncoder().encode(insightAssessmentJson).byteLength > 200_000) throw new TypeError('Insight assessment exceeds action retention limit')
+    }
     const sql = this.ctx.storage.sql
     sql.exec('DELETE FROM action_handoffs WHERE retention_expires_at <= ?', now)
     const existing = sql.exec<{ telegram_user_id: string; token: string | null; request_hash: string; status: string; expires_at: number; link_expires_at: number }>(
@@ -653,7 +816,7 @@ export class TelegramBotState extends DurableObject<Env> {
     if (existing) {
       if (existing.telegram_user_id !== String(telegramUserId) || existing.request_hash !== requestHash) return { kind: 'conflict', token: null }
       if (existing.status === 'PENDING' && (existing.expires_at <= now || existing.link_expires_at <= now)) {
-        sql.exec("UPDATE action_handoffs SET status='EXPIRED', token=NULL, request_json=NULL, updated_at=? WHERE request_id=? AND status='PENDING'", now, requestId)
+        sql.exec("UPDATE action_handoffs SET status='EXPIRED', token=NULL, request_json=NULL, insight_assessment_json=NULL, updated_at=? WHERE request_id=? AND status='PENDING'", now, requestId)
         await this.scheduleExpiryAlarm()
         return { kind: 'existing', token: null, status: 'EXPIRED' }
       }
@@ -665,10 +828,11 @@ export class TelegramBotState extends DurableObject<Env> {
     ).toArray()[0]?.total ?? 0
     if (hourly >= 5) return { kind: 'rate_limited', token: null }
     sql.exec(`INSERT INTO action_handoffs (
-      request_id, telegram_user_id, token, request_json, request_hash, intent_hash, chain_id, status,
+      request_id, telegram_user_id, token, request_json, request_hash, intent_hash, chain_id, insight_assessment_json, status,
       created_at, updated_at, expires_at, link_expires_at, retention_expires_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?)`,
-      requestId, String(telegramUserId), token, requestJson, requestHash, intentHash, chainId, now, now, expiresAt, linkExpiresAt, expiresAt + 30 * 86_400,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?)`,
+      requestId, String(telegramUserId), token, requestJson, requestHash, intentHash, chainId, insightAssessmentJson,
+      now, now, expiresAt, linkExpiresAt, expiresAt + 30 * 86_400,
     )
     await this.scheduleExpiryAlarm()
     return { kind: 'created', token, status: 'PENDING' }
@@ -682,7 +846,7 @@ export class TelegramBotState extends DurableObject<Env> {
     ).toArray()[0]
     if (!row || !['PENDING', 'AUTHORIZED', 'OBSERVING', 'RECEIPT_VERIFIED', 'FAILED'].includes(row.status) || row.expires_at <= now || row.link_expires_at <= now || !row.request_json) {
       if (row?.status === 'PENDING' && (row.expires_at <= now || row.link_expires_at <= now)) {
-        sql.exec("UPDATE action_handoffs SET status='EXPIRED', token=NULL, request_json=NULL, updated_at=? WHERE request_id=? AND status='PENDING'", now, row.request_id)
+        sql.exec("UPDATE action_handoffs SET status='EXPIRED', token=NULL, request_json=NULL, insight_assessment_json=NULL, updated_at=? WHERE request_id=? AND status='PENDING'", now, row.request_id)
       }
       return null
     }
@@ -690,21 +854,22 @@ export class TelegramBotState extends DurableObject<Env> {
   }
 
   getActionHandoffByRequestId(requestId: string): {
-    requestId: string; telegramUserId: number; intentHash: string; status: string; authorizationId: string | null;
+    requestId: string; telegramUserId: number; requestJson: string | null; insightAssessmentJson: string | null; intentHash: string; status: string; authorizationId: string | null;
     txHash: string | null; chainId: number | null; observationStatus: string | null; observationJobId: string | null;
     receiptId: string | null; receiptOutcome: string | null; verificationScope: string | null; verificationCode: string | null;
     notificationDelivered: boolean; receiptDelivered: boolean; expiresAt: number; updatedAt: number
   } | null {
     const row = this.ctx.storage.sql.exec<{
-      request_id: string; telegram_user_id: string; intent_hash: string; status: string; authorization_id: string | null;
+      request_id: string; telegram_user_id: string; request_json: string | null; insight_assessment_json: string | null; intent_hash: string; status: string; authorization_id: string | null;
       tx_hash: string | null; chain_id: number | null; observation_status: string | null; observation_job_id: string | null;
       receipt_id: string | null; receipt_outcome: string | null; verification_scope: string | null; verification_code: string | null;
       notification_delivered: number; receipt_delivered: number; expires_at: number; updated_at: number
     }>(`SELECT request_id, telegram_user_id, intent_hash, status, authorization_id, tx_hash, chain_id,
       observation_status, observation_job_id, receipt_id, receipt_outcome, verification_scope, verification_code, notification_delivered,
-      receipt_delivered, expires_at, updated_at FROM action_handoffs WHERE request_id=? LIMIT 1`, requestId).toArray()[0]
+      receipt_delivered, expires_at, updated_at, request_json, insight_assessment_json FROM action_handoffs WHERE request_id=? LIMIT 1`, requestId).toArray()[0]
     return row ? {
-      requestId: row.request_id, telegramUserId: Number(row.telegram_user_id), intentHash: row.intent_hash, status: row.status,
+      requestId: row.request_id, telegramUserId: Number(row.telegram_user_id), requestJson: row.request_json,
+      insightAssessmentJson: row.insight_assessment_json, intentHash: row.intent_hash, status: row.status,
       authorizationId: row.authorization_id, txHash: row.tx_hash, chainId: row.chain_id,
       observationStatus: row.observation_status, observationJobId: row.observation_job_id,
       receiptId: row.receipt_id, receiptOutcome: row.receipt_outcome, verificationScope: row.verification_scope,
@@ -727,7 +892,7 @@ export class TelegramBotState extends DurableObject<Env> {
   async cancelActionHandoff(token: string, telegramUserId: number, now: number): Promise<boolean> {
     if (!/^[a-f0-9]{32}$/.test(token) || !Number.isSafeInteger(telegramUserId) || telegramUserId <= 0) return false
     const changed = this.ctx.storage.sql.exec(
-      "UPDATE action_handoffs SET status='CANCELLED', token=NULL, request_json=NULL, updated_at=? WHERE token=? AND telegram_user_id=? AND status='PENDING' AND expires_at>?",
+      "UPDATE action_handoffs SET status='CANCELLED', token=NULL, request_json=NULL, insight_assessment_json=NULL, updated_at=? WHERE token=? AND telegram_user_id=? AND status='PENDING' AND expires_at>?",
       now, token, String(telegramUserId), now,
     ).rowsWritten
     await this.scheduleExpiryAlarm()
