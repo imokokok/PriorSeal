@@ -39,9 +39,9 @@ jobs:
           npm install -g npm@^11
           npm --version
       - name: Install SDK dependencies
-        run: cd sdk && npm ci
+        run: cd sdk && npm ci --workspaces=false --no-audit --no-fund
       - name: Install the pinned SBOM generator
-        run: cd tools/sbom && npm ci
+        run: cd tools/sbom && npm ci --no-audit --no-fund
       - name: Verify the tag matches the SDK package version and record versions
         run: |
           set -euo pipefail
