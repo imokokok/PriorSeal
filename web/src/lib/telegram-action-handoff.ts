@@ -40,6 +40,20 @@ export type TelegramActionHandoff = {
     includesFirstEvidenceBundle: true
     x402Accepted: false
   }
+  insightAssessmentSummary?: {
+    schema: 'insight.telegram-assessment-summary.v1'
+    scenario: string
+    verdict: string
+    assessmentHash: string
+    issuedAt: number
+    validUntil: number
+    attester: string | null
+    keyId: string | null
+    signatureValid: true
+    trusted: true
+    authorizationBinding: true
+    integratorPolicyEnforced: false
+  }
 }
 
 export type TelegramActionHandoffReference = {
@@ -184,6 +198,46 @@ function parseServiceFee(value: unknown): TelegramActionHandoff['serviceFee'] | 
   }
 }
 
+function parseInsightAssessmentSummary(
+  value: unknown,
+): TelegramActionHandoff['insightAssessmentSummary'] | null {
+  if (
+    !isRecord(value) ||
+    value.schema !== 'insight.telegram-assessment-summary.v1' ||
+    typeof value.scenario !== 'string' ||
+    !/^[a-z0-9_-]{1,64}$/.test(value.scenario) ||
+    typeof value.verdict !== 'string' ||
+    !/^[A-Z_]{1,32}$/.test(value.verdict) ||
+    typeof value.assessmentHash !== 'string' ||
+    !/^0x[0-9a-f]{64}$/.test(value.assessmentHash) ||
+    !Number.isSafeInteger(value.issuedAt) ||
+    !Number.isSafeInteger(value.validUntil) ||
+    Number(value.issuedAt) < 0 ||
+    Number(value.validUntil) <= Number(value.issuedAt) ||
+    (value.attester !== null && (typeof value.attester !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(value.attester))) ||
+    (value.keyId !== null && (typeof value.keyId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(value.keyId))) ||
+    value.signatureValid !== true ||
+    value.trusted !== true ||
+    value.authorizationBinding !== true ||
+    value.integratorPolicyEnforced !== false
+  )
+    return null
+  return {
+    schema: 'insight.telegram-assessment-summary.v1',
+    scenario: value.scenario,
+    verdict: value.verdict,
+    assessmentHash: value.assessmentHash,
+    issuedAt: Number(value.issuedAt),
+    validUntil: Number(value.validUntil),
+    attester: value.attester,
+    keyId: value.keyId,
+    signatureValid: true,
+    trusted: true,
+    authorizationBinding: true,
+    integratorPolicyEnforced: false,
+  }
+}
+
 async function parseHandoff(value: unknown): Promise<TelegramActionHandoff> {
   if (
     !isRecord(value) ||
@@ -250,6 +304,18 @@ async function parseHandoff(value: unknown): Promise<TelegramActionHandoff> {
     })
   }
   const normalizedCommitments = contextCommitments
+  const insightCommitments = normalizedCommitments.filter(
+    (entry) => entry.namespace === 'insight.telegram-assessment.v1',
+  )
+  const insightAssessmentSummary = parseInsightAssessmentSummary(value.insightAssessmentSummary)
+  if (
+    insightCommitments.length > 1 ||
+    (insightCommitments.length === 1 && insightCommitments[0]?.algorithm !== 'sha256') ||
+    (insightCommitments.length === 1 && !insightAssessmentSummary) ||
+    (insightCommitments.length === 0 && value.insightAssessmentSummary !== undefined)
+  ) {
+    throw new Error('The Insight assessment is not bound to this signed action request.')
+  }
   const feeCommitments = normalizedCommitments.filter((entry) => entry.namespace === 'priorseal.agent-credits.quote.v1')
   const bytes = new TextEncoder().encode(stableJson(serviceFee))
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
@@ -287,6 +353,7 @@ async function parseHandoff(value: unknown): Promise<TelegramActionHandoff> {
     contextCommitments: normalizedCommitments,
     expectedIntentHash: value.expectedIntentHash,
     serviceFee,
+    ...(insightAssessmentSummary ? { insightAssessmentSummary } : {}),
   }
 }
 

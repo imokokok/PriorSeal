@@ -1,8 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { generateKeyPairSync } from 'node:crypto'
+import { hashTypedData, keccak256, toBytes } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { buildExactCallIntent, parseExactCallTransaction } from 'priorseal-sdk'
+import {
+  buildReviewManifest,
+  createActionEvidencePassport,
+  verifyActionEvidencePassport,
+  verifyInsightTelegramAssessment,
+} from 'priorseal-sdk/verifier'
 import {
   buildAuthorization,
   authorizationTypedData,
@@ -11,11 +18,14 @@ import {
   buildAuthorizedReceipt,
 } from '../../src/domain/authorization.mjs'
 import { buildIntent } from '../../src/domain/intent.mjs'
+import { buildVerificationBundle } from '../../src/index.mjs'
 import { signReceipt } from '../../src/domain/receipt.mjs'
 import {
   parseTelegramActionChainAllowlist,
   parseTelegramActionRequest,
+  serializeTelegramInsightAssessment,
   telegramActionFeeCommitment,
+  telegramInsightAssessmentCommitment,
   validateAcceptedAuthorization,
   validatePinnedPriorSealReceipt,
 } from '../src/action-handoff.ts'
@@ -30,6 +40,84 @@ import {
 } from '../../web/src/lib/telegram-action-handoff.ts'
 
 const now = Math.floor(Date.now() / 1000)
+
+const insightDomain = { name: 'Insight Telegram Read-only Assessment', version: '1' } as const
+const insightTypes = {
+  TelegramScenarioAssessment: [
+    { name: 'assessmentHash', type: 'bytes32' },
+    { name: 'scenario', type: 'string' },
+    { name: 'verdict', type: 'uint8' },
+    { name: 'issuedAt', type: 'uint256' },
+    { name: 'validUntil', type: 'uint256' },
+    { name: 'schemaVersion', type: 'uint256' },
+  ],
+} as const
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`
+  if (value && typeof value === 'object')
+    return `{${Object.entries(value as Record<string, unknown>)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, entry]) => `${JSON.stringify(key)}:${stableJson(entry)}`)
+      .join(',')}}`
+  return JSON.stringify(value) ?? 'null'
+}
+
+async function insightAssessmentFixture() {
+  const account = privateKeyToAccount(`0x${'33'.repeat(32)}`)
+  const request = { scenario: 'base_lending', input: { protocolId: 'aave-v3', chainId: 8453 } }
+  const assessment = {
+    schema: 'insight.telegram-lending-readonly-assessment.v1',
+    scope: { transactionAuthority: 'none' },
+    request,
+    verdict: 'ALLOW',
+  }
+  const issuedAt = now - 5
+  const validUntil = now + 7_200
+  const assessmentHash = keccak256(toBytes(stableJson({ scenario: 'base_lending', assessment })))
+  const message = {
+    assessmentHash,
+    scenario: 'base_lending',
+    verdict: 0,
+    issuedAt: BigInt(issuedAt),
+    validUntil: BigInt(validUntil),
+    schemaVersion: 2n,
+  }
+  const typedData = {
+    domain: insightDomain,
+    types: insightTypes,
+    primaryType: 'TelegramScenarioAssessment' as const,
+    message,
+  }
+  const decision = {
+    schema: 'insight.telegram-scenario-assessment.v2',
+    scenario: 'base_lending',
+    assessment,
+    attestation: {
+      type: 'TelegramScenarioAssessment',
+      data: { ...message, issuedAt, validUntil, schemaVersion: 2 },
+      attester: account.address,
+      signature: await account.signTypedData(typedData),
+      uid: hashTypedData(typedData),
+      signedAt: new Date(issuedAt * 1_000).toISOString(),
+      validForSeconds: validUntil - issuedAt,
+      eip712: { domain: insightDomain, types: insightTypes, primaryType: 'TelegramScenarioAssessment' },
+    },
+  }
+  const keyRegistry = {
+    public_keys: [{
+      key_id: 'insight-test-key',
+      public_key: account.address,
+      algorithm: 'EIP-712/secp256k1',
+      validFrom: new Date((issuedAt - 3_600) * 1_000).toISOString(),
+      validUntil: null,
+      revoked: false,
+      role: 'attester',
+    }],
+    revoked_keys: [],
+  }
+  return { value: { request, decision }, keyRegistry }
+}
 
 test('action chain allowlist accepts only unique positive decimal chain IDs', () => {
   assert.deepEqual(parseTelegramActionChainAllowlist('1, 8453,42161'), [1, 8453, 42161])
@@ -106,6 +194,7 @@ async function pricedRequestPayload() {
 async function acceptedFixture(value = request()) {
   const parsed = await parseTelegramActionRequest(value, now, {
     allowServiceFeeCommitment: true,
+    allowInsightAssessmentCommitment: true,
   })
   const intent = buildIntent(
     buildExactCallIntent({
@@ -241,6 +330,90 @@ test('action handoff parser rejects unknown fields, expired requests, and invali
   await assert.rejects(() => parseTelegramActionRequest(invalidTx, now), /INVALID_ACTION_TRANSACTION/)
 })
 
+test('Insight report and PriorSeal authorization produce an independently verified bound Action Evidence Passport', async () => {
+  const report = await insightAssessmentFixture()
+  const reportVerification = await verifyInsightTelegramAssessment(report.value, {
+    keyRegistry: report.keyRegistry,
+    now,
+  })
+  assert.equal(reportVerification.valid, true)
+  assert.equal(reportVerification.trusted, true)
+  const tamperedReport = structuredClone(report.value)
+  ;(tamperedReport.decision.assessment as Record<string, unknown>).verdict = 'BLOCK'
+  assert.equal((await verifyInsightTelegramAssessment(tamperedReport, { keyRegistry: report.keyRegistry, now })).valid, false)
+
+  const source = request()
+  const assessmentJson = serializeTelegramInsightAssessment(report.value)
+  const commitment = await telegramInsightAssessmentCommitment(assessmentJson)
+  const payload = {
+    ...source,
+    insightAssessment: report.value,
+    contextCommitments: [...source.contextCommitments, commitment],
+  }
+  const fixture = await acceptedFixture(payload)
+  const priorsealKey = {
+    issuer: fixture.pinned.issuer,
+    keyId: fixture.pinned.keyId,
+    algorithm: 'Ed25519',
+    publicKey: fixture.pinned.publicKeyPem,
+    status: 'active',
+    validFrom: null,
+    validUntil: null,
+  }
+  const bundle = buildVerificationBundle({
+    receipt: fixture.receipt,
+    keyRegistry: { schema: 'priorseal.keys.v1', issuer: fixture.pinned.issuer, keys: [priorsealKey] },
+    assembledAt: now,
+  })
+  const reviewManifest = await buildReviewManifest({
+    bundle,
+    expectedTxHash: fixture.receiptExecution.txHash,
+    attachments: [{
+      id: 'insight-telegram-assessment',
+      role: 'insight.telegram-assessment',
+      profile: 'insight.telegram-assessment.v1',
+      rawJson: assessmentJson,
+    }],
+  })
+  const passport = await createActionEvidencePassport({
+    title: 'Insight + PriorSeal Action Evidence Passport',
+    reviewManifest,
+  })
+  const checked = await verifyActionEvidencePassport(passport, {
+    trustedKeys: [priorsealKey],
+    expectedAudience: 'priorseal',
+    insightKeyRegistry: report.keyRegistry as never,
+  })
+  assert.equal(checked.valid, true)
+  assert.equal(checked.review?.relations.transaction, true)
+  assert.equal(checked.review?.relations.insightTelegramAssessmentBinding, true)
+  assert.equal(checked.review?.artifacts[0]?.signatureValid, true)
+  assert.equal(checked.review?.artifacts[0]?.trusted, true)
+
+  const unboundFixture = await acceptedFixture({ ...source, insightAssessment: report.value })
+  const unboundBundle = buildVerificationBundle({
+    receipt: unboundFixture.receipt,
+    keyRegistry: { schema: 'priorseal.keys.v1', issuer: unboundFixture.pinned.issuer, keys: [{ ...priorsealKey, issuer: unboundFixture.pinned.issuer, keyId: unboundFixture.pinned.keyId, publicKey: unboundFixture.pinned.publicKeyPem }] },
+    assembledAt: now,
+  })
+  const unbound = await buildReviewManifest({
+    bundle: unboundBundle,
+    expectedTxHash: unboundFixture.receiptExecution.txHash,
+    attachments: [{
+      id: 'insight-telegram-assessment',
+      role: 'insight.telegram-assessment',
+      profile: 'insight.telegram-assessment.v1',
+      rawJson: assessmentJson,
+    }],
+  })
+  const rejected = await verifyActionEvidencePassport(
+    await createActionEvidencePassport({ title: 'Unbound report', reviewManifest: unbound }),
+    { trustedKeys: [priorsealKey], expectedAudience: 'priorseal', insightKeyRegistry: report.keyRegistry as never },
+  )
+  assert.equal(rejected.valid, false)
+  assert.equal(rejected.review?.relations.insightTelegramAssessmentBinding, false)
+})
+
 test('authorization handoff verifies the wallet signature, issuer acceptance, and exact signed intent', async () => {
   const fixture = await acceptedFixture()
   const validated = await validateAcceptedAuthorization(
@@ -361,6 +534,106 @@ test('action request preflight discloses the configured Agent Credits fee and bi
   }
 })
 
+test('action preflight verifies and commits Insight, and the portal returns only its verified summary', async () => {
+  const report = await insightAssessmentFixture()
+  const requestPayload = { ...request(), telegramUserId: 999999, insightAssessment: report.value }
+  let storedJson = ''
+  let row: Record<string, unknown> | null = null
+  let telegramText = ''
+  const state = {
+    createActionHandoff: async (input: { requestJson: string; token: string; intentHash: string; expiresAt: number; linkExpiresAt: number }) => {
+      storedJson = input.requestJson
+      row = {
+        requestId: requestPayload.requestId,
+        telegramUserId: requestPayload.telegramUserId,
+        requestJson: input.requestJson,
+        intentHash: input.intentHash,
+        token: input.token,
+        status: 'PENDING',
+        expiresAt: input.expiresAt,
+        linkExpiresAt: input.linkExpiresAt,
+        notificationDelivered: false,
+      }
+      return { kind: 'created', token: input.token, status: 'PENDING' }
+    },
+    getActionHandoffByRequestId: async () => row,
+    getActionHandoffByToken: async (token: string) => row && row.token === token ? row : null,
+    markActionRequestDelivered: async () => { if (row) row.notificationDelivered = true; return true },
+    getLocale: async () => 'en',
+  }
+  const env = {
+    TELEGRAM_BOT_TOKEN: 'test-token',
+    TELEGRAM_ACTION_PUBLIC_ORIGIN: 'https://bot.priorseal.xyz',
+    TELEGRAM_ACTION_PORTAL_ORIGIN: 'https://priorseal.xyz',
+    TELEGRAM_ACTION_ALLOWED_CHAIN_IDS: '8453',
+    PRIORSEAL_API_BASE_URL: 'https://priorseal.xyz',
+    PRIORSEAL_AGENT_API_KEY: 'test-agent-secret',
+    PRIORSEAL_RECEIPT_ISSUER: 'priorseal.xyz',
+    PRIORSEAL_RECEIPT_KEY_ID: 'test-key',
+    PRIORSEAL_RECEIPT_PUBLIC_KEY_PEM: '-----BEGIN PUBLIC KEY-----\ntest\n-----END PUBLIC KEY-----',
+    ALLOWED_CHAT_IDS: '145034722',
+    STATE: { getByName: () => state },
+  }
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (input, init) => {
+    const url = String(input)
+    if (url.endsWith('/.well-known/oracle-keys.json')) return Response.json(report.keyRegistry)
+    if (url.endsWith('/v1/capabilities'))
+      return Response.json({ payments: { agentCredits: { configured: true, products: [{
+        productId: 'verified_action', priceMechanism: 'AGENT_CREDITS', credits: '12', priceUsd: '0.12',
+        included: ['first_portable_evidence_bundle'], components: [
+          { routeId: 'authorization-acceptance', method: 'POST', path: '/v1/authorizations', credits: '3', priceUsd: '0.03' },
+          { routeId: 'execution-observation', method: 'POST', path: '/v1/executions/observe', credits: '9', priceUsd: '0.09' },
+        ],
+      }] } } })
+    if (url.endsWith('/v1/agent-accounts/self')) return Response.json({ account: { status: 'active', remainingCredits: '12' } })
+    if (url.includes('api.telegram.org')) {
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+      telegramText = String(body.text ?? '')
+      return Response.json({ ok: true })
+    }
+    return Response.json({ ok: true })
+  }
+  try {
+    const created = await createTelegramUserActionRequest(requestPayload, 145034722, env as never)
+    assert.equal(created.status, 201)
+    const stored = JSON.parse(storedJson) as Record<string, unknown>
+    const commitments = stored.contextCommitments as Array<{ namespace: string; algorithm: string; digest: string }>
+    const insightCommitment = commitments.find((entry) => entry.namespace === 'insight.telegram-assessment.v1')
+    assert.equal(insightCommitment?.algorithm, 'sha256')
+    assert.equal(insightCommitment?.digest, (await telegramInsightAssessmentCommitment(serializeTelegramInsightAssessment(report.value))).digest)
+    assert.match(telegramText, /Insight read-only assessment: base_lending · ALLOW/)
+    assert.match(telegramText, /does not prove that the integrator enforced/)
+
+    const portal = await handleTelegramActionHandoffApi(
+      new Request('https://bot.priorseal.xyz/telegram/action-handoffs?telegramUserId=145034722', {
+        headers: { Origin: 'https://priorseal.xyz', 'X-Telegram-Action-Handoff': String(row?.token) },
+      }),
+      env as never,
+    )
+    assert.equal(portal?.status, 200)
+    const publicHandoff = await portal!.json() as Record<string, unknown>
+    assert.equal(Object.hasOwn(publicHandoff, 'insightAssessment'), false)
+    assert.equal((publicHandoff.insightAssessmentSummary as Record<string, unknown>).scenario, 'base_lending')
+    assert.equal((publicHandoff.insightAssessmentSummary as Record<string, unknown>).authorizationBinding, true)
+    assert.equal((publicHandoff.insightAssessmentSummary as Record<string, unknown>).integratorPolicyEnforced, false)
+    const portalFetch = globalThis.fetch
+    globalThis.fetch = async () => Response.json(publicHandoff)
+    try {
+      const loaded = await loadTelegramActionHandoff({
+        token: String(row?.token),
+        apiOrigin: 'https://bot.priorseal.xyz',
+        telegramUserId: 145034722,
+      })
+      assert.equal(loaded.insightAssessmentSummary?.scenario, 'base_lending')
+    } finally {
+      globalThis.fetch = portalFetch
+    }
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
 test('action request preflight fails closed without an active funded service account', async () => {
   const requestPayload = request()
   const env = {
@@ -443,6 +716,131 @@ test('receipt handoff verifies a pinned v3 receipt locally and binds it to the a
   )
   assert.equal(verified.receiptId, fixture.receipt.receiptId)
   assert.equal(verified.verification.valid, true)
+})
+
+test('execution delivers an Action Evidence Passport only after independent PriorSeal and Insight checks pass', async () => {
+  const report = await insightAssessmentFixture()
+  const source = request()
+  const assessmentJson = serializeTelegramInsightAssessment(report.value)
+  const insightCommitment = await telegramInsightAssessmentCommitment(assessmentJson)
+  const payload = {
+    ...source,
+    insightAssessment: report.value,
+    contextCommitments: [...source.contextCommitments, insightCommitment],
+  }
+  const fixture = await acceptedFixture(payload)
+  const priorsealKey = {
+    issuer: fixture.pinned.issuer,
+    keyId: fixture.pinned.keyId,
+    algorithm: 'Ed25519',
+    publicKey: fixture.pinned.publicKeyPem,
+    status: 'active',
+    validFrom: null,
+    validUntil: null,
+  }
+  const includedEvidenceBundle = buildVerificationBundle({
+    receipt: fixture.receipt,
+    keyRegistry: { schema: 'priorseal.keys.v1', issuer: fixture.pinned.issuer, keys: [priorsealKey] },
+    assembledAt: now,
+  })
+  const row: Record<string, unknown> = {
+    requestId: fixture.parsed.requestId,
+    telegramUserId: fixture.parsed.telegramUserId,
+    // Simulate delayed finality after the short-lived link has expired and
+    // the full transaction request has been erased.
+    requestJson: null,
+    insightAssessmentJson: assessmentJson,
+    intentHash: fixture.parsed.expectedIntentHash,
+    status: 'AUTHORIZED',
+    authorizationId: fixture.authorization.authorizationId,
+    txHash: null,
+    chainId: fixture.parsed.transaction.chainId,
+    expiresAt: fixture.parsed.expiresAt,
+    observationJobId: null,
+    receiptId: null,
+    receiptDelivered: false,
+  }
+  let deliveredPassport: Record<string, unknown> | null = null
+  let deliveredCaption = ''
+  const state = {
+    getActionHandoffByRequestId: async () => row,
+    updateActionHandoffObservation: async (input: Record<string, unknown>) => {
+      Object.assign(row, input, { status: 'RECEIPT_VERIFIED' })
+      return true
+    },
+    markActionReceiptDelivered: async (_requestId: string, receiptId: string) => {
+      row.receiptDelivered = true
+      row.receiptId = receiptId
+      return true
+    },
+    getLocale: async () => 'en',
+  }
+  const env = {
+    TELEGRAM_BOT_TOKEN: 'test-token',
+    TELEGRAM_ACTION_PUBLIC_ORIGIN: 'https://bot.priorseal.xyz',
+    TELEGRAM_ACTION_PORTAL_ORIGIN: 'https://priorseal.xyz',
+    TELEGRAM_ACTION_INTEGRATION_SECRET: 'integration-test-secret',
+    PRIORSEAL_API_BASE_URL: 'https://priorseal.xyz',
+    PRIORSEAL_AGENT_API_KEY: 'test-agent-secret',
+    PRIORSEAL_RECEIPT_ISSUER: fixture.pinned.issuer,
+    PRIORSEAL_RECEIPT_KEY_ID: fixture.pinned.keyId,
+    PRIORSEAL_RECEIPT_PUBLIC_KEY_PEM: fixture.pinned.publicKeyPem,
+    ALLOWED_CHAT_IDS: String(fixture.parsed.telegramUserId),
+    STATE: { getByName: () => state },
+  }
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (input, init) => {
+    const url = String(input)
+    if (url.endsWith('/v1/executions/observe')) {
+      const headers = new Headers(init?.headers)
+      assert.equal(headers.get('x-priorseal-agent-key'), 'test-agent-secret')
+      assert.match(headers.get('idempotency-key') ?? '', /^telegram-action:/)
+      return Response.json({
+        receipt: fixture.receipt,
+        observation: { status: 'FINAL' },
+        includedEvidenceBundle,
+      })
+    }
+    if (url.endsWith('/.well-known/oracle-keys.json')) return Response.json(report.keyRegistry)
+    if (url.includes('api.telegram.org')) {
+      const form = init?.body as FormData
+      deliveredCaption = String(form.get('caption') ?? '')
+      const document = form.get('document')
+      assert.ok(document instanceof Blob)
+      deliveredPassport = JSON.parse(await document.text()) as Record<string, unknown>
+      return Response.json({ ok: true })
+    }
+    throw new Error(`Unexpected outbound request ${url}`)
+  }
+  try {
+    const response = await handleTelegramActionHandoffApi(
+      new Request(`https://bot.priorseal.xyz/integration/v1/action-requests/${fixture.parsed.requestId}/execution`, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer integration-test-secret',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          telegramUserId: fixture.parsed.telegramUserId,
+          chainId: fixture.parsed.transaction.chainId,
+          txHash: fixture.receiptExecution.txHash,
+        }),
+      }),
+      env as never,
+    )
+    assert.equal(response?.status, 200)
+    const body = await response!.json() as Record<string, unknown>
+    assert.equal(body.receiptDelivered, true)
+    assert.equal(row.receiptDelivered, true)
+    assert.match(deliveredCaption, /does not prove that the integrator enforced its policy gate/)
+    assert.equal(deliveredPassport?.schema, 'priorseal.action-evidence-passport.v1')
+    const manifest = deliveredPassport?.reviewManifest as Record<string, unknown>
+    const attachments = manifest.attachments as Array<Record<string, unknown>>
+    assert.equal(attachments[0]?.role, 'insight.telegram-assessment')
+    assert.equal((manifest.bundle as Record<string, unknown>).schema, 'priorseal.verification-bundle.v1')
+  } finally {
+    globalThis.fetch = originalFetch
+  }
 })
 
 test('receipt handoff rejects mismatched transaction and issuer before delivery', async () => {

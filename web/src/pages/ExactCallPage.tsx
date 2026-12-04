@@ -47,6 +47,28 @@ const example = JSON.stringify(
 )
 const RETIRED_SWAP_APPROVAL_NAMESPACE = 'priorseal.swap-approval.v1'
 
+function InsightAssessmentNotice({ handoff }: { handoff: TelegramActionHandoff | null }) {
+  const assessment = handoff?.insightAssessmentSummary
+  if (!assessment) return null
+  return (
+    <Notice tone="info" title="Insight read-only assessment attached">
+      <p>
+        {assessment.scenario} · {assessment.verdict}. Signed by trusted Insight key {assessment.keyId ?? 'unknown'} at{' '}
+        {new Date(assessment.issuedAt * 1000).toISOString()}; valid through{' '}
+        {new Date(assessment.validUntil * 1000).toISOString()}.
+      </p>
+      <p>
+        Assessment hash: <code>{assessment.assessmentHash}</code>
+      </p>
+      <p>
+        This signed report is committed to the wallet authorization. If PriorSeal returns a verifiable receipt and
+        included evidence bundle, the Bot will independently verify them before attempting to deliver an Action Evidence
+        Passport. The commitment does not prove that the integrator enforced the report as a policy gate.
+      </p>
+    </Notice>
+  )
+}
+
 export function ExactCallPage() {
   const draftRevision = useRef(0)
   const capsInitialized = useRef(false)
@@ -487,6 +509,7 @@ export function ExactCallPage() {
             </p>
           </Notice>
         )}
+        <InsightAssessmentNotice handoff={handoff} />
         {handoff && handoffCallbackConfirmed && !executionTxHash && authorizationActive && (
           <Notice tone="info" title="Ready for your wallet">
             PriorSeal accepted this one-use authorization. Submit the exact transaction below only if the wallet prompt
@@ -672,6 +695,7 @@ export function ExactCallPage() {
           </p>
         </Notice>
       )}
+      <InsightAssessmentNotice handoff={handoff} />
       {handoffLoading && (
         <Notice tone="info" title="Loading action request">
           Fetching the short-lived request from the authenticated Telegram Bot.

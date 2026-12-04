@@ -51,6 +51,7 @@ export type TelegramActionRequest = {
     digest: string
   }>
   expectedIntentHash: string
+  insightAssessment?: { request: Record<string, unknown>; decision: Record<string, unknown> }
   serviceFee?: TelegramActionServiceFeeQuote
 }
 
@@ -71,6 +72,7 @@ export class ActionHandoffError extends Error {
 }
 
 const ACTION_FEE_COMMITMENT_NAMESPACE = 'priorseal.agent-credits.quote.v1'
+export const TELEGRAM_INSIGHT_ASSESSMENT_COMMITMENT_NAMESPACE = 'insight.telegram-assessment.v1'
 
 function stableJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`
@@ -80,6 +82,26 @@ function stableJson(value: unknown): string {
       .map(([key, entry]) => `${JSON.stringify(key)}:${stableJson(entry)}`)
       .join(',')}}`
   return JSON.stringify(value) ?? 'null'
+}
+
+export function serializeTelegramInsightAssessment(value: { request: Record<string, unknown>; decision: Record<string, unknown> }): string {
+  return stableJson({ request: value.request, decision: value.decision })
+}
+
+export async function telegramInsightAssessmentCommitment(rawJson: string): Promise<TelegramActionRequest['contextCommitments'][number]> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(rawJson)))
+  const hex = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')
+  return { namespace: TELEGRAM_INSIGHT_ASSESSMENT_COMMITMENT_NAMESPACE, algorithm: 'sha256', digest: `0x${hex}` }
+}
+
+export async function hasTelegramInsightAssessmentCommitment(
+  rawJson: string,
+  commitments: TelegramActionRequest['contextCommitments'],
+): Promise<boolean> {
+  const matching = commitments.filter((entry) => entry.namespace === TELEGRAM_INSIGHT_ASSESSMENT_COMMITMENT_NAMESPACE)
+  if (matching.length !== 1 || matching[0]?.algorithm !== 'sha256') return false
+  const expected = await telegramInsightAssessmentCommitment(rawJson)
+  return matching[0]?.digest === expected.digest
 }
 
 export function parseTelegramActionServiceFeeQuote(value: unknown): TelegramActionServiceFeeQuote | null {
@@ -230,7 +252,7 @@ export function parseTelegramActionChainAllowlist(value: string | undefined): nu
 export async function parseTelegramActionRequest(
   value: unknown,
   now: number,
-  options: { allowServiceFeeCommitment?: boolean } = {},
+  options: { allowServiceFeeCommitment?: boolean; allowInsightAssessmentCommitment?: boolean } = {},
 ): Promise<TelegramActionRequest> {
   if (
     !isRecord(value) ||
@@ -246,6 +268,7 @@ export async function parseTelegramActionRequest(
         'expiresAt',
         'constraints',
         'contextCommitments',
+        'insightAssessment',
       ],
       ['requestId', 'telegramUserId', 'intentId', 'transaction', 'asset', 'amount', 'expiresAt', 'constraints'],
     )
@@ -335,6 +358,7 @@ export async function parseTelegramActionRequest(
         !exactFields(entry, ['namespace', 'algorithm', 'digest'], ['namespace', 'algorithm', 'digest']) ||
         !boundedString(entry.namespace, /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, 128) ||
         (entry.namespace === ACTION_FEE_COMMITMENT_NAMESPACE && options.allowServiceFeeCommitment !== true) ||
+        (entry.namespace === TELEGRAM_INSIGHT_ASSESSMENT_COMMITMENT_NAMESPACE && options.allowInsightAssessmentCommitment !== true) ||
         (entry.algorithm !== 'sha256' && entry.algorithm !== 'keccak256') ||
         typeof entry.digest !== 'string' ||
         !/^0x[0-9a-fA-F]{64}$/.test(entry.digest)
@@ -347,6 +371,18 @@ export async function parseTelegramActionRequest(
         digest: entry.digest.toLowerCase(),
       })
     }
+  }
+
+  let insightAssessment: TelegramActionRequest['insightAssessment']
+  if (value.insightAssessment !== undefined) {
+    if (!isRecord(value.insightAssessment) ||
+        !exactFields(value.insightAssessment, ['request', 'decision'], ['request', 'decision']) ||
+        !isRecord(value.insightAssessment.request) || !isRecord(value.insightAssessment.decision)) {
+      throw new ActionHandoffError('INVALID_INSIGHT_ASSESSMENT_ATTACHMENT')
+    }
+    if (new TextEncoder().encode(stableJson(value.insightAssessment)).byteLength > 200_000)
+      throw new ActionHandoffError('INSIGHT_ASSESSMENT_ATTACHMENT_TOO_LARGE')
+    insightAssessment = { request: value.insightAssessment.request, decision: value.insightAssessment.decision }
   }
 
   const transaction = parseExactCallTransaction({
@@ -408,6 +444,7 @@ export async function parseTelegramActionRequest(
     constraints,
     contextCommitments,
     expectedIntentHash,
+    ...(insightAssessment ? { insightAssessment } : {}),
   }
 }
 

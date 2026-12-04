@@ -494,6 +494,13 @@ export {
   createInsightSwapRiskChainReader,
   parseTrustProfile,
 } from "./verifier.js";
+export {
+  INSIGHT_TELEGRAM_ASSESSMENT_NAMESPACE,
+  INSIGHT_TELEGRAM_ASSESSMENT_PROFILE,
+  INSIGHT_TELEGRAM_ASSESSMENT_ROLE,
+  normalizeInsightTelegramAssessment,
+  verifyInsightTelegramAssessment,
+} from "./verifier.js";
 export type {
   LocalVerifierOptions,
   LocalVerificationResult,

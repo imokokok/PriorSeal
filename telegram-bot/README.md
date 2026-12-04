@@ -4,7 +4,7 @@
 
 The Bot keeps Insight assessments read-only across four scene families: prediction markets, lending, perpetuals, and reviewed DEX routes. A signed Insight report is not a PriorSeal Verified Action, and attaching an Insight digest as a context commitment does not prove that an integrator enforces an Insight policy.
 
-An optional action handoff is available only when its Worker secrets, public origins, pinned PriorSeal issuer key, and explicit private chat allowlist are configured. A trusted integration caller creates a request; the Bot sends a short-lived link to PriorSeal Web. The human user reviews the exact call and signs a one-use authorization in an EIP-1193 wallet. After PriorSeal accepts it, the same wallet can submit the exact transaction after a second explicit confirmation in the wallet UI. PriorSeal Web reports the transaction hash through the scoped handoff capability. The Bot never receives a wallet secret, signs, or broadcasts. It asks PriorSeal to observe the transaction, verifies the returned receipt against its statically pinned issuer key, and delivers the signed receipt JSON in the Telegram private chat.
+An optional action handoff is available only when its Worker secrets, public origins, pinned PriorSeal issuer key, and explicit private chat allowlist are configured. A user can start an action directly with `/authorize`; a trusted server can use the integration API. The Bot sends a short-lived link to PriorSeal Web. The human user reviews the exact call and signs a one-use authorization in an EIP-1193 wallet. After PriorSeal accepts it, the same wallet can submit the exact transaction after a second explicit confirmation in the wallet UI. PriorSeal Web reports the transaction hash through the scoped handoff capability. The Bot never receives a wallet secret, signs, or broadcasts. It asks PriorSeal to observe the transaction, verifies the included native evidence bundle against its statically pinned issuer key, and delivers a locally verified Action Evidence Passport in the Telegram private chat. When an Insight report is attached, the Passport also verifies that report against Insight's separately fetched public key registry and confirms its SHA-256 commitment is present in the wallet-signed authorization.
 
 The Bot does not run continuous alerts or accept x402 payments. An action handoff is not enabled in production merely because this code exists; the Bot, PriorSeal API, portal, allowlist, and keys must all be configured and smoke-tested together. The human user can start a request with `/authorize` and submits the call from their own EIP-1193 wallet. No separate Agent product or custodial executor is required.
 
@@ -14,11 +14,13 @@ The optional server integration routes require `Authorization: Bearer <TELEGRAM_
 
 ### Create an action request in Telegram
 
-Send `/authorize` followed by one JSON object containing a `transaction`. The Bot takes the Telegram user ID from the private chat, generates request and intent IDs, defaults the authorization expiry to one hour, and applies the configured chain allowlist, per-user limit, and the same strict parser used by the server integration route.
+Send `/authorize` followed by one JSON object containing a `transaction`. The Bot takes the Telegram user ID from the private chat, generates request and intent IDs, defaults the authorization expiry to one hour, and applies the configured chain allowlist, per-user limit, and the same strict parser used by the server integration route. After a successful `/lending`, `/perp`, or `/swap` assessment, the Bot includes an `insightAssessmentRecordId` hint. Supplying that ID explicitly attaches the still-valid signed report to the action request; it does not sign or submit a transaction.
 
 ```json
-{"transaction":{"chainId":8453,"from":"0x1111111111111111111111111111111111111111","to":"0x2222222222222222222222222222222222222222","nonce":"7","value":"0","data":"0xa9059cbb"},"constraints":{"minConfirmations":12}}
+{"transaction":{"chainId":8453,"from":"0x1111111111111111111111111111111111111111","to":"0x2222222222222222222222222222222222222222","nonce":"7","value":"0","data":"0xa9059cbb"},"constraints":{"minConfirmations":12},"insightAssessmentRecordId":123456}
 ```
+
+`insightAssessmentRecordId` is optional and belongs to the same Telegram user. The Bot stores the un-attached scenario report only until its validity window ends (and at most 30 days), then rejects it. Once attached to an action, a separate signed-report copy is retained until 30 days after the requested authorization expiry so delayed finality can still produce the evidence passport after the transaction payload is erased at authorization expiry. The Web review page shows the scenario, verdict, attester, assessment hash, and validity window before wallet signing. A signed report and its context commitment do not establish that the integrator enforces an Insight recommendation or policy gate.
 
 Optional top-level fields are `asset`, `amount`, `expiresAt`, `constraints`, and `contextCommitments`. Asset and amount are descriptive metadata; they do not validate token transfers, price, output, or slippage. The Bot creates no request if the JSON, sender, chain, expiry, constraints, private-chat allowlist, or deployment configuration is invalid.
 
@@ -48,9 +50,15 @@ Optional top-level fields are `asset`, `amount`, `expiresAt`, `constraints`, and
     "maxToleratedReorgDepth": 2,
     "maxGasUsed": "250000"
   },
-  "contextCommitments": []
+  "contextCommitments": [],
+  "insightAssessment": {
+    "request": { "scenario": "base_lending", "input": { "protocolId": "example" } },
+    "decision": { "schema": "insight.telegram-scenario-assessment.v2" }
+  }
 }
 ```
+
+The abbreviated `decision` in this example is shape-only; it must be replaced with the complete signed Insight decision and cannot be submitted as written. The `insightAssessment` object is an optional signed attachment. The service rejects it unless the Insight signature, attester key, validity window, and request binding verify against `https://www.oracleinsight.xyz/.well-known/oracle-keys.json`. It hashes the canonical report bytes with SHA-256 and adds the digest as the `insight.telegram-assessment.v1` context commitment before the EIP-712 intent is prepared. The portal receives only a verified summary; the report itself is bundled into the returned Action Evidence Passport.
 
 The `expiresAt` number above is illustrative; replace it with the current Unix time plus no more than 86,400 seconds. `requestId` is the caller's idempotency key. Reusing it with the same request returns the existing state; changing the payload returns `409`. Requests must expire within 24 hours, are limited to five per Telegram user per hour, and an unused review link expires after at most 10 minutes. After the user accepts the authorization, its short-lived reporting capability remains valid only until the authorization expires. The server validates and canonicalizes every field before messaging the user.
 
@@ -78,7 +86,7 @@ It requires the exact PriorSeal portal `Origin` and the short-lived `X-Telegram-
 }
 ```
 
-The chain must match the signed intent. A request can bind only one transaction hash; a different hash returns `409`. Pending finality returns `202` and an observation job ID. PriorSeal Web checks the same transaction every 15 seconds for up to five minutes while the page remains open; checking again never broadcasts another transaction. If PriorSeal does not provide a trackable job ID, the endpoint returns `503` and requires operator attention; do not resubmit the transaction. A receipt is delivered only after local signature, issuer pin, authorization, intent, chain, and transaction binding checks pass. Non-final, rejected, mismatched, or unverifiable results are never represented as a verified receipt.
+The chain must match the signed intent. A request can bind only one transaction hash; a different hash returns `409`. Pending finality returns `202` and an observation job ID. PriorSeal Web checks the same transaction every 15 seconds for up to five minutes while the page remains open; checking again never broadcasts another transaction. If PriorSeal does not provide a trackable job ID, the endpoint returns `503` and requires operator attention; do not resubmit the transaction. Delivery uses the `includedEvidenceBundle` from the metered observation response and its idempotent recovery path; the Bot does not call the standalone x402 bundle export. Before sending, it builds and verifies an Action Evidence Passport against the pinned PriorSeal key and, when attached, Insight's public key registry and signed authorization-context commitment. Non-final, rejected, mismatched, or unverifiable results are never represented as a verified Passport.
 
 The wallet handoff browser endpoints accept requests only from the exact configured PriorSeal portal origin. The browser receives only the public transaction scope and short-lived capability; it never receives the integration bearer or PriorSeal API key.
 
@@ -90,7 +98,7 @@ The wallet handoff browser endpoints accept requests only from the exact configu
 4. Only after confirmation does the Bot fetch fresh assessment data from Insight. It verifies the signed result and binds it to the submitted request before reporting the result, its limitations, source timestamps, and actual charge.
 5. If a result cannot be verified or delivered, the existing idempotent billing/refund path handles that assessment. This does not authorize or execute a blockchain transaction.
 
-`/unlink` clears pending assessment and action-link state. It does not delete completed Insight billing, accepted PriorSeal authorization records, or saved receipts. Pending action payloads are cleared at link expiry; Bot-side action status metadata is deleted 30 days after the requested authorization expiry. Telegram and PriorSeal apply their own retention policies to delivered messages and signed receipts. Verified BLS source evidence is kept by the Bot for up to 30 days.
+`/unlink` clears pending assessment and action-link state. It does not delete completed Insight billing, accepted PriorSeal authorization records, or saved receipts. Un-attached scenario reports are deleted at signed expiry (at most 30 days). For an unaccepted action, the transaction payload is cleared when its unused review link expires; after acceptance, the full transaction payload is cleared at authorization expiry while the separate attached signed report and Bot-side action status metadata are retained until 30 days after that expiry. Telegram and PriorSeal apply their own retention policies to delivered messages and signed receipts. Verified BLS source evidence is kept by the Bot for up to 30 days.
 
 Quote-preview expiry, assessment collection time, signed-report windows, one-time action-link expiry, authorization expiry, and chain finality are separate time concepts. A historical report or authorization window does not guarantee that market data remain fresh or that a transaction is safe.
 

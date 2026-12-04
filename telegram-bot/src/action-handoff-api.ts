@@ -1,10 +1,25 @@
 import { hashJson } from '../../src/domain/hashing.mjs'
 import {
+  createActionEvidencePassport,
+  buildReviewManifest,
+  verifyActionEvidencePassport,
+  INSIGHT_TELEGRAM_ASSESSMENT_PROFILE,
+  INSIGHT_TELEGRAM_ASSESSMENT_ROLE,
+  verifyInsightTelegramAssessment,
+  normalizeInsightTelegramAssessment,
+  type InsightTelegramAssessmentVerification,
+} from 'priorseal-sdk/verifier'
+import type { KeyEntry, VerificationBundle } from 'priorseal-sdk'
+import type { KeyRegistry as InsightKeyRegistry } from 'verify-insight-receipt'
+import {
   ActionHandoffError,
   hasTelegramActionFeeCommitment,
+  hasTelegramInsightAssessmentCommitment,
   parseTelegramActionChainAllowlist,
   parseTelegramActionRequest,
   parseTelegramActionServiceFeeQuote,
+  serializeTelegramInsightAssessment,
+  telegramInsightAssessmentCommitment,
   telegramActionFeeCommitment,
   validateAcceptedAuthorization,
   validatePinnedPriorSealReceipt,
@@ -15,7 +30,9 @@ import {
 } from './action-handoff.ts'
 
 const MAX_ACTION_BODY_BYTES = 512 * 1024
-const MAX_PRIORSEAL_RESPONSE_BYTES = 2 * 1024 * 1024
+const MAX_PRIORSEAL_RESPONSE_BYTES = 3 * 1024 * 1024
+const MAX_INSIGHT_KEY_REGISTRY_BYTES = 256 * 1024
+const MAX_PASSPORT_BYTES = 4 * 1024 * 1024
 const PORTAL_PATH = '/app/actions/exact-call'
 const VERIFY_PATH = '/app/verify'
 
@@ -26,6 +43,8 @@ type ActionEnv = Cloudflare.Env & {
   TELEGRAM_ACTION_PUBLIC_ORIGIN?: string
   TELEGRAM_ACTION_PORTAL_ORIGIN?: string
   TELEGRAM_ACTION_ALLOWED_CHAIN_IDS?: string
+  INSIGHT_BASE_URL?: string
+  INSIGHT_KEY_REGISTRY_URL?: string
   PRIORSEAL_API_BASE_URL?: string
   PRIORSEAL_AGENT_API_KEY?: string
   PRIORSEAL_RECEIPT_ISSUER?: string
@@ -45,6 +64,21 @@ type HandoffState = Pick<
   | 'markActionRequestDelivered'
   | 'getLocale'
 >
+
+type TelegramInsightAssessmentSummary = {
+  schema: 'insight.telegram-assessment-summary.v1'
+  scenario: string
+  verdict: string
+  assessmentHash: string
+  issuedAt: number
+  validUntil: number
+  attester: string | null
+  keyId: string | null
+  signatureValid: true
+  trusted: true
+  authorizationBinding: true
+  integratorPolicyEnforced: false
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -233,6 +267,7 @@ function formatActionRequest(
     serviceFee: TelegramActionServiceFeeQuote
   },
   locale: 'en' | 'zh',
+  assessmentSummary?: TelegramInsightAssessmentSummary,
 ): string {
   const transaction = request.transaction
   const bytes = (transaction.data.length - 2) / 2
@@ -266,6 +301,16 @@ function formatActionRequest(
     `${locale === 'zh' ? '至少确认数' : 'Minimum confirmations'}: ${request.constraints.minConfirmations}`,
     `${locale === 'zh' ? '授权截止 (UTC)' : 'Authorization expiry (UTC)'}: ${new Date(request.expiresAt * 1000).toISOString()}`,
     ...feeLines,
+    ...(assessmentSummary
+      ? [
+          locale === 'zh'
+            ? `Insight 只读评估：${assessmentSummary.scenario} · ${assessmentSummary.verdict} · ${assessmentSummary.assessmentHash}`
+            : `Insight read-only assessment: ${assessmentSummary.scenario} · ${assessmentSummary.verdict} · ${assessmentSummary.assessmentHash}`,
+          locale === 'zh'
+            ? '该签名报告摘要已绑定到授权上下文；此绑定不代表集成方执行了报告建议或策略门控。'
+            : 'The signed report summary is bound to the authorization context; this does not prove that the integrator enforced its recommendation or policy gate.',
+        ]
+      : []),
     ...(contextLine ? [contextLine] : []),
     locale === 'zh'
       ? '点击打开 PriorSeal Web 检查完整签名范围。只有你在钱包中确认后才会签署；Bot 不持有密钥，也不提交交易。'
@@ -276,6 +321,7 @@ function formatActionRequest(
 async function storeAndDeliverActionRequest(
   action: TelegramActionRequest & { serviceFee: TelegramActionServiceFeeQuote },
   env: ActionEnv,
+  assessmentSummary?: TelegramInsightAssessmentSummary,
 ): Promise<Response> {
   const state = stateFor(env, action.telegramUserId)
   const now = Math.floor(Date.now() / 1000)
@@ -324,7 +370,7 @@ async function storeAndDeliverActionRequest(
     const locale = await state.getLocale(action.telegramUserId)
     const sent = await telegramJson(env, 'sendMessage', {
       chat_id: action.telegramUserId,
-      text: formatActionRequest(action, locale),
+      text: formatActionRequest(action, locale, assessmentSummary),
       disable_web_page_preview: true,
       reply_markup: {
         inline_keyboard: [
@@ -391,8 +437,26 @@ export async function createTelegramUserActionRequest(
   }
   if (!allowedChainIds.includes(action.transaction.chainId))
     return integrationResponse({ error: 'action_chain_not_enabled' }, 422)
-  if (action.contextCommitments.length >= 16)
-    return integrationResponse({ error: 'action_context_limit_reserved_for_service_fee' }, 400)
+  let normalizedValue: Record<string, unknown> = value
+  let reportCommitments: TelegramActionRequest['contextCommitments'] = []
+  let assessmentSummary: TelegramInsightAssessmentSummary | undefined
+  if (action.insightAssessment) {
+    try {
+      const verified = await validateInsightAssessment(env, action.insightAssessment, Math.floor(Date.now() / 1000))
+      if (action.expiresAt > verified.verification.validUntil!)
+        return integrationResponse({ error: 'insight_assessment_expires_before_action' }, 422)
+      reportCommitments = [await telegramInsightAssessmentCommitment(verified.rawJson)]
+      normalizedValue = { ...value, insightAssessment: verified.normalized }
+      assessmentSummary = summarizeInsightAssessment(verified.verification)
+    } catch (error) {
+      const code = error instanceof ActionHandoffError ? error.code : 'INSIGHT_ASSESSMENT_UNVERIFIED'
+      const status = code.startsWith('INSIGHT_KEY_REGISTRY_UNAVAILABLE') ? 503 : 422
+      return integrationResponse({ error: code.toLowerCase() }, status)
+    }
+  }
+  const reservedCommitments = reportCommitments.length + 1
+  if (action.contextCommitments.length + reservedCommitments > 16)
+    return integrationResponse({ error: 'action_context_limit_reserved_for_integrity' }, 400)
   let serviceFee: TelegramActionServiceFeeQuote
   try {
     serviceFee = await resolveActionServiceFee(env)
@@ -406,17 +470,17 @@ export async function createTelegramUserActionRequest(
   try {
     pricedAction = await parseTelegramActionRequest(
       {
-        ...value,
+        ...normalizedValue,
         telegramUserId,
-        contextCommitments: [...action.contextCommitments, commitment],
+        contextCommitments: [...action.contextCommitments, ...reportCommitments, commitment],
       },
       Math.floor(Date.now() / 1000),
-      { allowServiceFeeCommitment: true },
+      { allowServiceFeeCommitment: true, allowInsightAssessmentCommitment: true },
     )
   } catch {
     return integrationResponse({ error: 'action_service_fee_binding_failed' }, 503)
   }
-  return storeAndDeliverActionRequest({ ...pricedAction, serviceFee }, env)
+  return storeAndDeliverActionRequest({ ...pricedAction, serviceFee }, env, assessmentSummary)
 }
 
 async function telegramJson(
@@ -437,6 +501,7 @@ async function telegramJson(
     }
     const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
       method: 'POST',
+      redirect: 'error',
       ...(document
         ? { body: form }
         : {
@@ -491,6 +556,7 @@ async function priorSealFetch(
   const response = await fetch(url, {
     ...init,
     headers,
+    redirect: 'error',
     signal: init.signal ?? AbortSignal.timeout(20_000),
   })
   const text = await readBoundedText(response, MAX_PRIORSEAL_RESPONSE_BYTES)
@@ -503,6 +569,35 @@ async function priorSealFetch(
   }
   if (!response.ok) throw new ActionHandoffError(`PRIORSEAL_HTTP_${response.status}`)
   return value
+}
+
+async function observationIdempotencyKey(
+  requestId: string,
+  chainId: number,
+  txHash: string,
+): Promise<string> {
+  return `telegram-action:${await hashJson({ requestId, txHash: txHash.toLowerCase(), chainId })}`
+}
+
+async function recoverIncludedObservationDelivery(
+  env: ActionEnv,
+  row: NonNullable<Awaited<ReturnType<HandoffState['getActionHandoffByRequestId']>>>,
+  requestId: string,
+): Promise<unknown> {
+  if (!row.authorizationId || !row.chainId || !row.txHash) throw new ActionHandoffError('OBSERVATION_BINDING_MISSING')
+  return priorSealFetch(
+    env,
+    '/v1/executions/observe',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        authorizationId: row.authorizationId,
+        chainId: row.chainId,
+        txHash: row.txHash,
+      }),
+    },
+    await observationIdempotencyKey(requestId, row.chainId, row.txHash),
+  )
 }
 
 function sumUsd(values: string[]): string | null {
@@ -604,6 +699,100 @@ async function resolveActionServiceFee(env: ActionEnv): Promise<TelegramActionSe
   return serviceFee
 }
 
+async function fetchInsightKeyRegistry(env: ActionEnv): Promise<unknown> {
+  let base: URL
+  let registryUrl: URL
+  try {
+    base = new URL(env.INSIGHT_BASE_URL ?? 'https://www.oracleinsight.xyz')
+    registryUrl = new URL(env.INSIGHT_KEY_REGISTRY_URL ?? '/.well-known/oracle-keys.json', base)
+  } catch {
+    throw new ActionHandoffError('INSIGHT_KEY_REGISTRY_NOT_CONFIGURED')
+  }
+  if (base.origin !== 'https://www.oracleinsight.xyz' || base.protocol !== 'https:' ||
+      registryUrl.origin !== base.origin || registryUrl.pathname !== '/.well-known/oracle-keys.json' ||
+      registryUrl.search || registryUrl.hash || registryUrl.username || registryUrl.password) {
+    throw new ActionHandoffError('INSIGHT_KEY_REGISTRY_INVALID')
+  }
+  const response = await fetch(registryUrl, {
+    headers: { Accept: 'application/json' },
+    cache: 'no-store',
+    redirect: 'error',
+    signal: AbortSignal.timeout(8_000),
+  })
+  const text = await readBoundedText(response, MAX_INSIGHT_KEY_REGISTRY_BYTES)
+  if (text === null || !response.ok) throw new ActionHandoffError('INSIGHT_KEY_REGISTRY_UNAVAILABLE')
+  try {
+    const registry: unknown = JSON.parse(text)
+    if (!isRecord(registry)) throw new Error('invalid')
+    return registry
+  } catch {
+    throw new ActionHandoffError('INSIGHT_KEY_REGISTRY_INVALID')
+  }
+}
+
+async function validateInsightAssessment(
+  env: ActionEnv,
+  assessment: NonNullable<TelegramActionRequest['insightAssessment']>,
+  now: number,
+): Promise<{ normalized: NonNullable<TelegramActionRequest['insightAssessment']>; rawJson: string; verification: InsightTelegramAssessmentVerification }> {
+  const keyRegistry = await fetchInsightKeyRegistry(env)
+  const verification = await verifyInsightTelegramAssessment(assessment, { keyRegistry, now })
+  if (!verification.valid || !verification.signatureValid || !verification.trusted ||
+      verification.issuedAt === null || verification.validUntil === null || verification.validUntil <= now) {
+    throw new ActionHandoffError('INSIGHT_ASSESSMENT_UNVERIFIED')
+  }
+  const normalized = normalizeInsightTelegramAssessment(assessment) as NonNullable<TelegramActionRequest['insightAssessment']>
+  const rawJson = serializeTelegramInsightAssessment(normalized)
+  if (new TextEncoder().encode(rawJson).byteLength > 200_000) throw new ActionHandoffError('INSIGHT_ASSESSMENT_ATTACHMENT_TOO_LARGE')
+  return { normalized, rawJson, verification }
+}
+
+function summarizeInsightAssessment(
+  verification: InsightTelegramAssessmentVerification,
+): TelegramInsightAssessmentSummary {
+  if (
+    !verification.valid ||
+    !verification.signatureValid ||
+    !verification.trusted ||
+    !verification.scenario ||
+    !verification.verdict ||
+    !verification.assessmentHash ||
+    verification.issuedAt === null ||
+    verification.validUntil === null
+  )
+    throw new ActionHandoffError('INSIGHT_ASSESSMENT_UNVERIFIED')
+  return {
+    schema: 'insight.telegram-assessment-summary.v1',
+    scenario: verification.scenario,
+    verdict: verification.verdict,
+    assessmentHash: verification.assessmentHash,
+    issuedAt: verification.issuedAt,
+    validUntil: verification.validUntil,
+    attester: verification.attester,
+    keyId: verification.keyId,
+    signatureValid: true,
+    trusted: true,
+    authorizationBinding: true,
+    integratorPolicyEnforced: false,
+  }
+}
+
+function insightAssessmentFromStoredRequest(
+  row: NonNullable<Awaited<ReturnType<HandoffState['getActionHandoffByRequestId']>>>,
+): NonNullable<TelegramActionRequest['insightAssessment']> | null {
+  const storedJson = row.insightAssessmentJson ?? row.requestJson
+  if (!storedJson) return null
+  try {
+    const value: unknown = JSON.parse(storedJson)
+    if (!isRecord(value)) return null
+    const assessment = isRecord(value.insightAssessment) ? value.insightAssessment : value
+    if (!isRecord(assessment.request) || !isRecord(assessment.decision)) return null
+    return { request: assessment.request, decision: assessment.decision }
+  } catch {
+    return null
+  }
+}
+
 function integrationResponse(body: unknown, status = 200, origin?: string): Response {
   return json(body, status, origin ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {})
 }
@@ -631,13 +820,29 @@ async function deliverReceipt(
   requestId: string,
   row: NonNullable<Awaited<ReturnType<HandoffState['getActionHandoffByRequestId']>>>,
   receiptValue: unknown,
+  includedBundleValue: unknown,
 ): Promise<boolean> {
   const pinned = pinnedKey(env)
-  if (!pinned || !row.authorizationId || !row.txHash || !row.chainId) return false
+  if (!pinned || !row.authorizationId || !row.txHash || !row.chainId || !isRecord(includedBundleValue)) return false
+  const includedBundle = includedBundleValue
+  if (
+    includedBundle.schema !== 'priorseal.verification-bundle.v1' ||
+    !isRecord(includedBundle.receipt) ||
+    !isRecord(includedBundle.keyRegistry) ||
+    !isRecord(receiptValue)
+  )
+    return false
+  let sameReceipt = false
+  try {
+    sameReceipt = (await hashJson(includedBundle.receipt)) === (await hashJson(receiptValue))
+  } catch {
+    return false
+  }
+  if (!sameReceipt) return false
   let validated: Awaited<ReturnType<typeof validatePinnedPriorSealReceipt>>
   try {
     validated = await validatePinnedPriorSealReceipt(
-      receiptValue,
+      includedBundle.receipt,
       {
         authorizationId: row.authorizationId,
         intentHash: row.intentHash,
@@ -649,16 +854,89 @@ async function deliverReceipt(
   } catch {
     return false
   }
-  const receipt = receiptValue as Record<string, unknown>
-  const serialized = JSON.stringify(receipt)
+  const receipt = includedBundle.receipt
+  const insightAssessment = insightAssessmentFromStoredRequest(row)
+  const attachments: Array<{ id: string; role: string; profile: string; rawJson: string }> = []
+  let insightKeyRegistry: unknown
+  if (insightAssessment) {
+    try {
+      insightKeyRegistry = await fetchInsightKeyRegistry(env)
+      const verification = await verifyInsightTelegramAssessment(insightAssessment, {
+        keyRegistry: insightKeyRegistry,
+        now: Math.floor(Date.now() / 1000),
+        allowHistorical: true,
+      })
+      const rawJson = serializeTelegramInsightAssessment(insightAssessment)
+      if (!verification.valid || !verification.signatureValid || !verification.trusted)
+        return false
+      attachments.push({
+        id: 'insight-telegram-assessment',
+        role: INSIGHT_TELEGRAM_ASSESSMENT_ROLE,
+        profile: INSIGHT_TELEGRAM_ASSESSMENT_PROFILE,
+        rawJson,
+      })
+    } catch {
+      return false
+    }
+  } else if (row.requestJson) {
+    try {
+      const stored: unknown = JSON.parse(row.requestJson)
+      const commitments = isRecord(stored) && Array.isArray(stored.contextCommitments) ? stored.contextCommitments : []
+      if (commitments.some((entry) => isRecord(entry) && entry.namespace === 'insight.telegram-assessment.v1'))
+        return false
+    } catch {
+      return false
+    }
+  }
+  let passport: unknown
+  let verificationScope: string
+  try {
+    const trustedKey: KeyEntry = {
+      issuer: pinned.issuer,
+      keyId: pinned.keyId,
+      algorithm: 'Ed25519',
+      publicKey: pinned.publicKeyPem,
+      status: 'active',
+      validFrom: null,
+      validUntil: null,
+    }
+    const reviewManifest = await buildReviewManifest({
+      bundle: includedBundleValue as VerificationBundle,
+      attachments,
+      expectedTxHash: row.txHash,
+    })
+    passport = await createActionEvidencePassport({
+      title: insightAssessment ? 'Insight + PriorSeal Action Evidence Passport' : 'PriorSeal Action Evidence Passport',
+      reviewManifest,
+    })
+    const checked = await verifyActionEvidencePassport(passport, {
+      trustedKeys: [trustedKey],
+      expectedAudience: 'priorseal',
+      ...(insightKeyRegistry ? { insightKeyRegistry: insightKeyRegistry as InsightKeyRegistry } : {}),
+    })
+    if (
+      !checked.valid ||
+      !checked.review ||
+      checked.review.relations.transaction !== true ||
+      (insightAssessment && checked.review.relations.insightTelegramAssessmentBinding !== true)
+    )
+      return false
+    verificationScope = checked.review.priorSeal.verificationScope
+  } catch {
+    return false
+  }
+  const serialized = JSON.stringify(passport)
   const bytes = new TextEncoder().encode(serialized)
-  if (bytes.byteLength > 1_000_000) return false
+  if (bytes.byteLength > MAX_PASSPORT_BYTES) return false
   const locale = await state.getLocale(row.telegramUserId)
-  const summary = receiptSummary(receipt, validated.verification.verificationScope)
-  const caption =
-    locale === 'zh'
-      ? `PriorSeal 收据已使用 Bot 固定的签发公钥在本地核验。\n结果：${summary.outcome} · 合规：${summary.status}\n核验范围：${summary.verificationScope}。签名核验不代表操作合规或成功；请在独立验证器复核附件。`
-      : `PriorSeal receipt verified locally against the bot's pinned issuer key.\nOutcome: ${summary.outcome} · compliance: ${summary.status}\nVerification scope: ${summary.verificationScope}. Signature verification alone does not mean the action was compliant or successful; review the attachment in the independent verifier.`
+  const summary = receiptSummary(receipt, verificationScope)
+  const caption = insightAssessment
+    ? locale === 'zh'
+      ? `Insight + PriorSeal 动作凭证包已在本地独立核验。\n结果：${summary.outcome} · 合规：${summary.status}\n核验范围：${summary.verificationScope}。Insight 签名和授权上下文绑定已核验；这不代表集成方执行了其策略门控。签名核验也不代表操作合规或成功。`
+      : `Insight + PriorSeal Action Evidence Passport verified locally.\nOutcome: ${summary.outcome} · compliance: ${summary.status}\nVerification scope: ${summary.verificationScope}. The Insight signature and authorization-context binding were verified; this does not prove that the integrator enforced its policy gate. Signature verification alone does not mean the action was compliant or successful.`
+    : locale === 'zh'
+      ? `PriorSeal 动作凭证包已在本地独立核验。\n结果：${summary.outcome} · 合规：${summary.status}\n核验范围：${summary.verificationScope}。签名核验不代表操作合规或成功。`
+      : `PriorSeal Action Evidence Passport verified locally.\nOutcome: ${summary.outcome} · compliance: ${summary.status}\nVerification scope: ${summary.verificationScope}. Signature verification alone does not mean the action was compliant or successful.`
   const delivered = await telegramJson(
     env,
     'sendDocument',
@@ -676,7 +954,7 @@ async function deliverReceipt(
         ],
       },
     },
-    { bytes, filename: `${validated.receiptId}.json` },
+    { bytes, filename: `${validated.receiptId}.action-evidence-passport.json` },
   )
   if (!delivered) return false
   await state.markActionReceiptDelivered(requestId, validated.receiptId, Math.floor(Date.now() / 1000))
@@ -718,8 +996,13 @@ async function handleExecution(request: Request, env: ActionEnv, requestId: stri
   if (row.receiptId && row.status === 'RECEIPT_VERIFIED') {
     if (!row.receiptDelivered) {
       try {
-        const receipt = await priorSealFetch(env, `/v1/receipts/${encodeURIComponent(row.receiptId)}`)
-        await deliverReceipt(env, state, requestId, row, receipt)
+        const recovered = await recoverIncludedObservationDelivery(env, row, requestId)
+        const recoveredRoot = isRecord(recovered) && isRecord(recovered.result) ? recovered.result : recovered
+        const receipt = isRecord(recoveredRoot) && isRecord(recoveredRoot.receipt)
+          ? recoveredRoot.receipt
+          : await priorSealFetch(env, `/v1/receipts/${encodeURIComponent(row.receiptId)}`)
+        const bundle = isRecord(recoveredRoot) ? recoveredRoot.includedEvidenceBundle : undefined
+        await deliverReceipt(env, state, requestId, row, receipt, bundle)
       } catch {
         /* status response remains authoritative */
       }
@@ -734,11 +1017,19 @@ async function handleExecution(request: Request, env: ActionEnv, requestId: stri
   }
 
   let observation: unknown
+  let recoveredDelivery: unknown
   let observationJobId = row.observationJobId
   try {
     if (observationJobId) {
       const job = await priorSealFetch(env, `/v1/observation-jobs/${encodeURIComponent(observationJobId)}`)
-      if (isRecord(job) && isRecord(job.result)) observation = job.result
+      if (isRecord(job) && isRecord(job.result)) {
+        observation = job.result
+        try {
+          recoveredDelivery = await recoverIncludedObservationDelivery(env, row, requestId)
+        } catch {
+          /* The job result may still carry a valid receipt; passport delivery remains pending. */
+        }
+      }
       else if (isRecord(job) && ['FAILED', 'UNDETERMINED'].includes(String(job.state))) {
         await state.updateActionHandoffObservation({
           requestId,
@@ -761,7 +1052,6 @@ async function handleExecution(request: Request, env: ActionEnv, requestId: stri
           observationJobId,
         })
     } else {
-      const idem = `telegram-action:${await hashJson({ requestId, txHash: input.txHash.toLowerCase(), chainId: input.chainId })}`
       observation = await priorSealFetch(
         env,
         '/v1/executions/observe',
@@ -773,7 +1063,7 @@ async function handleExecution(request: Request, env: ActionEnv, requestId: stri
             txHash: input.txHash,
           }),
         },
-        idem,
+        await observationIdempotencyKey(requestId, Number(input.chainId), input.txHash),
       )
     }
   } catch {
@@ -789,7 +1079,11 @@ async function handleExecution(request: Request, env: ActionEnv, requestId: stri
 
   if (!isRecord(observation)) return integrationResponse({ error: 'priorseal_observation_invalid' }, 502)
   const root = isRecord(observation.result) ? observation.result : observation
-  const receiptValue = root.receipt
+  const recoveredRoot = isRecord(recoveredDelivery) && isRecord(recoveredDelivery.result)
+    ? recoveredDelivery.result
+    : recoveredDelivery
+  const receiptValue = root.receipt ?? (isRecord(recoveredRoot) ? recoveredRoot.receipt : undefined)
+  const includedBundleValue = root.includedEvidenceBundle ?? (isRecord(recoveredRoot) ? recoveredRoot.includedEvidenceBundle : undefined)
   const observationRecord = isRecord(root.observation) ? root.observation : null
   const observationStatus = typeof observationRecord?.status === 'string' ? observationRecord.status : 'UNKNOWN'
   if (!observationJobId && isRecord(observation.observationJob) && typeof observation.observationJob.jobId === 'string')
@@ -823,7 +1117,9 @@ async function handleExecution(request: Request, env: ActionEnv, requestId: stri
         now: Math.floor(Date.now() / 1000),
       })
       const latest = await state.getActionHandoffByRequestId(requestId)
-      const delivered = latest ? await deliverReceipt(env, state, requestId, latest, receiptValue) : false
+      const delivered = latest
+        ? await deliverReceipt(env, state, requestId, latest, receiptValue, includedBundleValue)
+        : false
       return integrationResponse({
         requestId,
         status: 'RECEIPT_VERIFIED',
@@ -833,6 +1129,7 @@ async function handleExecution(request: Request, env: ActionEnv, requestId: stri
         compliance: summary.status,
         verificationScope: summary.verificationScope,
         receiptDelivered: delivered,
+        ...(delivered ? {} : { evidencePassportDelivered: false }),
       })
     } catch {
       await state.updateActionHandoffObservation({
@@ -1033,6 +1330,7 @@ export async function handleTelegramActionHandoffApi(
     try {
       parsedAction = await parseTelegramActionRequest(requestValue, Math.floor(Date.now() / 1000), {
         allowServiceFeeCommitment: true,
+        allowInsightAssessmentCommitment: true,
       })
     } catch {
       return integrationResponse({ error: 'action_request_invalid' }, 500, origin)
@@ -1043,8 +1341,30 @@ export async function handleTelegramActionHandoffApi(
       !(await hasTelegramActionFeeCommitment(serviceFee, parsedAction.contextCommitments))
     )
       return integrationResponse({ error: 'action_service_fee_commitment_invalid' }, 500, origin)
-    const { telegramUserId: _telegramUserId, ...publicRequest } = parsedAction
-    const publicAction = { ...publicRequest, serviceFee }
+    let assessmentSummary: TelegramInsightAssessmentSummary | undefined
+    if (parsedAction.insightAssessment) {
+      try {
+        const verified = await validateInsightAssessment(env, parsedAction.insightAssessment, Math.floor(Date.now() / 1000))
+        if (
+          parsedAction.expiresAt > verified.verification.validUntil! ||
+          !(await hasTelegramInsightAssessmentCommitment(verified.rawJson, parsedAction.contextCommitments))
+        )
+          return integrationResponse({ error: 'insight_assessment_binding_invalid' }, 500, origin)
+        assessmentSummary = summarizeInsightAssessment(verified.verification)
+      } catch {
+        return integrationResponse({ error: 'insight_assessment_unverified' }, 503, origin)
+      }
+    } else if (
+      parsedAction.contextCommitments.some((entry) => entry.namespace === 'insight.telegram-assessment.v1')
+    ) {
+      return integrationResponse({ error: 'insight_assessment_binding_invalid' }, 500, origin)
+    }
+    const {
+      telegramUserId: _telegramUserId,
+      insightAssessment: _insightAssessment,
+      ...publicRequest
+    } = parsedAction
+    const publicAction = { ...publicRequest, serviceFee, ...(assessmentSummary ? { insightAssessmentSummary: assessmentSummary } : {}) }
     return integrationResponse(publicAction, 200, origin)
   }
 
