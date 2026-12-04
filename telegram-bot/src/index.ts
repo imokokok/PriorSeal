@@ -1813,6 +1813,7 @@ export default {
     let reply: string | null = null
     let replyMarkup: Record<string, unknown> | undefined
     let evidenceDocument: { recordId: number; value: unknown } | undefined
+    let linkedScenarioReportRecordId: number | null = null
     let reservedFreeTrial = false
     let reservedSponsoredBudget = false
     let successfulPolymarketAssessment = false
@@ -1829,8 +1830,29 @@ export default {
         if (available < currentCost) throw new Error('CREDIT_EXHAUSTED')
         linkedAssessmentForRefund = { telegramUserId: message.chat.id, updateId: update.update_id }
         const assessed = await assessLinkedScenario(env, message.chat.id, update.update_id, confirmedScenario.request, locale)
-        reply = `${assessed.text}\n${locale === 'zh' ? '本报告中的市场数据是评估时的快照，不是实时报价。' : 'The market data in this report is a snapshot at the assessment time, not a live quote.'}`
-        evidenceDocument = { recordId: update.update_id, value: assessed.evidence }
+        const decision = isRecord(assessed.evidence) ? assessed.evidence : null
+        const assessment = decision && isRecord(decision.assessment) ? decision.assessment : null
+        const reportRequest = assessment && isRecord(assessment.request) ? assessment.request : null
+        const reportInput = reportRequest && isRecord(reportRequest.input) ? reportRequest.input : null
+        const attestation = decision && isRecord(decision.attestation) ? decision.attestation : null
+        const attestationData = attestation && isRecord(attestation.data) ? attestation.data : null
+        if (!reportRequest || !reportInput || Object.hasOwn(reportInput, 'accountAddress') || !attestationData || !Number.isSafeInteger(attestationData.validUntil)) throw new Error('SCENARIO_REPORT_BINDING_INVALID')
+        const report = { request: reportRequest, decision: assessed.evidence }
+        const stored = object.storeScenarioAssessment(
+          update.update_id,
+          message.chat.id,
+          confirmedScenario.scenario,
+          JSON.stringify(report.request),
+          JSON.stringify(report.decision),
+          Number(attestationData.validUntil),
+          Math.floor(Date.now() / 1000),
+        )
+        if (!stored) throw new Error('SCENARIO_REPORT_PERSISTENCE_FAILED')
+        linkedScenarioReportRecordId = update.update_id
+        reply = `${locale === 'zh'
+          ? `报告 ID：${update.update_id}。如需把此报告绑定到下一次钱包授权，请在 /authorize JSON 中加入 "insightAssessmentRecordId": ${update.update_id}。`
+          : `Report ID: ${update.update_id}. To bind this report to your next wallet authorization, include "insightAssessmentRecordId": ${update.update_id} in the /authorize JSON.`}\n${assessed.text}\n${locale === 'zh' ? '本报告中的市场数据是评估时的快照，不是实时报价。' : 'The market data in this report is a snapshot at the assessment time, not a live quote.'}`
+        evidenceDocument = { recordId: update.update_id, value: report }
         successfulPolymarketAssessment = true
       } catch (error) {
         const code = safeOperationalErrorCode(error)
@@ -2101,8 +2123,8 @@ export default {
       }
       if (!command.args.trim()) {
         reply = locale === 'zh'
-          ? '用法：/authorize {"transaction":{"chainId":8453,"from":"0x…","to":"0x…","nonce":"0","value":"0","data":"0x…"},"constraints":{"minConfirmations":12}}\n资产、数量和上下文摘要可选且仅作说明。默认授权 1 小时后过期。Bot 会先发送完整交易范围供你核对；钱包授权与提交都必须由你本人明确确认。'
-          : 'Usage: /authorize {"transaction":{"chainId":8453,"from":"0x…","to":"0x…","nonce":"0","value":"0","data":"0x…"},"constraints":{"minConfirmations":12}}\nAsset, amount and context commitments are optional descriptive fields. Authorization expires in one hour by default. The bot sends the full transaction scope for review; you must explicitly confirm both wallet authorization and transaction submission.'
+          ? '用法：/authorize {"transaction":{"chainId":8453,"from":"0x…","to":"0x…","nonce":"0","value":"0","data":"0x…"},"constraints":{"minConfirmations":12},"insightAssessmentRecordId":123456}\ninsightAssessmentRecordId 可选：填入本 Bot 最近一次可信 Insight 场景报告的 ID，可将签名报告摘要绑定到钱包授权。默认授权 1 小时后过期。钱包授权与交易提交都必须由你本人明确确认。'
+          : 'Usage: /authorize {"transaction":{"chainId":8453,"from":"0x…","to":"0x…","nonce":"0","value":"0","data":"0x…"},"constraints":{"minConfirmations":12},"insightAssessmentRecordId":123456}\ninsightAssessmentRecordId is optional: use the ID of your latest trusted Insight scenario report to bind its signed report summary to the wallet authorization. Authorization expires in one hour by default. You must explicitly confirm both wallet authorization and transaction submission.'
         await sendTelegramMessage(env, message.chat.id, reply)
         return new Response('ok')
       }
@@ -2111,15 +2133,32 @@ export default {
         await sendTelegramMessage(env, message.chat.id, locale === 'zh' ? '请求未创建：请在 /authorize 后发送有效 JSON。没有签署授权或提交交易。' : 'Request not created: send valid JSON after /authorize. No authorization was signed or transaction submitted.')
         return new Response('ok')
       }
-      if (!isRecord(supplied) || Object.keys(supplied).some((key) => !['transaction', 'asset', 'amount', 'expiresAt', 'constraints', 'contextCommitments'].includes(key)) || !isRecord(supplied.transaction)) {
-        await sendTelegramMessage(env, message.chat.id, locale === 'zh' ? '请求未创建：JSON 必须只包含 transaction，以及可选的 asset、amount、expiresAt、constraints、contextCommitments。没有签署授权或提交交易。' : 'Request not created: the JSON must contain transaction and may contain asset, amount, expiresAt, constraints or contextCommitments. No authorization was signed or transaction submitted.')
+      if (!isRecord(supplied) || Object.keys(supplied).some((key) => !['transaction', 'asset', 'amount', 'expiresAt', 'constraints', 'contextCommitments', 'insightAssessmentRecordId'].includes(key)) || !isRecord(supplied.transaction)) {
+        await sendTelegramMessage(env, message.chat.id, locale === 'zh' ? '请求未创建：JSON 必须只包含 transaction，以及可选的 asset、amount、expiresAt、constraints、contextCommitments、insightAssessmentRecordId。没有签署授权或提交交易。' : 'Request not created: the JSON must contain transaction and may contain asset, amount, expiresAt, constraints, contextCommitments or insightAssessmentRecordId. No authorization was signed or transaction submitted.')
         return new Response('ok')
       }
       const now = Math.floor(Date.now() / 1000)
+      const reportId = supplied.insightAssessmentRecordId
+      if (reportId !== undefined && (!Number.isSafeInteger(reportId) || Number(reportId) <= 0)) {
+        await sendTelegramMessage(env, message.chat.id, locale === 'zh'
+          ? '动作请求未创建：insightAssessmentRecordId 必须是正整数报告 ID。没有签署授权或提交交易。'
+          : 'Action request not created: insightAssessmentRecordId must be a positive report ID. No authorization was signed or transaction submitted.')
+        return new Response('ok')
+      }
+      const storedAssessment = reportId === undefined
+        ? null
+        : object.getScenarioAssessment(Number(reportId), message.chat.id, now)
+      if (reportId !== undefined && !storedAssessment) {
+        await sendTelegramMessage(env, message.chat.id, locale === 'zh'
+          ? '动作请求未创建：该 Insight 报告不存在、属于其他 Telegram 用户或已过有效期。没有签署授权或提交交易。'
+          : 'Action request not created: that Insight report is missing, belongs to another Telegram user, or has expired. No authorization was signed or transaction submitted.')
+        return new Response('ok')
+      }
+      const { insightAssessmentRecordId: _insightAssessmentRecordId, ...suppliedAction } = supplied
       const requestId = `tg-${message.chat.id}-${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}`
       const intentId = `tg-${crypto.randomUUID().replaceAll('-', '').slice(0, 24)}`
       const payload = {
-        ...supplied,
+        ...suppliedAction,
         requestId,
         telegramUserId: message.chat.id,
         intentId,
@@ -2128,6 +2167,12 @@ export default {
         expiresAt: supplied.expiresAt ?? now + 3_600,
         constraints: supplied.constraints ?? { minConfirmations: 12 },
         contextCommitments: supplied.contextCommitments ?? [],
+        ...(storedAssessment ? {
+          insightAssessment: {
+            request: JSON.parse(storedAssessment.requestJson) as unknown,
+            decision: JSON.parse(storedAssessment.decisionJson) as unknown,
+          },
+        } : {}),
       }
       const response = await createTelegramUserActionRequest(payload, message.chat.id, env)
       let responseBody: unknown
@@ -2173,8 +2218,8 @@ export default {
       }
     } else if (command.command === 'privacy') {
       reply = locale === 'zh'
-        ? '隐私说明：https://www.oracleinsight.xyz/privacy\n只读评估的市场/路线预览可能在确认前读取并标注时间；评估数据在确认后重新获取。Bot 不连接钱包、不接收私钥、助记词或交易所密钥。PriorSeal 动作请求会短期保存完整交易范围：审查链接最长 10 分钟，交易范围在链接过期后清除；请求状态和回执元数据最多保留至授权过期后 30 天。/cancel 或 /unlink 会清除待处理请求，但不会删除已接受的授权或已完成账单。已发送到 Telegram 的回执文件及 PriorSeal 保存的签名回执各自遵循对应服务的保留策略。已验证 BLS 来源证据最多保存 30 天；完整处理方、留存与删除边界见隐私政策。'
-        : 'Privacy: https://www.oracleinsight.xyz/privacy\nRead-only market and route previews may be fetched before confirmation and are timestamped; assessment data are fetched again after confirmation. The bot never connects to a wallet or collects private keys, seed phrases, or exchange credentials. PriorSeal action requests temporarily retain the full transaction scope: the review link lasts at most 10 minutes, and the transaction payload is cleared after the link expires; request status and receipt metadata are retained until 30 days after authorization expiry. /cancel and /unlink clear pending requests but do not erase accepted authorizations or completed billing records. Receipt files delivered to Telegram and signed receipts stored by PriorSeal follow those services’ own retention policies. Verified BLS source evidence is kept for up to 30 days. The privacy policy describes processors, retention, and deletion limits.'
+          ? '隐私说明：https://www.oracleinsight.xyz/privacy\n只读评估的市场/路线预览可能在确认前读取并标注时间；评估数据在确认后重新获取。Bot 不连接钱包、不接收私钥、助记词或交易所密钥。未附加到动作的可信签名场景报告会在签名有效期结束时删除（最长 30 天），且仅原 Telegram 用户可引用。附加到已接受动作后，签名报告副本将单独保留至请求授权到期后 30 天，以支持延迟最终性验证和生成证据护照。未接受动作的完整交易范围会在未使用的审查链接到期时清除；授权接受后，交易范围在授权到期时清除。请求状态和回执元数据最多保留至授权到期后 30 天。/cancel 或 /unlink 会清除待处理请求，但不会删除已接受的授权或已完成账单。已发送到 Telegram 的回执文件及 PriorSeal 保存的签名回执各自遵循对应服务的保留策略。已验证 BLS 来源证据最多保存 30 天；完整处理方、留存与删除边界见隐私政策。'
+          : 'Privacy: https://www.oracleinsight.xyz/privacy\nRead-only market and route previews may be fetched before confirmation and are timestamped; assessment data are fetched again after confirmation. The bot never connects to a wallet or collects private keys, seed phrases, or exchange credentials. Un-attached trusted signed scenario reports are deleted at signed expiry (at most 30 days), and only the same Telegram user can reference them. Once attached to an accepted action, a separate signed-report copy is retained until 30 days after the requested authorization expires to support delayed finality verification and evidence passport delivery. For an unaccepted action, the full transaction scope is cleared when its unused review link expires; after authorization is accepted, the transaction scope is cleared when the authorization expires. Action status and receipt metadata are retained until 30 days after authorization expiry. /cancel and /unlink clear pending requests but do not erase accepted authorizations or completed billing records. Receipt files delivered to Telegram and signed receipts stored by PriorSeal follow those services’ own retention policies. Verified BLS source evidence is kept for up to 30 days. The privacy policy describes processors, retention, and deletion limits.'
     } else if (command.command === 'usage') {
       try {
         const usage = await telegramUsage(env, message.chat.id)
@@ -2516,6 +2561,8 @@ export default {
     if (evidenceDocument) {
       const reportDelivered = await sendTelegramEvidenceRecord(env, message.chat.id, reply ?? '', evidenceDocument.recordId, evidenceDocument.value)
       if (!reportDelivered) {
+        if (linkedScenarioReportRecordId !== null)
+          object.deleteScenarioAssessment(linkedScenarioReportRecordId, message.chat.id)
         successfulPolymarketAssessment = false
         if (linkedAssessmentForRefund) {
           try { await refundUndeliveredAssessment(env, linkedAssessmentForRefund.telegramUserId, linkedAssessmentForRefund.updateId, linkedAssessmentForRefund.product ?? 'assessment'); linkedAssessmentForRefund = null }
