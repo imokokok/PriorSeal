@@ -16,10 +16,12 @@ if (!rawKey || !/^0x[0-9a-fA-F]{64}$/.test(rawKey)) throw new TypeError("X402_E2
 const signer = privateKeyToAccount(rawKey);
 const subjectAddress = signer.address.toLowerCase();
 if (subjectAddress === ZERO_ADDRESS) throw new TypeError("The staging payer address must be a non-zero public EVM target");
-const targetUrl = new URL("/v1/integration-readiness", STAGING_ORIGIN);
+const resourceUrl = new URL("/v1/verified-action", STAGING_ORIGIN);
+const targetUrl = new URL("/v1/verified-action?operation=readiness", STAGING_ORIGIN);
 targetUrl.searchParams.set("chainId", "84532");
 targetUrl.searchParams.set("subjectAddress", subjectAddress);
 const TARGET_URL = targetUrl.toString();
+const RESOURCE_URL = resourceUrl.toString();
 let signedRequestCount = 0;
 const guardedFetch = async (input, init) => {
   const request = new Request(input, { ...init, redirect: "error" });
@@ -35,7 +37,7 @@ const guardedFetch = async (input, init) => {
 const initial = await guardedFetch(TARGET_URL, { headers: { accept: "application/json" } });
 if (initial.status !== 402) throw new TypeError(`Expected the initial staging quote to be HTTP 402, got ${initial.status}`);
 await initial.body?.cancel();
-console.log(JSON.stringify({ stage: "quote-validated", resourceUrl: TARGET_URL, subjectAddress, network: NETWORK, asset: ASSET, payTo: PAY_TO, amount: AMOUNT }));
+console.log(JSON.stringify({ stage: "quote-validated", resourceUrl: RESOURCE_URL, requestUrl: TARGET_URL, subjectAddress, network: NETWORK, asset: ASSET, payTo: PAY_TO, amount: AMOUNT }));
 const client = x402Client.fromConfig({ schemes: [{ network: NETWORK, client: new ExactEvmScheme(signer), x402Version: 2 }] });
 const response = await wrapFetchWithPayment(guardedFetch, client)(TARGET_URL, { headers: { accept: "application/json" } });
 if (!response.ok) throw new TypeError(`Paid staging request failed with HTTP ${response.status}: ${safeErrorText(await response.text())}`);
@@ -44,10 +46,10 @@ const report = await response.json();
 assertReadinessReport(report, subjectAddress);
 const receipt = decodeBase64Json(response.headers.get("payment-response"), "PAYMENT-RESPONSE");
 if (receipt.success !== true || receipt.network !== NETWORK || receipt.amount !== void 0 && receipt.amount !== AMOUNT || typeof receipt.transaction !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(receipt.transaction) || typeof receipt.payer !== "string" || receipt.payer.toLowerCase() !== subjectAddress) throw new TypeError("Paid staging response did not contain a matching successful settlement receipt");
-console.log(JSON.stringify({ stage: "target-readiness-confirmed", status: response.status, resourceUrl: TARGET_URL, subjectAddress, network: NETWORK, asset: ASSET, amount: AMOUNT, receiptAmount: receipt.amount ?? null, payTo: PAY_TO, payer: receipt.payer, transaction: receipt.transaction, readinessId: report.readinessId }));
+console.log(JSON.stringify({ stage: "target-readiness-confirmed", status: response.status, resourceUrl: RESOURCE_URL, requestUrl: TARGET_URL, subjectAddress, network: NETWORK, asset: ASSET, amount: AMOUNT, receiptAmount: receipt.amount ?? null, payTo: PAY_TO, payer: receipt.payer, transaction: receipt.transaction, readinessId: report.readinessId }));
 function assertExpectedChallenge(header) {
   const challenge = decodeBase64Json(header, "PAYMENT-REQUIRED");
-  if (challenge.x402Version !== 2 || !record(challenge.resource) || challenge.resource.url !== TARGET_URL || !Array.isArray(challenge.accepts)) throw new TypeError("Staging payment challenge does not describe the expected target-readiness resource");
+  if (challenge.x402Version !== 2 || !record(challenge.resource) || challenge.resource.url !== RESOURCE_URL || !Array.isArray(challenge.accepts)) throw new TypeError("Staging payment challenge does not describe the expected Verified Action resource");
   const requirements = challenge.accepts.filter((candidate) => record(candidate) && candidate.scheme === "exact" && candidate.network === NETWORK);
   if (requirements.length !== 1) throw new TypeError("Staging payment challenge must contain exactly one Base Sepolia exact requirement");
   const requirement = requirements[0];

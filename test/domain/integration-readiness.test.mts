@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { buildIntegrationReadiness, signIntegrationReadiness, verifyIntegrationReadiness } from '../../src/domain/integration-readiness.mjs';
+import { buildIntegrationReadiness, signIntegrationReadiness, verifyIntegrationReadiness, VERIFIED_ACTION_READINESS_PATH } from '../../src/domain/integration-readiness.mjs';
 
 const subjectAddress = `0x${'a'.repeat(40)}`;
 const input = {
@@ -16,7 +16,7 @@ const input = {
   issuedAt: 1_000,
   expiresAt: 1_300,
   keyRegistry: { schema: 'priorseal.keys.v1', hash: 'c'.repeat(64), url: 'https://priorseal.test/.well-known/priorseal-keys.json' },
-  payment: { protocol: 'x402' as const, method: 'GET' as const, path: '/v1/integration-readiness' as const, price: '$0.02' },
+  payment: { protocol: 'x402' as const, method: 'GET' as const, path: VERIFIED_ACTION_READINESS_PATH as '/v1/verified-action?operation=readiness', price: '$0.02' },
 };
 
 test('integration-readiness statement is deterministic, signed, and bounded to public read-only facts', () => {
@@ -54,7 +54,7 @@ test('integration-readiness labels the published zero-address request as a smoke
   assert.deepEqual(report.workflow.nextActions[0], {
     rel: 'run_real_target',
     method: 'GET',
-    href: 'https://priorseal.test/v1/integration-readiness?chainId=8453&subjectAddress={publicEvmAddress}',
+    href: 'https://priorseal.test/v1/verified-action?operation=readiness&chainId=8453&subjectAddress={publicEvmAddress}',
     description: 'Replace {publicEvmAddress} with the public EOA or contract that you actually intend to integrate. The zero-address smoke test only verifies discovery, payment, and signed delivery.',
   });
 });
