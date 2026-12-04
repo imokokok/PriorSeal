@@ -88,7 +88,7 @@ test('x402 Credit packs are fixed SKUs that require both the matching checkout r
   const configured = loadRuntimeConfig({ ...x402, PRIORSEAL_AGENT_METER_JSON: agentMeter, PRIORSEAL_X402_CREDIT_PACKS_JSON: packs });
   assert.deepEqual(configured.x402CreditPacks?.packs, [{ packId: 'standard-action', credits: '100', priceUsd: '1.00', checkoutPath: '/v1/verified-action?operation=standard-action' }]);
   assert.throws(() => loadRuntimeConfig({ ...x402, PRIORSEAL_X402_CREDIT_PACKS_JSON: packs }), /requires PRIORSEAL_AGENT_METER_JSON/);
-  assert.throws(() => loadRuntimeConfig({ ...x402, PRIORSEAL_AGENT_METER_JSON: agentMeter, PRIORSEAL_X402_CREDIT_PACKS_JSON: packs.replace('1.00', '0.99') }), /requires an x402 GET route/);
+  assert.throws(() => loadRuntimeConfig({ ...x402, PRIORSEAL_AGENT_METER_JSON: agentMeter, PRIORSEAL_X402_CREDIT_PACKS_JSON: packs.replace('1.00', '0.99') }), /requires a Verified Action operation priced/);
 });
 
 test('Base Sepolia x402 is an explicit staging-only payment rail', () => {
