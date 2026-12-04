@@ -90,6 +90,7 @@ export {
   buildHyperliquidSpotIocIntent,
   buildHyperliquidSpotIocSubmission,
   hyperliquidInsightAssessmentCommitment,
+  hyperliquidInsightOutcomeSettlementCommitment,
   HYPERLIQUID_MAINNET_CHAIN_REF,
   HYPERLIQUID_TESTNET_CHAIN_REF,
   HYPERLIQUID_MAX_SPOT_BUILDER_FEE_TENTHS_BPS,
