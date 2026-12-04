@@ -25,7 +25,6 @@ const LENDING_PROTOCOL_CHAIN: Record<string, number> = {
   'aave-v3-bnb': 56, 'venus-core-bnb': 56, 'lista-moolah-bnb': 56,
   'euler-v2-base': 8453, 'fluid-vault-t1-base': 8453,
   'morpho-blue-hyperevm': 999, 'euler-v2-hyperevm': 999, 'hyperlend-core-hyperevm': 999,
-  'aave-v3-monad': 143, 'morpho-blue-monad': 143, 'euler-v2-monad': 143,
 }
 const EVM_ADDRESS = /^0x[a-fA-F0-9]{40}$/
 const MORPHO_MARKET_ID = /^0x[a-fA-F0-9]{64}$/
@@ -97,14 +96,13 @@ export function parseScenarioMiniAppData(raw: unknown): ScenarioPayload | null {
       !hasOnlyKeys(parsed, envelopeKeys) ||
       !hasOnlyKeys(input, expectedPerpKeys) ||
       (accountReadRequested && !['hyperliquid-perps-mainnet', 'aster-perps-bnb-mainnet'].includes(String(input.protocolId))) ||
-      !['hyperliquid-perps-mainnet', 'synthetix-perps-v3-base', 'aster-perps-bnb-mainnet', 'perpl-perps-monad-mainnet'].includes(String(input.protocolId)) ||
+      !['hyperliquid-perps-mainnet', 'synthetix-perps-v3-base', 'aster-perps-bnb-mainnet'].includes(String(input.protocolId)) ||
       !['open_long', 'open_short'].includes(String(input.action)) ||
       !/^[A-Z][A-Z0-9.-]{0,15}$/.test(String(input.assetSymbol)) ||
-      !['USDC', 'USDT', 'AUSD'].includes(String(input.marginAssetSymbol)) ||
+      !['USDC', 'USDT'].includes(String(input.marginAssetSymbol)) ||
       (input.protocolId === 'hyperliquid-perps-mainnet' && (!['BTC', 'ETH'].includes(String(input.assetSymbol)) || input.marginAssetSymbol !== 'USDC')) ||
       (input.protocolId === 'synthetix-perps-v3-base' && (!['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'PEPE'].includes(String(input.assetSymbol)) || input.marginAssetSymbol !== 'USDC')) ||
       (input.protocolId === 'aster-perps-bnb-mainnet' && (!['BTC', 'ETH'].includes(String(input.assetSymbol)) || input.marginAssetSymbol !== 'USDT')) ||
-      (input.protocolId === 'perpl-perps-monad-mainnet' && (!['BTC', 'ETH', 'SOL', 'MON'].includes(String(input.assetSymbol)) || input.marginAssetSymbol !== 'AUSD')) ||
       !boundedAmount(input.sizeUsd) ||
       !boundedAmount(input.marginValueUsd)
     )

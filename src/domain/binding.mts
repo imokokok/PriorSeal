@@ -1,7 +1,7 @@
 import { canonicalize } from './hashing.mjs';
 import type { SolanaTransactionMessage } from './solana.mjs';
-import { HYPERLIQUID_MAINNET_CHAIN_REF, HYPERLIQUID_SPOT_IOC_PROFILE, normalizeHyperliquidInfoObservationEvidence, normalizeHyperliquidSpotIocExecution, sameHyperliquidSpotIocOrder } from './hyperliquid.mjs';
-import type { HyperliquidInfoObservationEvidence, HyperliquidSpotIocExecution, HyperliquidSpotIocOrder } from './hyperliquid.mjs';
+import { HYPERLIQUID_MAINNET_CHAIN_REF, HYPERLIQUID_TESTNET_CHAIN_REF, HYPERLIQUID_SPOT_IOC_PROFILE, HYPERLIQUID_PERP_IOC_PROFILE, HYPERLIQUID_OUTCOME_IOC_PROFILE, HYPERLIQUID_PERP_IOC_ACTION, HYPERLIQUID_OUTCOME_IOC_ACTION, normalizeHyperliquidInfoObservationEvidence, normalizeHyperliquidIocExecution, sameHyperliquidIocOrder } from './hyperliquid.mjs';
+import type { HyperliquidInfoObservationEvidence, HyperliquidIocExecution, HyperliquidIocOrder } from './hyperliquid.mjs';
 
 export const BINDING_CODES = Object.freeze({
   CHAIN_MISMATCH: 'CHAIN_MISMATCH', SENDER_MISMATCH: 'SENDER_MISMATCH', RECIPIENT_MISMATCH: 'RECIPIENT_MISMATCH',
@@ -46,7 +46,7 @@ export type BindingIntent = {
   eip7702?: { delegateAddress: string; delegateCodeHash: string; authorizationTupleHash?: string } | null;
   constraints?: { minConfirmations?: number | string | null; maxGasUsed?: number | string | null; maxToleratedReorgDepth?: number | null; finalityRequirement?: string | null } | null;
   solanaTransaction?: SolanaTransactionMessage | null;
-  hyperliquidOrder?: HyperliquidSpotIocOrder | null;
+  hyperliquidOrder?: HyperliquidIocOrder | null;
 };
 
 export type BindingExecution = {
@@ -90,7 +90,7 @@ export type BindingExecution = {
   transfers?: unknown[] | null;
   transferMatchUnique?: boolean;
   solanaTransaction?: SolanaTransactionMessage | null;
-  hyperliquidOrder?: HyperliquidSpotIocExecution | null;
+  hyperliquidOrder?: HyperliquidIocExecution | null;
   hyperliquidInfoObservation?: HyperliquidInfoObservationEvidence | null;
 };
 
@@ -104,7 +104,10 @@ export function bindIntentExecution(intent: BindingIntent, execution: BindingExe
   const erc4337 = intent.executionProfile === 'priorseal.execution-profile.erc4337-user-operation.v1';
   const solanaTransaction = intent.executionProfile === 'priorseal.execution-profile.solana-transaction.v2';
   const hyperliquidSpotIoc = intent.executionProfile === HYPERLIQUID_SPOT_IOC_PROFILE;
-  const exactProfile = exactCall || solanaTransaction || hyperliquidSpotIoc;
+  const hyperliquidPerpIoc = intent.executionProfile === HYPERLIQUID_PERP_IOC_PROFILE;
+  const hyperliquidOutcomeIoc = intent.executionProfile === HYPERLIQUID_OUTCOME_IOC_PROFILE;
+  const hyperliquidIoc = hyperliquidSpotIoc || hyperliquidPerpIoc || hyperliquidOutcomeIoc;
+  const exactProfile = exactCall || solanaTransaction || hyperliquidIoc;
   if (execution?.executionDataAvailable === false) reasons.push(BINDING_CODES.EXECUTION_UNAVAILABLE);
   if (execution.chainId !== intent.chainId) reasons.push(BINDING_CODES.CHAIN_MISMATCH);
   if ((execution.chainRef ?? null) !== (intent.chainRef ?? null)) reasons.push(BINDING_CODES.CHAINREF_MISMATCH);
@@ -119,9 +122,13 @@ export function bindIntentExecution(intent: BindingIntent, execution: BindingExe
   if (intent.transactionValue != null && String(execution.nativeValue ?? '') !== String(intent.transactionValue)) reasons.push(BINDING_CODES.TRANSACTION_VALUE_MISMATCH);
   if (solanaTransaction && (!intent.solanaTransaction || !execution.solanaTransaction || canonicalize(intent.solanaTransaction) !== canonicalize(execution.solanaTransaction))) reasons.push(BINDING_CODES.SOLANA_MESSAGE_MISMATCH);
   let hyperliquidOrderMatches = false;
-  if (hyperliquidSpotIoc) {
-    try { hyperliquidOrderMatches = sameHyperliquidSpotIocOrder(intent.hyperliquidOrder, normalizeHyperliquidSpotIocExecution(execution.hyperliquidOrder)); } catch { hyperliquidOrderMatches = false; }
-    if (intent.chainRef !== HYPERLIQUID_MAINNET_CHAIN_REF || !hyperliquidOrderMatches) reasons.push(BINDING_CODES.HYPERLIQUID_ORDER_MISMATCH);
+  if (hyperliquidIoc) {
+    const profile = String(intent.executionProfile);
+    const validOutcomeNetwork = intent.chainRef === HYPERLIQUID_MAINNET_CHAIN_REF || intent.chainRef === HYPERLIQUID_TESTNET_CHAIN_REF;
+    const expectedChainRef = hyperliquidOutcomeIoc ? intent.chainRef : HYPERLIQUID_MAINNET_CHAIN_REF;
+    const expectedAction = hyperliquidPerpIoc ? HYPERLIQUID_PERP_IOC_ACTION : hyperliquidOutcomeIoc ? HYPERLIQUID_OUTCOME_IOC_ACTION : 'HYPERLIQUID_SPOT_IOC_ORDER';
+    try { hyperliquidOrderMatches = sameHyperliquidIocOrder(intent.hyperliquidOrder, normalizeHyperliquidIocExecution(execution.hyperliquidOrder, profile)); } catch { hyperliquidOrderMatches = false; }
+    if ((hyperliquidOutcomeIoc && !validOutcomeNetwork) || intent.chainRef !== expectedChainRef || intent.action !== expectedAction || !hyperliquidOrderMatches) reasons.push(BINDING_CODES.HYPERLIQUID_ORDER_MISMATCH);
     try {
       const evidence = normalizeHyperliquidInfoObservationEvidence(execution.hyperliquidInfoObservation);
       if (!evidence.fillsComplete) reasons.push(BINDING_CODES.EXECUTION_UNAVAILABLE);

@@ -83,15 +83,22 @@ export type {
 } from "./pancakeswap-bnb.js";
 export {
   buildHyperliquidBuilderFeeApproval,
+  buildHyperliquidIocSubmission,
+  buildHyperliquidOutcomeIocIntent,
+  buildHyperliquidPerpIocIntent,
   buildHyperliquidSpotIocBuilderFeeSubmission,
   buildHyperliquidSpotIocIntent,
   buildHyperliquidSpotIocSubmission,
+  hyperliquidInsightAssessmentCommitment,
   HYPERLIQUID_MAINNET_CHAIN_REF,
+  HYPERLIQUID_TESTNET_CHAIN_REF,
   HYPERLIQUID_MAX_SPOT_BUILDER_FEE_TENTHS_BPS,
   HYPERLIQUID_MAX_SPOT_IOC_LIFETIME_MS,
   HYPERLIQUID_OUTCOME_ASSET_ID_MIN,
   HYPERLIQUID_SPOT_IOC_ACTION,
   HYPERLIQUID_SPOT_IOC_PROFILE,
+  HYPERLIQUID_OUTCOME_IOC_ACTION,
+  HYPERLIQUID_OUTCOME_IOC_PROFILE,
   hyperliquidSpotBuilderFeeTerms,
 } from "./hyperliquid-spot.js";
 export type {
@@ -100,6 +107,10 @@ export type {
   HyperliquidSpotIocBuilderFeeSubmission,
   HyperliquidSpotIocIntentInput,
   HyperliquidSpotIocSubmission,
+  HyperliquidPerpIocIntentInput,
+  HyperliquidOutcomeIocIntentInput,
+  HyperliquidInsightAssessmentDigest,
+  HyperliquidInsightAssessmentKind,
 } from "./hyperliquid-spot.js";
 export {
   EXECUTION_COMMERCE_NAMESPACE,
@@ -279,21 +290,6 @@ export type {
   SettlementRereadTransaction,
   SettlementVerificationWithIndependentReread,
 } from "./settlement-independent-reread.js";
-export {
-  INSIGHT_MONAD_LENDING_GUARD_NAMESPACE,
-  INSIGHT_MONAD_LENDING_GUARD_SCHEMA,
-  MONAD_LENDING_GUARD_INTENT_ASSET_PREFIX,
-  monadLendingGuardCommitment,
-  monadLendingGuardIntentAsset,
-  buildMonadLendingGuardBoundIntent,
-  verifyMonadLendingGuardAuthorizationBinding,
-  verifyMonadLendingGuardReceiptBundle,
-  verifyInsightMonadLendingGuardDecision,
-} from "./insight-monad-lending-guard.js";
-export type {
-  InsightMonadLendingGuardDecision,
-  InsightMonadLendingGuardVerification,
-} from "./insight-monad-lending-guard.js";
 export {
   HYPEREVM_CHAIN_ID,
   HYPERLEND_CORE_POOL,

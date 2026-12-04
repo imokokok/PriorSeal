@@ -1,7 +1,7 @@
 // Generated from evidence-api.mts by npm run core:build. Do not edit directly.
 import { hashJson } from "./hashing.mjs";
 import { SOLANA_MAINNET_CAIP2 } from "./solana.mjs";
-import { HYPERLIQUID_MAINNET_CHAIN_REF } from "./hyperliquid.mjs";
+import { HYPERLIQUID_MAINNET_CHAIN_REF, HYPERLIQUID_TESTNET_CHAIN_REF, HYPERLIQUID_PERP_IOC_ACTION, HYPERLIQUID_OUTCOME_IOC_ACTION } from "./hyperliquid.mjs";
 import { VERIFICATION_BUNDLE_SCHEMA } from "./verification-bundle.mjs";
 const EVIDENCE_API_SCHEMA = "priorseal.evidence.v1";
 const EVIDENCE_PROFILE_SCHEMA = "priorseal.evidence-profile.v1";
@@ -56,9 +56,9 @@ function evidenceProfilesForChains(chainIds, nonEvmNetworks = []) {
 }
 function evidenceProfileForExecution(execution) {
   const chainId = safeIntegerOrNull(execution?.chainId);
-  return evidenceProfileForChain(chainId, stringOrNull(execution?.chainRef) ?? (chainId != null && chainId > 0 ? `eip155:${chainId}` : null));
+  return evidenceProfileForChain(chainId, stringOrNull(execution?.chainRef) ?? (chainId != null && chainId > 0 ? `eip155:${chainId}` : null), stringOrNull(execution?.action));
 }
-function evidenceProfileForChain(chainId, chainRef) {
+function evidenceProfileForChain(chainId, chainRef, action) {
   const common = {
     schema: EVIDENCE_PROFILE_SCHEMA,
     capabilities: ["authorization_binding", "execution_observation", "finality_metadata", "signed_receipt", "portable_verification_bundle"],
@@ -67,15 +67,17 @@ function evidenceProfileForChain(chainId, chainRef) {
   if (chainId === 0 && chainRef === SOLANA_MAINNET_CAIP2) {
     return { ...common, id: "priorseal.evidence-profile.solana-transaction.v1", family: "svm", network: SOLANA_MAINNET_CAIP2, chainId };
   }
-  if (chainId === 0 && chainRef === HYPERLIQUID_MAINNET_CHAIN_REF) {
+  if (chainId === 0 && (chainRef === HYPERLIQUID_MAINNET_CHAIN_REF || chainRef === HYPERLIQUID_TESTNET_CHAIN_REF)) {
+    const outcome = action === HYPERLIQUID_OUTCOME_IOC_ACTION || action == null && chainRef === HYPERLIQUID_TESTNET_CHAIN_REF;
+    const perp = action === HYPERLIQUID_PERP_IOC_ACTION;
     return {
       ...common,
-      id: "priorseal.evidence-profile.hyperliquid-spot-ioc.v1",
+      id: outcome ? "priorseal.evidence-profile.hyperliquid-outcome-ioc.v1" : perp ? "priorseal.evidence-profile.hyperliquid-perp-ioc.v1" : "priorseal.evidence-profile.hyperliquid-spot-ioc.v1",
       family: "hypercore",
-      network: HYPERLIQUID_MAINNET_CHAIN_REF,
+      network: chainRef,
       chainId,
       capabilities: [...common.capabilities, "cloid_order_status", "fill_aggregation"],
-      limitations: [...common.limitations, "The execution reference is a Hyperliquid client order id (cloid), not an EVM transaction hash.", "Only HyperCore spot IOC limit orders are profile-bound."]
+      limitations: [...common.limitations, "The execution reference is a Hyperliquid client order id (cloid), not an EVM transaction hash.", ...outcome ? ["HIP-4 observations bind to the selected mainnet or testnet network but do not verify event semantics or settlement."] : perp ? ["HIP-3 oracle and contract semantics require DEX-specific review."] : ["Only HyperCore spot IOC limit orders are profile-bound."]]
     };
   }
   if (chainId != null && chainId > 0) {

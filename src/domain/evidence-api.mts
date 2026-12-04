@@ -1,6 +1,6 @@
 import { hashJson } from './hashing.mjs';
 import { SOLANA_MAINNET_CAIP2 } from './solana.mjs';
-import { HYPERLIQUID_MAINNET_CHAIN_REF } from './hyperliquid.mjs';
+import { HYPERLIQUID_MAINNET_CHAIN_REF, HYPERLIQUID_TESTNET_CHAIN_REF, HYPERLIQUID_PERP_IOC_ACTION, HYPERLIQUID_OUTCOME_IOC_ACTION } from './hyperliquid.mjs';
 import { VERIFICATION_BUNDLE_SCHEMA } from './verification-bundle.mjs';
 
 /**
@@ -16,7 +16,7 @@ type EvidenceBundle = JsonRecord & { schema: typeof VERIFICATION_BUNDLE_SCHEMA; 
 
 export type EvidenceProfile = {
   schema: typeof EVIDENCE_PROFILE_SCHEMA;
-  id: 'priorseal.evidence-profile.evm.v1' | 'priorseal.evidence-profile.solana-transaction.v1' | 'priorseal.evidence-profile.hyperliquid-spot-ioc.v1' | 'priorseal.evidence-profile.unsupported.v1';
+  id: 'priorseal.evidence-profile.evm.v1' | 'priorseal.evidence-profile.solana-transaction.v1' | 'priorseal.evidence-profile.hyperliquid-spot-ioc.v1' | 'priorseal.evidence-profile.hyperliquid-perp-ioc.v1' | 'priorseal.evidence-profile.hyperliquid-outcome-ioc.v1' | 'priorseal.evidence-profile.unsupported.v1';
   family: 'evm' | 'svm' | 'hypercore' | 'unsupported';
   network: string | null;
   chainId: number | null;
@@ -100,10 +100,10 @@ export function evidenceProfilesForChains(chainIds: readonly (number | string)[]
 
 export function evidenceProfileForExecution(execution: JsonRecord | null): EvidenceProfile {
   const chainId = safeIntegerOrNull(execution?.chainId);
-  return evidenceProfileForChain(chainId, stringOrNull(execution?.chainRef) ?? (chainId != null && chainId > 0 ? `eip155:${chainId}` : null));
+  return evidenceProfileForChain(chainId, stringOrNull(execution?.chainRef) ?? (chainId != null && chainId > 0 ? `eip155:${chainId}` : null), stringOrNull(execution?.action));
 }
 
-function evidenceProfileForChain(chainId: number | null, chainRef: string | null): EvidenceProfile {
+function evidenceProfileForChain(chainId: number | null, chainRef: string | null, action?: string | null): EvidenceProfile {
   const common: Pick<EvidenceProfile, 'schema' | 'capabilities' | 'limitations'> = {
     schema: EVIDENCE_PROFILE_SCHEMA,
     capabilities: ['authorization_binding', 'execution_observation', 'finality_metadata', 'signed_receipt', 'portable_verification_bundle'],
@@ -112,15 +112,18 @@ function evidenceProfileForChain(chainId: number | null, chainRef: string | null
   if (chainId === 0 && chainRef === SOLANA_MAINNET_CAIP2) {
     return { ...common, id: 'priorseal.evidence-profile.solana-transaction.v1', family: 'svm', network: SOLANA_MAINNET_CAIP2, chainId };
   }
-  if (chainId === 0 && chainRef === HYPERLIQUID_MAINNET_CHAIN_REF) {
+  if (chainId === 0 && (chainRef === HYPERLIQUID_MAINNET_CHAIN_REF || chainRef === HYPERLIQUID_TESTNET_CHAIN_REF)) {
+    const outcome = action === HYPERLIQUID_OUTCOME_IOC_ACTION
+      || (action == null && chainRef === HYPERLIQUID_TESTNET_CHAIN_REF);
+    const perp = action === HYPERLIQUID_PERP_IOC_ACTION;
     return {
       ...common,
-      id: 'priorseal.evidence-profile.hyperliquid-spot-ioc.v1',
+      id: outcome ? 'priorseal.evidence-profile.hyperliquid-outcome-ioc.v1' : perp ? 'priorseal.evidence-profile.hyperliquid-perp-ioc.v1' : 'priorseal.evidence-profile.hyperliquid-spot-ioc.v1',
       family: 'hypercore',
-      network: HYPERLIQUID_MAINNET_CHAIN_REF,
+      network: chainRef,
       chainId,
       capabilities: [...common.capabilities, 'cloid_order_status', 'fill_aggregation'],
-      limitations: [...common.limitations, 'The execution reference is a Hyperliquid client order id (cloid), not an EVM transaction hash.', 'Only HyperCore spot IOC limit orders are profile-bound.'],
+      limitations: [...common.limitations, 'The execution reference is a Hyperliquid client order id (cloid), not an EVM transaction hash.', ...(outcome ? ['HIP-4 observations bind to the selected mainnet or testnet network but do not verify event semantics or settlement.'] : perp ? ['HIP-3 oracle and contract semantics require DEX-specific review.'] : ['Only HyperCore spot IOC limit orders are profile-bound.'])],
     };
   }
   if (chainId != null && chainId > 0) {

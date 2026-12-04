@@ -110,6 +110,23 @@ export type HyperliquidSpotIocExecution = HyperliquidSpotIocOrder & {
   statusTimestamp: number
 }
 
+export type HyperliquidPerpIocOrder = HyperliquidSpotIocOrder & {
+  marketKind: 'perp'
+  coin: string
+  dex?: string
+  dexIndex?: number
+  marketIndex?: number
+}
+
+export type HyperliquidOutcomeIocOrder = HyperliquidSpotIocOrder & {
+  marketKind: 'outcome'
+  outcomeId: number
+  side: 0 | 1
+}
+
+export type HyperliquidIocOrder = HyperliquidSpotIocOrder | HyperliquidPerpIocOrder | HyperliquidOutcomeIocOrder
+export type HyperliquidIocExecution = HyperliquidSpotIocExecution | (HyperliquidPerpIocOrder & Omit<HyperliquidSpotIocExecution, keyof HyperliquidSpotIocOrder>) | (HyperliquidOutcomeIocOrder & Omit<HyperliquidSpotIocExecution, keyof HyperliquidSpotIocOrder>)
+
 export type HyperliquidTerminalOrderStatus =
   | 'filled' | 'canceled' | 'marginCanceled' | 'vaultWithdrawalCanceled' | 'openInterestCapCanceled'
   | 'selfTradeCanceled' | 'reduceOnlyCanceled' | 'siblingFilledCanceled' | 'delistedCanceled' | 'liquidatedCanceled' | 'scheduledCancel'
@@ -134,7 +151,7 @@ export type HyperliquidInfoObservationEvidence = {
 
 export type Intent = {
   schema?: 'priorseal.intent.v1' | 'priorseal.intent.v2'
-  executionProfile?: 'priorseal.execution-profile.exact-call.v1' | 'priorseal.execution-profile.erc4337-user-operation.v1' | 'priorseal.execution-profile.solana-transaction.v2' | 'priorseal.execution-profile.hyperliquid-spot-ioc.v1' | 'priorseal.execution-profile.hyperliquid-perp-ioc.v1'
+  executionProfile?: 'priorseal.execution-profile.exact-call.v1' | 'priorseal.execution-profile.erc4337-user-operation.v1' | 'priorseal.execution-profile.solana-transaction.v2' | 'priorseal.execution-profile.hyperliquid-spot-ioc.v1' | 'priorseal.execution-profile.hyperliquid-perp-ioc.v1' | 'priorseal.execution-profile.hyperliquid-outcome-ioc.v1'
   intentId: string
   intentHash?: string
   chainId: number | string
@@ -159,7 +176,7 @@ export type Intent = {
   accountCallDataHash?: string
   eip7702?: { delegateAddress: string; delegateCodeHash: string; authorizationTupleHash?: string }
   solanaTransaction?: SolanaTransactionMessage
-  hyperliquidOrder?: HyperliquidSpotIocOrder
+  hyperliquidOrder?: HyperliquidIocOrder
   contextCommitments?: ContextCommitment[]
   constraints?: { minConfirmations?: number; maxGasUsed?: string; maxToleratedReorgDepth?: number; finalityRequirement?: 'CONFIRMATIONS' | 'RPC_FINALIZED' }
 }
@@ -231,7 +248,7 @@ export type Execution = {
   }
   previousBlockHash?: string
   solanaTransaction?: SolanaTransactionMessage
-  hyperliquidOrder?: HyperliquidSpotIocExecution
+  hyperliquidOrder?: HyperliquidIocExecution
   hyperliquidInfoObservation?: HyperliquidInfoObservationEvidence
 }
 
@@ -493,15 +510,15 @@ export type DeploymentCapabilities = {
   checkedAt: number
   evidenceApi?: {
     schema: 'priorseal.evidence.v1'
-    receiptPath: '/v1/evidence/receipts/{receiptId}'
+    receiptPath: '/v1/verified-action?operation=evidence&receiptId={receiptId}'
     profiles: EvidenceProfile[]
     verification: string
     boundaries: string[]
-    commerce: { x402: { enabled: true; price: string; paymentPath: '/v1/evidence/receipts/{receiptId}'; samePriceAs: string } | { enabled: false } }
+    commerce: { x402: { enabled: true; product: 'verified_action'; resource: '/v1/verified-action'; operationParam: 'operation'; operations: { operation: 'evidence' | 'evidence-bundle' | 'fresh-check'; price: string }[] } | { enabled: false } }
   }
   archive: { enabled: boolean; retention: string; scope: string }
   payments?: {
-    x402: { configured: boolean; networks: { family: string; network: string; chainId: number; name: string; asset: string; assetName: string }[]; routes: { method: string; path: string; description: string; price: string }[] }
+    x402: { configured: boolean; networks: { family: string; network: string; chainId: number; name: string; asset: string; assetName: string }[]; routes: { method: string; path: string; description: string; price: string; operationParam?: string; discoveryOperation?: string; pricesByOperation?: Record<string, string> }[] }
     agentCredits: { configured: boolean; creditUnitUsd: string | null; credentialHeader: 'x-priorseal-agent-key' | null; accountStatusPath: '/v1/agent-accounts/self' | null; usagePath: '/v1/agent-accounts/self/usage' | null; routes: { routeId: string; method: 'GET' | 'POST'; path: string; credits: string; priceUsd: string }[] }
     selfserveClaim: { configured: true; method: 'POST'; path: string; chainId: number; asset: string; payTo: string; minPayUsd: string; creditUnitUsd: string } | { configured: false }
   }

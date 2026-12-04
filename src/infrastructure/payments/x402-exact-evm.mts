@@ -6,7 +6,7 @@ import { createHypercoreFacilitatorClient, parseHypercoreFacilitatorConfig, type
 import { HYPERCORE_X402_MAINNET, HYPERCORE_X402_TESTNET, isHypercoreNetwork, type HypercoreX402Network } from './hypercore-x402-protocol.mjs';
 
 /**
- * Payment networks deliberately mirror Insight's production x402 rails.
+ * The public payment registry is intentionally narrower than PriorSeal's execution-chain support.
  * A route advertises only networks enabled by local payee configuration and
  * currently reported by its facilitator; listing a network here is not a
  * claim that its RPC observation, ERC-4337, Safe, or EIP-7702 profiles are
@@ -19,32 +19,16 @@ import { HYPERCORE_X402_MAINNET, HYPERCORE_X402_TESTNET, isHypercoreNetwork, typ
 export const X402_EVM_NETWORKS = Object.freeze([
   { family: 'evm', network: 'eip155:1', chainId: 1, name: 'Ethereum', asset: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', assetName: 'USD Coin', assetVersion: '2' },
   { family: 'evm', network: 'eip155:8453', chainId: 8453, name: 'Base', asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', assetName: 'USD Coin', assetVersion: '2' },
-  { family: 'evm', network: 'eip155:10', chainId: 10, name: 'OP Mainnet', asset: '0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85', assetName: 'USD Coin', assetVersion: '2' },
-  { family: 'evm', network: 'eip155:42161', chainId: 42161, name: 'Arbitrum One', asset: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831', assetName: 'USD Coin', assetVersion: '2' },
-  { family: 'evm', network: 'eip155:137', chainId: 137, name: 'Polygon PoS', asset: '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359', assetName: 'USD Coin', assetVersion: '2' },
-  { family: 'evm', network: 'eip155:43114', chainId: 43114, name: 'Avalanche C-Chain', asset: '0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E', assetName: 'USD Coin', assetVersion: '2' },
-  { family: 'evm', network: 'eip155:1329', chainId: 1329, name: 'Sei', asset: '0xe15fC38F6D8c56aF07bbCBe3BAf5708A2Bf42392', assetName: 'USD Coin', assetVersion: '2' },
-  { family: 'evm', network: 'eip155:196', chainId: 196, name: 'X Layer', asset: '0xB6CEceAB302E2E4948951eE7843FC24E92933061', assetName: 'USD Coin', assetVersion: '2' },
-  { family: 'evm', network: 'eip155:143', chainId: 143, name: 'Monad', asset: '0x754704Bc059F8C67012fEd69BC8A327a5aafb603', assetName: 'USDC', assetVersion: '2' },
-  { family: 'evm', network: 'eip155:999', chainId: 999, name: 'HyperEVM', asset: '0xb88339CB7199b77E23DB6E890353E22632Ba630f', assetName: 'USDC', assetVersion: '2' },
   {
     family: 'evm',
     network: 'eip155:56',
     chainId: 56,
     name: 'BNB Smart Chain',
-    /** Binance-bridged USDC (18 decimals) as listed by the AEON facilitator's exact v2 registry (verified 2026-10-17 in Insight production); the same token PayAI settles on BSC. */
+    /** Binance-bridged USDC (18 decimals); this rail requires a facilitator that verifies its Permit2 mandate flow. */
     asset: '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d',
     assetName: 'USD Coin',
     assetVersion: '2',
     assetDecimals: 18,
-    /**
-     * Binance-pegged tokens are plain ERC-20s without EIP-3009, and the
-     * facilitator serving this rail (PayAI, docs.payai.network/x402/supported-networks)
-     * only supports v2 exact Permit2 payments on BSC. Advertising the transfer
-     * method routes x402 SDK clients to Permit2 signing; the payer must grant
-     * the canonical Permit2 contract one token approval (buyer gas), after
-     * which the facilitator pays settlement gas.
-     */
     assetTransferMethod: 'permit2',
   },
 ] as const);
@@ -93,7 +77,10 @@ type BazaarDiscovery = {
   input?: { queryParams: Record<string, string>; querySchema: { properties: Record<string, BazaarQueryProperty>; required: string[] } };
   output?: { format: string; example: Record<string, unknown> };
 };
-export type X402Route = { method: 'GET'; path: string; description: string; price: string; bazaar?: BazaarDiscovery; regex: RegExp };
+export type X402Route = {
+  method: 'GET'; path: string; description: string; price: string; bazaar?: BazaarDiscovery; regex: RegExp;
+  operationParam?: string; discoveryOperation?: string; pricesByOperation?: Readonly<Record<string, string>>; operation?: string;
+};
 export type X402Config = {
   facilitatorUrl: string;
   /** Per-network facilitator overrides parsed from PRIORSEAL_X402_FACILITATOR_URLS; absent when every rail shares the default facilitator. */
@@ -139,8 +126,8 @@ export type X402Settlement = { success: boolean; transaction: string; network: s
 export type X402NetworkDescriptor = { family: 'evm' | 'svm' | 'hypercore'; network: string; chainId: number; name: string; asset: string; assetName: string };
 
 const BAZAAR_SERVICE = Object.freeze({
-  serviceName: 'PriorSeal Evidence API',
-  tags: ['agent-evidence', 'authorization', 'execution', 'verification', 'x402'],
+  serviceName: 'PriorSeal Verified Action',
+  tags: ['agent-safety', 'authorization', 'execution', 'verification', 'x402'],
   iconUrl: '/priorseal-mark.svg',
 });
 
@@ -266,14 +253,33 @@ function parseHypercoreMerchantConfig(raw: {
   });
 }
 
-export function matchX402Route(config: X402Config | undefined, method: string | undefined, path: string) {
+export function matchX402Route(config: X402Config | undefined, method: string | undefined, path: string, requestUrl?: string) {
   // HEAD matches GET routes: discovery catalog workers (PayAI's catalog worker
   // sends HEAD before GET; x402dash rejects a route on a non-402 probe) refuse
   // routes that answer 405, and RFC semantics say HEAD mirrors GET. The HTTP
   // layer answers HEAD with the bare 402 quote only — never verify/settle.
   const upperMethod = method?.toUpperCase();
   if (!config || (upperMethod !== 'GET' && upperMethod !== 'HEAD')) return undefined;
-  return config.routes.find(route => route.regex.test(path));
+  const route = config.routes.find(candidate => candidate.regex.test(path));
+  if (!route?.pricesByOperation || !route.operationParam || !route.discoveryOperation) return route;
+  let operation = route.discoveryOperation;
+  if (requestUrl !== undefined) {
+    let url: URL;
+    try { url = new URL(requestUrl, 'http://priorseal.local'); } catch { return undefined; }
+    const values = url.searchParams.getAll(route.operationParam);
+    if (values.length === 0 && upperMethod === 'HEAD') operation = route.discoveryOperation;
+    else if (values.length === 1) operation = values[0];
+    else return undefined;
+  }
+  const price = route.pricesByOperation[operation];
+  if (!price) return undefined;
+  const query = route.bazaar?.input;
+  return {
+    ...route,
+    operation,
+    price,
+    ...(query ? { bazaar: { ...route.bazaar!, input: { ...query, queryParams: { ...query.queryParams, [route.operationParam]: operation } } } } : {}),
+  };
 }
 
 /**
@@ -494,7 +500,7 @@ function parseRoutes(value: string) {
   if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > 64) throw new TypeError('PRIORSEAL_X402_ROUTES_JSON must be an array with 1 to 64 GET routes');
   const seen = new Set<string>();
   return parsed.map((entry, index): X402Route => {
-    if (!isRecord(entry) || !sameKeys(entry, ['method', 'path', 'description', 'price'], ['bazaar'])) throw new TypeError(`x402 route ${index} must contain method, path, description, price, and optional bazaar metadata only`);
+    if (!isRecord(entry) || !sameKeys(entry, ['method', 'path', 'description'], ['price', 'pricesByOperation', 'operationParam', 'discoveryOperation', 'bazaar'])) throw new TypeError(`x402 route ${index} has unknown or missing fields`);
     if (entry.method !== 'GET') throw new TypeError(`x402 route ${index} must use GET so a failed settlement cannot follow a write operation`);
     if (typeof entry.path !== 'string' || !entry.path.startsWith('/v1/') || entry.path.includes('?') || entry.path.includes('#') || entry.path.includes('\\') || entry.path.includes('//')) throw new TypeError(`x402 route ${index} must be a clean /v1/ path pattern`);
     const path = entry.path.replace(/\/$/, '');
@@ -503,11 +509,32 @@ function parseRoutes(value: string) {
     seen.add(key);
     if (path.split('/').some(segment => segment === '.' || segment === '..' || (segment.startsWith(':') && !/^:[A-Za-z][A-Za-z0-9_]*$/.test(segment)))) throw new TypeError(`x402 route ${index} contains an invalid path segment`);
     if (typeof entry.description !== 'string' || !entry.description.trim() || entry.description.length > 300) throw new TypeError(`x402 route ${index} must have a description of at most 300 characters`);
-    if (typeof entry.price !== 'string') throw new TypeError(`x402 route ${index} must have a USD price string`);
-    priceToAtomicUnits(entry.price);
+    const dynamicFields = ['pricesByOperation', 'operationParam', 'discoveryOperation'].filter(field => Object.hasOwn(entry, field));
+    const dynamic = dynamicFields.length > 0;
+    if (dynamic) {
+      if (dynamicFields.length !== 3 || Object.hasOwn(entry, 'price') || path.includes(':') || typeof entry.operationParam !== 'string' || !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(entry.operationParam) || typeof entry.discoveryOperation !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(entry.discoveryOperation) || !isRecord(entry.pricesByOperation)) throw new TypeError(`x402 route ${index} dynamic pricing metadata is invalid`);
+      const operationPrices = entry.pricesByOperation;
+      const operations = Object.keys(operationPrices);
+      if (operations.length < 1 || operations.length > 16 || operations.some(operation => !/^[a-z][a-z0-9-]{0,63}$/.test(operation) || typeof operationPrices[operation] !== 'string')) throw new TypeError(`x402 route ${index} operation prices are invalid`);
+      for (const price of Object.values(operationPrices)) priceToAtomicUnits(price as string);
+      if (!operations.includes(entry.discoveryOperation)) throw new TypeError(`x402 route ${index} discovery operation is not priced`);
+    } else {
+      if (typeof entry.price !== 'string') throw new TypeError(`x402 route ${index} must have a USD price string`);
+      priceToAtomicUnits(entry.price);
+    }
     const regex = new RegExp(`^${path.split('/').map(segment => segment.startsWith(':') ? '[^/]+' : escapeRegex(segment)).join('/')}/?$`);
     const bazaar = entry.bazaar === undefined ? undefined : parseBazaarDiscovery(entry.bazaar, index);
-    return { method: 'GET', path, description: entry.description.trim(), price: entry.price, ...(bazaar ? { bazaar } : {}), regex };
+    if (dynamic) {
+      const input = bazaar?.input;
+      const operationSchema = input?.querySchema.properties[entry.operationParam as string];
+      if (!input || input.queryParams[entry.operationParam as string] !== entry.discoveryOperation || !operationSchema || !operationSchema.pattern) throw new TypeError(`x402 route ${index} Bazaar query metadata must declare its dynamic operation`);
+      let operationPattern: RegExp;
+      try { operationPattern = new RegExp(operationSchema.pattern); } catch { throw new TypeError(`x402 route ${index} operation pattern is invalid`); }
+      if (Object.keys(entry.pricesByOperation as Record<string, unknown>).some(operation => !operationPattern.test(operation))) throw new TypeError(`x402 route ${index} Bazaar operation schema does not cover every priced operation`);
+      const pricesByOperation = Object.fromEntries(Object.entries(entry.pricesByOperation as Record<string, string>));
+      return { method: 'GET', path, description: entry.description.trim(), price: pricesByOperation[entry.discoveryOperation as string], pricesByOperation, operationParam: entry.operationParam as string, discoveryOperation: entry.discoveryOperation as string, ...(bazaar ? { bazaar } : {}), regex };
+    }
+    return { method: 'GET', path, description: entry.description.trim(), price: entry.price as string, ...(bazaar ? { bazaar } : {}), regex };
   });
 }
 
@@ -650,42 +677,13 @@ function bazaarSchema(pathParamNames: string[], querySchema?: NonNullable<Bazaar
 }
 
 function bazaarOutput(path: string) {
-  if (path.endsWith('/bundle')) {
+  if (path === '/v1/verified-action') {
     return {
       type: 'json',
-      format: 'priorseal.verification-bundle.v1',
-      example: {
-        schema: 'priorseal.verification-bundle.v1',
-        receipt: { receiptId: 'psr_example', executionStatus: 'COMPLETED' },
-        keyRegistry: { schema: 'priorseal.keys.v1', keys: [] },
-        bundleHash: '0'.repeat(64),
-      },
+      format: 'priorseal.verified-action.v1',
+      example: { schema: 'priorseal.verified-action.v1', operation: 'evidence', serviceCapacityOnly: true },
     };
   }
-  if (path.endsWith('/check')) {
-    return {
-      type: 'json',
-      format: 'priorseal.fresh-evidence-check.v1',
-      example: {
-        schema: 'priorseal.fresh-evidence-check.v1',
-        checkId: 'psc_example',
-        receiptVerification: { valid: true, code: 'OK' },
-        current: { status: 'CONFIRMED', finalityState: 'FINALIZED' },
-        issuer: 'priorseal.xyz',
-        algorithm: 'Ed25519',
-      },
-    };
-  }
-  if (path.startsWith('/v1/evidence/receipts/')) return {
-    type: 'json',
-    format: 'priorseal.evidence.v1',
-    example: {
-      schema: 'priorseal.evidence.v1',
-      evidenceId: 'pse_example',
-      subject: { receiptId: 'psr_example' },
-      verification: { method: 'verification_bundle', required: 'VERIFY_LOCALLY_WITH_INDEPENDENT_ISSUER_KEY_TRUST' },
-    },
-  };
   return {
     type: 'json',
     format: 'application/json',

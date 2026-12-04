@@ -379,6 +379,8 @@ export async function buildHyperliquidPerpGuardBoundIntent(input: HyperliquidPer
       timeInForce: 'Ioc',
       clientOrderId: request.c,
       expiresAfter,
+      marketKind: 'perp',
+      coin: shaped.binding.coin,
     },
     contextCommitments: parseContextCommitments([...(input.contextCommitments ?? []), commitment]),
     ...(input.constraints ? { constraints: input.constraints } : {}),
@@ -413,6 +415,8 @@ export async function verifyHyperliquidPerpGuardAuthorizationBinding(authorizati
       timeInForce: 'Ioc',
       clientOrderId: request.c,
       expiresAfter: order.expiresAfter,
+      marketKind: 'perp',
+      coin: decision.binding.coin,
     })) throw new Error('HYPERLIQUID_PERP_GUARD_CALL_SCOPE_MISMATCH')
     if (intent.validUntil > decision.attestation.data.validUntil || intent.validUntil <= issuedAt) throw new Error('HYPERLIQUID_PERP_GUARD_CALL_SCOPE_MISMATCH')
     if (!matchUniqueContextCommitment(intent, hyperliquidPerpGuardCommitment(decision)).matched) throw new Error('HYPERLIQUID_PERP_GUARD_CONTEXT_COMMITMENT_MISMATCH')

@@ -23,7 +23,6 @@ export const INSIGHT_DEX_PROFILE_IDS = [
   'base-pancakeswap-v3-usdc-usdt',
   'bnb-pancakeswap-v3-usdt-usdc',
   'bnb-pancakeswap-v3-usdt-wbnb',
-  'monad-wmon-usdc',
   'hyperevm-hyperswap-v3-whype-usdc-500',
   'solana-jupiter-sol-usdc',
 ] as const;
@@ -125,7 +124,6 @@ function trustedKey(registry: KeyRegistry, attester: string, issuedAtMs: number)
 function chainForProfile(profileId: string): { chainId: number | null; network: string | null } | null {
   if (profileId.startsWith('base-')) return { chainId: 8453, network: null };
   if (profileId.startsWith('bnb-')) return { chainId: 56, network: null };
-  if (profileId.startsWith('monad-')) return { chainId: 143, network: null };
   if (profileId.startsWith('hyperevm-')) return { chainId: 999, network: null };
   if (profileId === 'solana-jupiter-sol-usdc') return { chainId: null, network: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp' };
   return null;
@@ -136,7 +134,6 @@ function expectedMarketForProfile(profileId: string): string | null {
   if (profileId === 'base-aerodrome-slipstream-usdc-usdt-cl1' || profileId === 'base-pancakeswap-v3-usdc-usdt') return 'USDC/USDT';
   if (profileId === 'bnb-pancakeswap-v3-usdt-usdc') return 'USDT/USDC';
   if (profileId === 'bnb-pancakeswap-v3-usdt-wbnb') return 'USDT/WBNB';
-  if (profileId === 'monad-wmon-usdc') return 'WMON/USDC';
   if (profileId === 'hyperevm-hyperswap-v3-whype-usdc-500') return 'WHYPE/USDC';
   if (profileId === 'solana-jupiter-sol-usdc') return 'SOL/USDC';
   return null;

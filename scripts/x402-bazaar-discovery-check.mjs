@@ -4,8 +4,8 @@ import { CDP_X402_DISCOVERY_SEARCH_URL, CDP_X402_FACILITATOR_URL, cdpApiAuthHead
 const MAX_RESPONSE_BYTES = 64 * 1024;
 const TIMEOUT_MS = 15e3;
 const BAZAAR_SERVICE = Object.freeze({
-  serviceName: "PriorSeal Evidence API",
-  tags: ["agent-evidence", "authorization", "execution", "verification", "x402"],
+  serviceName: "PriorSeal Verified Action",
+  tags: ["agent-safety", "authorization", "execution", "verification", "x402"],
   iconPath: "/priorseal-mark.svg"
 });
 async function runX402BazaarDiscoveryCheck(environment = process.env, log = console.log) {
@@ -25,6 +25,15 @@ async function runX402BazaarDiscoveryCheck(environment = process.env, log = cons
   const headers = await cdpApiAuthHeaders(auth, "GET", endpoint);
   const catalog = await readJson(endpoint.toString(), "CDP Bazaar catalog", headers);
   const listed = catalogResources(catalog);
+  const priorSealEntries = listed.filter((entry) => {
+    try {
+      const fields = catalogResourceFields(entry);
+      return typeof fields.url === "string" && new URL(fields.url).origin === resourceOrigin && typeof fields.serviceName === "string" && fields.serviceName.startsWith("PriorSeal ");
+    } catch {
+      return false;
+    }
+  });
+  if (priorSealEntries.length !== 1) throw new TypeError(`CDP Bazaar must expose exactly one PriorSeal resource; found ${priorSealEntries.length}`);
   const missing = routes.filter((route) => !listed.some((entry) => matchesCatalogEntry(entry, route, resourceOrigin)));
   if (missing.length) {
     throw new TypeError(`CDP Bazaar has not yet listed these PriorSeal route templates: ${missing.map((route) => route.path).join(", ")}. Complete one valid x402 payment with the Bazaar extension echoed from PAYMENT-REQUIRED, then wait for CDP indexing before retrying this read-only check.`);
@@ -90,24 +99,12 @@ function paidRoutes(capabilities) {
   const payments = requireRecord(capabilities.payments, "PriorSeal capabilities do not expose payments");
   const x402 = requireRecord(payments.x402, "PriorSeal capabilities do not expose x402");
   if (x402.configured !== true) throw new TypeError("PriorSeal capabilities do not report x402 as configured");
-  if (!Array.isArray(x402.routes) || !x402.routes.length) throw new TypeError("PriorSeal capabilities do not expose a paid x402 route schedule");
-  const configured = x402.routes.map((value) => {
-    const route = requireRecord(value, "PriorSeal capabilities contain an invalid x402 route");
-    if (route.method !== "GET" || typeof route.path !== "string") throw new TypeError("PriorSeal capabilities contain an invalid x402 route");
-    return paidRoute(route.path);
-  });
-  const commerce = optionalEvidenceCommerce(capabilities);
-  if (!commerce) return configured;
-  if (commerce.enabled !== true || typeof commerce.paymentPath !== "string" || !Array.isArray(commerce.staticExportPaths) || !commerce.staticExportPaths.every((path) => typeof path === "string")) throw new TypeError("PriorSeal capabilities contain invalid Evidence API x402 metadata");
-  const derived = [...commerce.staticExportPaths, commerce.paymentPath].map((path) => paidRoute(path.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g, ":$1")));
-  return [...new Map([...configured, ...derived].map((route) => [route.path, route])).values()];
-}
-function optionalEvidenceCommerce(capabilities) {
-  if (capabilities.evidenceApi === void 0) return void 0;
-  const evidenceApi = requireRecord(capabilities.evidenceApi, "PriorSeal capabilities contain invalid Evidence API metadata");
-  const commerce = requireRecord(evidenceApi.commerce, "PriorSeal capabilities contain invalid Evidence API commerce metadata");
-  const x402 = requireRecord(commerce.x402, "PriorSeal capabilities contain invalid Evidence API x402 metadata");
-  return x402;
+  if (!Array.isArray(x402.routes) || x402.routes.length !== 1) throw new TypeError("PriorSeal must expose exactly one x402 Verified Action resource");
+  const route = requireRecord(x402.routes[0], "PriorSeal capabilities contain an invalid x402 route");
+  if (route.method !== "GET" || route.path !== "/v1/verified-action" || route.operationParam !== "operation" || !isRecord(route.pricesByOperation)) throw new TypeError("PriorSeal x402 catalog must expose one operation-priced Verified Action resource");
+  const operations = Object.keys(route.pricesByOperation).sort();
+  if (JSON.stringify(operations) !== JSON.stringify(["evidence", "evidence-bundle", "fresh-check", "readiness", "standard-action"])) throw new TypeError("PriorSeal Verified Action operation price list is incomplete or contains unexpected operations");
+  return [paidRoute(route.path)];
 }
 function paidRoute(path) {
   if (!/^\/[A-Za-z0-9_/:.\-~%]+$/.test(path) || path.includes("..") || path.includes("://")) throw new TypeError("PriorSeal capabilities contain an invalid x402 route");
@@ -140,6 +137,7 @@ function matchesCatalogEntry(entry, route, resourceOrigin) {
     if (schema.$schema !== "https://json-schema.org/draft/2020-12/schema" || schema.type !== "object" || !Array.isArray(schema.required) || !schema.required.includes("input") || !isRecord(schema.properties)) return false;
     const inputSchema = requireRecord(schema.properties.input, "CDP Bazaar entry has an invalid input schema");
     if (!Array.isArray(inputSchema.required) || !inputSchema.required.includes("type") || !inputSchema.required.includes("method")) return false;
+    if (!hasPathParams && requireRecord(input.queryParams, "CDP Bazaar entry has invalid query parameters").operation !== "standard-action") return false;
     return hasPathParams ? inputSchema.required.includes("pathParams") : inputSchema.required.includes("queryParams");
   } catch {
     return false;
@@ -162,11 +160,7 @@ function examplePathParams(routeTemplate, resourceUrl) {
   return result;
 }
 function outputFormat(path) {
-  if (path.endsWith("/bundle")) return "priorseal.verification-bundle.v1";
-  if (path.endsWith("/check")) return "priorseal.fresh-evidence-check.v1";
-  if (path.startsWith("/v1/evidence/receipts/")) return "priorseal.evidence.v1";
-  if (path === "/v1/integration-readiness") return "priorseal.integration-readiness.v1";
-  return "application/json";
+  return path === "/v1/verified-action" ? "priorseal.verified-action.v1" : "application/json";
 }
 function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);

@@ -19,7 +19,6 @@ const PROFILE_ASSETS: Record<string, ProfileAssets> = {
   'base-pancakeswap-v3-usdc-usdt-100': { chainId: 8453, token0: 'USDC', token1: 'USDT', token0Decimals: 6, token1Decimals: 6 },
   'bnb-pancakeswap-v3-usdt-usdc-100': { chainId: 56, token0: 'USDT', token1: 'USDC', token0Decimals: 18, token1Decimals: 18 },
   'bnb-pancakeswap-v3-usdt-wbnb-100': { chainId: 56, token0: 'USDT', token1: 'WBNB', token0Decimals: 18, token1Decimals: 18 },
-  'monad-pancakeswap-v3-wmon-usdc-500': { chainId: 143, token0: 'WMON', token1: 'USDC', token0Decimals: 18, token1Decimals: 6 },
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

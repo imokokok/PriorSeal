@@ -6,8 +6,8 @@
   "files": [
     {
       "path": "verify.mjs",
-      "bytes": 212527,
-      "sha256": "056aa376e18da3b5e93b24aa0f6aa82b54425e0de78895f132b778c782542f33"
+      "bytes": 212298,
+      "sha256": "215af060c12a92fe76a4079e96b0cd417359e0d922c228a44ed0672afa7714c5"
     },
     {
       "path": "fixture/generated/cases.json",

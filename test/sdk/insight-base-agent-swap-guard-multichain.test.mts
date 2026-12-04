@@ -16,7 +16,7 @@ import {
   type ExactCallIntentInput,
 } from '../../sdk/dist/index.js'
 
-// BNB (56) and Monad (143) swap authorization closure, mirroring the Base
+// BNB (56) swap authorization closure, mirroring the Base
 // fixture. All addresses below are opaque test fixtures, not reviewed
 // contracts; the reviewed pool/pair binding lives in Insight's guard specs.
 
@@ -82,6 +82,7 @@ const FIXTURES: Record<number, { profileId: string; token: `0x${string}`; router
     token: `0x${'56'.repeat(20)}` as `0x${string}`,
     router: `0x${'65'.repeat(20)}` as `0x${string}`,
   },
+  // Kept as a verification fixture for previously signed decisions only.
   143: {
     profileId: 'monad-pancakeswap-v3-wmon-usdc-500',
     token: `0x${'aa'.repeat(20)}` as `0x${string}`,
@@ -208,7 +209,7 @@ function inputs(chainId: number) {
   return { approval, swap }
 }
 
-for (const chainId of [56, 143]) {
+for (const chainId of [56]) {
   test(`closes the chain-${chainId} swap authorization loop with two exact ordered intents`, async () => {
     assert.equal(FIXTURES[chainId] !== undefined, true)
     const proof = await decision(chainId)
@@ -263,8 +264,17 @@ test('legacy single-argument intent asset keeps the Base prefix', () => {
   assert.equal(asset.startsWith('eip155:8453/erc20:'), true)
 })
 
-test('supported chain id list covers the three reviewed EVM chains', () => {
-  assert.deepEqual([...BASE_AGENT_SWAP_GUARD_CHAIN_IDS].sort((a, b) => a - b), [56, 143, 8453])
+test('new swap intents are limited to the reviewed Base and BNB chains', () => {
+  assert.deepEqual([...BASE_AGENT_SWAP_GUARD_CHAIN_IDS].sort((a, b) => a - b), [56, 8453])
+})
+
+test('historical Monad decisions remain verifiable but cannot create new swap intents', async () => {
+  const proof = await decision(143)
+  assert.equal((await verifyInsightBaseAgentSwapGuardDecision(proof, options)).valid, true)
+  await assert.rejects(
+    buildBaseAgentSwapGuardBoundIntents(inputs(143), proof, options),
+    /CHAIN_NOT_SUPPORTED_FOR_NEW_INTENTS/
+  )
 })
 
 test('contradiction detection spans chains: one decisionHash, two closures on different chains', async () => {

@@ -55,6 +55,67 @@ test('Hyperliquid IOC intent rejects unsupported chain fields and unobservable f
   assert.throws(() => buildIntent({ ...input, asset: 'hyperliquid:mainnet/spot:100000000', hyperliquidOrder: { ...input.hyperliquidOrder, assetId: 100000000 } }), { code: 'INVALID_HYPERLIQUID_ORDER' });
 });
 
+test('HIP-4 outcome intent binds side identity to its testnet asset id', () => {
+  const outcomeInput = {
+    ...input,
+    executionProfile: 'priorseal.execution-profile.hyperliquid-outcome-ioc.v1',
+    chainRef: 'hyperliquid:testnet',
+    action: 'HYPERLIQUID_OUTCOME_IOC_ORDER',
+    asset: 'hyperliquid:testnet/outcome:100000071',
+    hyperliquidOrder: {
+      assetId: 100_000_071, isBuy: true, limitPrice: '0.6', size: '2', timeInForce: 'Ioc' as const,
+      clientOrderId: cloid, expiresAfter: 1_700_000_060_000, marketKind: 'outcome' as const, outcomeId: 7, side: 1 as const,
+    },
+  };
+  const intent = buildIntent(outcomeInput);
+  assert.equal(intent.chainRef, 'hyperliquid:testnet');
+  assert.equal(intent.hyperliquidOrder?.assetId, 100_000_071);
+  assert.throws(() => buildIntent({ ...outcomeInput, hyperliquidOrder: { ...outcomeInput.hyperliquidOrder, assetId: 100_000_070 } }), { code: 'INVALID_HYPERLIQUID_ORDER' });
+});
+
+test('HIP-4 outcome intent binds the explicitly selected mainnet reference and asset', () => {
+  const outcomeInput = {
+    ...input,
+    executionProfile: 'priorseal.execution-profile.hyperliquid-outcome-ioc.v1',
+    chainRef: 'hyperliquid:mainnet',
+    action: 'HYPERLIQUID_OUTCOME_IOC_ORDER',
+    asset: 'hyperliquid:mainnet/outcome:100000071',
+    hyperliquidOrder: {
+      assetId: 100_000_071, isBuy: true, limitPrice: '0.6', size: '2', timeInForce: 'Ioc' as const,
+      clientOrderId: cloid, expiresAfter: 1_700_000_060_000, marketKind: 'outcome' as const, outcomeId: 7, side: 1 as const,
+    },
+  };
+  const intent = buildIntent(outcomeInput);
+  assert.equal(intent.chainRef, 'hyperliquid:mainnet');
+  assert.equal(intent.asset, 'hyperliquid:mainnet/outcome:100000071');
+  assert.throws(() => buildIntent({ ...outcomeInput, asset: 'hyperliquid:testnet/outcome:100000071' }), { code: 'INVALID_ASSET' });
+});
+
+test('HIP-3 perp intent binds the DEX and market indexes to its asset id', () => {
+  const hip3Input = {
+    ...input,
+    executionProfile: 'priorseal.execution-profile.hyperliquid-perp-ioc.v1',
+    action: 'HYPERLIQUID_PERP_IOC_ORDER',
+    asset: 'hyperliquid:mainnet/perp:110005',
+    hyperliquidOrder: {
+      ...input.hyperliquidOrder,
+      assetId: 110_005,
+      marketKind: 'perp' as const,
+      coin: 'test:ABC',
+      dex: 'test',
+      dexIndex: 1,
+      marketIndex: 5,
+    },
+  };
+  const intent = buildIntent(hip3Input);
+  assert.equal(intent.hyperliquidOrder?.assetId, 110_005);
+  assert.throws(() => buildIntent({ ...hip3Input, hyperliquidOrder: { ...hip3Input.hyperliquidOrder, assetId: 110_006 } }), { code: 'INVALID_HYPERLIQUID_ORDER' });
+  assert.throws(() => buildIntent({ ...hip3Input, hyperliquidOrder: { ...hip3Input.hyperliquidOrder, marketIndex: 6 } }), { code: 'INVALID_HYPERLIQUID_ORDER' });
+  const missingDexIndexOrder = { ...hip3Input.hyperliquidOrder } as { dexIndex?: number; [key: string]: unknown };
+  delete missingDexIndexOrder.dexIndex;
+  assert.throws(() => buildIntent({ ...hip3Input, hyperliquidOrder: missingDexIndexOrder }), { code: 'INVALID_HYPERLIQUID_ORDER' });
+});
+
 test('Hyperliquid IOC intent uses the ordinary EIP-712 authorization boundary', async () => {
   const signer = privateKeyToAccount(`0x${'1'.repeat(64)}`);
   const intent = buildIntent({ ...input, intentId: 'hyperliquid-eip712', sender: signer.address, recipient: signer.address });
