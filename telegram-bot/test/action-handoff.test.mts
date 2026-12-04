@@ -587,7 +587,7 @@ test('action preflight verifies and commits Insight, and the portal returns only
         ],
       }] } } })
     if (url.endsWith('/v1/agent-accounts/self')) return Response.json({ account: { status: 'active', remainingCredits: '12' } })
-    if (url.includes('api.telegram.org')) {
+    if (new URL(url).hostname === 'api.telegram.org') {
       const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
       telegramText = String(body.text ?? '')
       return Response.json({ ok: true })
@@ -802,7 +802,7 @@ test('execution delivers an Action Evidence Passport only after independent Prio
       })
     }
     if (url.endsWith('/.well-known/oracle-keys.json')) return Response.json(report.keyRegistry)
-    if (url.includes('api.telegram.org')) {
+    if (new URL(url).hostname === 'api.telegram.org') {
       const form = init?.body as FormData
       deliveredCaption = String(form.get('caption') ?? '')
       const document = form.get('document')
