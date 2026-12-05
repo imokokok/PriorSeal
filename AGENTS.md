@@ -8,6 +8,14 @@
 - Keep task-owned processes bounded, stop those no longer needed, and verify they stopped. Never stop user-owned or pre-existing processes.
 - A file-change request does not authorize commits, pushes, PR creation or merge, deployment, migrations, email sends, or other external writes; do these only when explicitly requested. Report only changes and checks actually performed.
 
+## Automatic delivery and cleanup
+
+- When the user asks to complete and release an ordinary code or documentation feature or fix in this repository, that request authorizes the normal gated delivery flow: run required checks; use `ship` to commit, push, create or update the PR, and enable auto-merge; after verified merge, use the repository production workflow, then verify the released SHA and post-deploy smoke. Do not ask again between these routine steps.
+- After merge and successful deployment, automatically run the managed finish/remove flow for that task's clean worktree and local branch. Never remove a worktree or branch owned by another active task.
+- This authorization does not cover force pushes, history rewrites, remote branch deletion, destructive production data changes, or discarding unmerged unique commits.
+- If checks fail, a conflict occurs, a worktree is dirty or owned by another session, remote/PR state is unknown, or histories have no common base, stop release and cleanup for that task, preserve its state, and report the blocker.
+- Requests limited to review, explanation, or local-only changes do not authorize publishing or deployment.
+
 ## Product and commercialization scope
 
 - Treat Insight and PriorSeal as a three-part commercial portfolio by default: Insight can be sold independently, PriorSeal can be sold independently, and Insight + PriorSeal can be sold as an integrated decision, authorization, execution, and verification evidence workflow.
