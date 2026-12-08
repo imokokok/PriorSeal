@@ -8,6 +8,17 @@ An optional action handoff is available only when its Worker secrets, public ori
 
 The Bot does not run continuous alerts or accept x402 payments. An action handoff is not enabled in production merely because this code exists; the Bot, PriorSeal API, portal, allowlist, and keys must all be configured and smoke-tested together. The human user can start a request with `/authorize` and submits the call from their own EIP-1193 wallet. No separate Agent product or custodial executor is required.
 
+## Telegram menu and user flow
+
+English is the default until a user chooses a language. `/start` and `/menu` open a short product home with four choices: **Insight Pre-Trade**, **PriorSeal Verify Action**, **Use both**, and **Account & settings**. The language button switches between English and Simplified Chinese and stores that user's preference.
+
+- **Insight Pre-Trade** opens four scenarios: prediction markets, lending protocols, DEX swap, and perpetuals. Prediction markets then branches into Polymarket or Kalshi. The Bot asks for the relevant link or form inputs, shows the quote and cost, waits for confirmation, and fetches the fresh assessment only after confirmation.
+- **PriorSeal Verify Action** explains the one-action authorization and evidence flow. The action handoff button appears only when the deployment passes its readiness checks. Receipt verification remains available at all times.
+- **Use both** describes the optional sequence: run Insight, then attach its signed report to a PriorSeal request when useful. PriorSeal separately verifies the action authorization and execution evidence; an Insight result never approves or authorizes a transaction.
+- **Account & settings** groups Insight account linking, credits, recent usage, privacy, and language controls.
+
+Inline navigation edits the current menu message when Telegram permits it, so moving between product and scenario pages does not append a new menu at each step. `/start`, `/menu`, `/help`, `/language`, `/account`, `/usage`, `/privacy`, `/authorize`, and `/cancel` are the concise BotFather command set. Scenario-specific commands such as `/check`, `/kalshi`, `/lending`, `/perp`, and `/swap` remain supported for direct users but are not promoted as top-level product categories.
+
 ## Data ownership
 
 - Insight owns account links, credits, assessment records, and usage billing. The Bot calls the existing `/api/telegram/*` endpoints through the `INSIGHT_WEB` service binding; it does not connect directly to an Insight database. P3 owns the Insight database cutover and migration lineage.
@@ -99,7 +110,7 @@ The wallet handoff browser endpoints accept requests only from the exact configu
 
 ## Assessment flow
 
-1. `/menu` opens the private-chat assessment flow. Scene buttons check linked-account access, current scene price, and available credits before opening the Mini App.
+1. `/menu` opens the product home. The user selects Insight Pre-Trade, then one of four scenarios; prediction markets branches to Polymarket or Kalshi. Scene buttons check linked-account access, current scene price, and available credits before opening the Mini App.
 2. Telegram `web_app_data` is untrusted and validated against server-side field, route, address, and protocol allowlists. Optional public-address reads are one-time and only appear in supported forms.
 3. The Bot rechecks account access, price, balance, and request scope, then asks for one-time confirmation. Market and route previews are timestamped and are not assessment evidence.
 4. Only after confirmation does the Bot fetch fresh assessment data from Insight. It verifies the signed result and binds it to the submitted request before reporting the result, its limitations, source timestamps, and actual charge.
@@ -115,9 +126,11 @@ Assessment replies put the conclusion, main reasons, input summary, and source t
 
 - `/start`, `/menu`, `/help`, `/language`
 - `/authorize <transaction JSON>` to create your own wallet action request
-- `/check` for Polymarket and `/kalshi` for supported Kalshi markets
+- `/check` for Polymarket and `/kalshi` for supported Kalshi markets; both belong to the prediction-markets scenario
 - `/lending`, `/perp`, `/swap` for supported scenario inputs
 - `/account`, `/usage`, `/link`, `/unlink`, `/privacy`, `/cancel`
+
+Only the concise core command set is registered in BotFather. The additional direct commands remain available when typed manually.
 
 The private-chat allowlist applies to assessments and action requests. `/cancel` clears pending Bot-side confirmations and unapproved action requests. The user reviews the action in PriorSeal Web, signs the one-use authorization, then confirms the exact transaction in the same wallet. The Bot observes and verifies; it does not sign or broadcast.
 
@@ -134,4 +147,4 @@ Keep all values below in server-side Worker secrets or protected deployment vari
 
 The portal origin must match the deployed site's final origin exactly. The action API public origin must be a PriorSeal-controlled HTTPS custom domain because the Web client rejects other hosts. The issuer and key ID must match the public key provisioned out of band. Rotate the pin deliberately with a coordinated deployment.
 
-The project uses the Node version in `.node-version`. Build the SDK before Worker bundling (`npm run sdk:build`); then run the Bot and Web type checks and focused action-handoff tests. Production readiness still requires valid Worker secrets and allowlist, a working custom domain, and a live smoke test. The user creates the request in the Bot, signs and submits from their EIP-1193 wallet, and keeps PriorSeal Web open while it checks pending finality. This README describes the code contract, not a live deployment or a passed production readiness check.
+The project uses the Node version in `.node-version`. Build the SDK before Worker bundling (`npm run sdk:build`); then run the Bot and Web type checks and focused action-handoff tests. Production readiness still requires valid Worker secrets and allowlist, a working custom domain, and a live smoke test. A menu/webhook smoke test does not establish real Telegram wallet authorization and transaction-observation E2E; that E2E remains deferred and is not claimed as passed by this release. The user creates the request in the Bot, signs and submits from their EIP-1193 wallet, and keeps PriorSeal Web open while it checks pending finality. This README describes the code contract, not a live deployment or a passed full action-flow readiness check.

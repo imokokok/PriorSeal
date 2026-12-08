@@ -2,6 +2,7 @@ import { verifyInsightPolymarketGuardDecision } from '../../sdk/src/insight-poly
 import { verifyInsightPolymarketMarketAssessmentAttestation } from '../../sdk/src/insight-polymarket-market-assessment.js'
 import { createTelegramUserActionRequest, handleTelegramActionHandoffApi, isTelegramActionHandoffAvailable } from './action-handoff-api.js'
 import { commandOf, type BotCommand } from './command-parser.ts'
+import { commandMenu, homeKeyboard, homeText, navigationPage } from './navigation.ts'
 import { keccak256, toBytes } from 'viem'
 import {
   collectMarketEvidence,
@@ -65,7 +66,7 @@ type Env = Cloudflare.Env & {
 
 type TelegramBotStateStub = ReturnType<Env['STATE']['getByName']>
 
-type TelegramMessage = { chat: { id: number }; from?: { id: number; language_code?: string }; text?: string; web_app_data?: { data: string; button_text?: string } }
+type TelegramMessage = { message_id?: number; chat: { id: number }; from?: { id: number; language_code?: string }; text?: string; web_app_data?: { data: string; button_text?: string } }
 type TelegramCallbackQuery = { id: string; from: { id: number; language_code?: string }; message?: TelegramMessage; data?: string }
 type TelegramUpdate = { update_id: number; message?: TelegramMessage; callback_query?: TelegramCallbackQuery }
 type GuardVerdict = 'ALLOW' | 'CAUTION' | 'BLOCK'
@@ -75,8 +76,6 @@ type TelegramScenario = 'base_lending' | 'hyperliquid_perps' | 'dex_swap'
 const MAX_BODY_BYTES = 32 * 1024
 const MAX_RESPONSE_BYTES = 512 * 1024
 const PROTOCOL_ID = 'polymarket-prediction-mainnet'
-const INSIGHT_POLYMARKET_EVENTS_URL = 'https://www.oracleinsight.xyz/polymarket/markets'
-const INSIGHT_POLYMARKET_POSITIONS_URL = 'https://www.oracleinsight.xyz/polymarket'
 const PRIORSEAL_VERIFY_URL = 'https://priorseal.xyz/verify'
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -134,6 +133,7 @@ function parseTelegramMessage(value: unknown): TelegramMessage | null {
       (value.web_app_data !== undefined && (!isRecord(value.web_app_data) || typeof value.web_app_data.data !== 'string' || value.web_app_data.data.length > 4_096 || (value.web_app_data.button_text !== undefined && (typeof value.web_app_data.button_text !== 'string' || value.web_app_data.button_text.length > 64))))) return null
   return {
     chat: { id: value.chat.id as number },
+    ...(Number.isSafeInteger(value.message_id) && (value.message_id as number) > 0 ? { message_id: value.message_id as number } : {}),
     ...(isRecord(value.from) && Number.isSafeInteger(value.from.id) ? { from: { id: value.from.id as number, ...(typeof value.from.language_code === 'string' ? { language_code: value.from.language_code.slice(0, 16) } : {}) } } : {}),
     ...(typeof value.text === 'string' ? { text: value.text } : {}),
     ...(isRecord(value.web_app_data) && typeof value.web_app_data.data === 'string' ? { web_app_data: { data: value.web_app_data.data, ...(typeof value.web_app_data.button_text === 'string' ? { button_text: value.web_app_data.button_text } : {}) } } : {}),
@@ -226,6 +226,48 @@ async function sendTelegramMessage(
   }
 }
 
+async function editTelegramMessage(
+  env: Env,
+  chatId: number,
+  messageId: number,
+  text: string,
+  replyMarkup: Record<string, unknown>,
+): Promise<boolean> {
+  if (!env.TELEGRAM_BOT_TOKEN) return false
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/editMessageText`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        message_id: messageId,
+        text,
+        disable_web_page_preview: true,
+        reply_markup: replyMarkup,
+      }),
+      signal: AbortSignal.timeout(10_000),
+    })
+    const resultText = await readBoundedStream(response.body, 8 * 1024)
+    if (resultText === null) return false
+    let result: unknown
+    try { result = JSON.parse(resultText) as unknown } catch { return false }
+    return response.ok && isRecord(result) && result.ok === true
+  } catch {
+    return false
+  }
+}
+
+async function renderNavigationMessage(
+  env: Env,
+  message: TelegramMessage,
+  text: string,
+  replyMarkup: Record<string, unknown>,
+): Promise<void> {
+  const edited = message.message_id !== undefined &&
+    await editTelegramMessage(env, message.chat.id, message.message_id, text, replyMarkup)
+  if (!edited) await sendTelegramMessage(env, message.chat.id, text, replyMarkup)
+}
+
 function escapeTelegramHtml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
@@ -294,36 +336,9 @@ function scenarioMiniAppUrl(env: Env, scenario: TelegramScenario): string | null
   } catch { return null }
 }
 
-function scenarioButton(env: Env, scenario: TelegramScenario, text: string): Record<string, unknown> {
-  const available = scenarioMiniAppUrl(env, scenario) !== null
-  return { text, callback_data: `${available ? 'scene' : 'scene-unavailable'}:${scenario}` }
-}
-
-function assessmentMenu(env: Env): Record<string, unknown> {
-  const keyboard: Record<string, unknown>[][] = [
-    [{ text: 'Assess Polymarket', callback_data: 'market:generic:menu' }, scenarioButton(env, 'base_lending', 'Assess lending')],
-    [{ text: 'Assess Kalshi', callback_data: 'market:kalshi:menu' }],
-    [{ text: 'Explore Polymarket events', url: INSIGHT_POLYMARKET_EVENTS_URL }, { text: 'View positions', url: INSIGHT_POLYMARKET_POSITIONS_URL }],
-    [scenarioButton(env, 'hyperliquid_perps', 'Assess perps'), scenarioButton(env, 'dex_swap', 'Assess swap')],
-    [{ text: 'Link Insight account', callback_data: 'account:link' }, { text: 'Credits & account', callback_data: 'account:status' }],
-  ]
-  if (isTelegramActionHandoffAvailable(env)) keyboard.push([{ text: 'Protect one Agent action', callback_data: 'action:help' }])
-  keyboard.push([{ text: 'Verify an action receipt', url: PRIORSEAL_VERIFY_URL }], [{ text: '🌐 中文', callback_data: 'language:zh' }])
-  return { inline_keyboard: keyboard }
-}
-
 function localizedMenu(locale: 'en' | 'zh', env: Env): Record<string, unknown> {
-  if (locale === 'en') return assessmentMenu(env)
-  const keyboard: Record<string, unknown>[][] = [
-    [{ text: '评估 Polymarket', callback_data: 'market:generic:menu' }, scenarioButton(env, 'base_lending', '评估借贷')],
-    [{ text: '评估 Kalshi', callback_data: 'market:kalshi:menu' }],
-    [{ text: '浏览 Polymarket 事件', url: INSIGHT_POLYMARKET_EVENTS_URL }, { text: '查看持仓', url: INSIGHT_POLYMARKET_POSITIONS_URL }],
-    [scenarioButton(env, 'hyperliquid_perps', '评估永续'), scenarioButton(env, 'dex_swap', '评估 Swap')],
-    [{ text: '绑定 Insight 账户', callback_data: 'account:link' }, { text: '积分与账户', callback_data: 'account:status' }],
-  ]
-  if (isTelegramActionHandoffAvailable(env)) keyboard.push([{ text: '保护一次 Agent 操作', callback_data: 'action:help' }])
-  keyboard.push([{ text: '验证行动凭证', url: PRIORSEAL_VERIFY_URL }], [{ text: '🌐 English', callback_data: 'language:en' }])
-  return { inline_keyboard: keyboard }
+  void env
+  return homeKeyboard(locale)
 }
 
 function languageKeyboard(): Record<string, unknown> {
@@ -1445,48 +1460,10 @@ export default {
         if (!isRecord(telegramResult) || telegramResult.ok !== true || telegramResult.result !== true) {
           return new Response('webhook registration failed', { status: 502 })
         }
-        const commandLists = {
-          en: [
-            { command: 'start', description: 'Open the assessment menu' },
-            { command: 'menu', description: 'Choose an assessment scenario' },
-            { command: 'check', description: 'Assess a Polymarket market or event' },
-            { command: 'kalshi', description: 'Assess a Kalshi market' },
-            { command: 'link', description: 'Link your Insight account' },
-            { command: 'account', description: 'View credits and account' },
-            { command: 'usage', description: 'View recent assessments' },
-            { command: 'privacy', description: 'Read the privacy notice' },
-            { command: 'language', description: 'Change display language' },
-            { command: 'help', description: 'How to use this bot' },
-            { command: 'cancel', description: 'Cancel the current step' },
-            { command: 'authorize', description: 'Create a one-time wallet action request' },
-            { command: 'unlink', description: 'Unlink your Insight account' },
-            { command: 'lending', description: 'Assess a lending scenario' },
-            { command: 'perp', description: 'Assess a supported perpetual market' },
-            { command: 'swap', description: 'Assess a reviewed DEX route' },
-          ],
-          zh: [
-            { command: 'start', description: '打开评估菜单' },
-            { command: 'menu', description: '选择评估场景' },
-            { command: 'check', description: '评估 Polymarket 市场或事件' },
-            { command: 'kalshi', description: '评估 Kalshi 市场' },
-            { command: 'link', description: '绑定 Insight 账户' },
-            { command: 'account', description: '查看积分和账户' },
-            { command: 'usage', description: '查看近期评估记录' },
-            { command: 'privacy', description: '查看隐私说明' },
-            { command: 'language', description: '切换界面语言' },
-            { command: 'help', description: '查看 Bot 使用方法' },
-            { command: 'cancel', description: '取消当前步骤' },
-            { command: 'authorize', description: '创建一次性钱包动作请求' },
-            { command: 'unlink', description: '解除 Insight 账户绑定' },
-            { command: 'lending', description: '评估借贷场景' },
-            { command: 'perp', description: '评估支持的永续场景' },
-            { command: 'swap', description: '评估已审核的 DEX 路线' },
-          ],
-        }
         const commandsResponse = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/setMyCommands`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ commands: commandLists.en }),
+          body: JSON.stringify({ commands: commandMenu('en') }),
           signal: AbortSignal.timeout(10_000),
         })
         const commandsText = await readBoundedStream(commandsResponse.body, 8 * 1024)
@@ -1498,7 +1475,7 @@ export default {
         const localizedCommandsResponse = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/setMyCommands`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ language_code: 'zh', commands: commandLists.zh }),
+          body: JSON.stringify({ language_code: 'zh', commands: commandMenu('zh') }),
           signal: AbortSignal.timeout(10_000),
         })
         const localizedCommandsText = await readBoundedStream(localizedCommandsResponse.body, 8 * 1024)
@@ -1571,7 +1548,7 @@ export default {
       command = { command: 'scenario-run', args: '' }
     }
     if (callback) {
-      const callbackData = callback.data ?? ''
+      let callbackData = callback.data ?? ''
       if (message.chat.id <= 0 || callback.from.id !== message.chat.id) {
         await answerTelegramCallback(env, callback.id, 'Open this assessment in your private chat with the bot.')
         return new Response('ok')
@@ -1579,6 +1556,25 @@ export default {
       if (!allowedChat(message.chat.id, env.ALLOWED_CHAT_IDS)) {
         await answerTelegramCallback(env, callback.id, 'This private beta is not enabled for this chat yet.')
         return new Response('ok')
+      }
+      const page = navigationPage(callbackData, locale, {
+        actionAvailable: isTelegramActionHandoffAvailable(env),
+        scenarioAvailability: {
+          base_lending: scenarioMiniAppUrl(env, 'base_lending') !== null,
+          hyperliquid_perps: scenarioMiniAppUrl(env, 'hyperliquid_perps') !== null,
+          dex_swap: scenarioMiniAppUrl(env, 'dex_swap') !== null,
+        },
+      })
+      if (page) {
+        await answerTelegramCallback(env, callback.id)
+        await renderNavigationMessage(env, message, page.text, page.replyMarkup)
+        return new Response('ok')
+      }
+      if (callbackData === 'venue:polymarket') callbackData = 'market:generic:menu'
+      else if (callbackData === 'venue:kalshi') callbackData = 'market:kalshi:menu'
+      else if (callbackData === 'account:usage' || callbackData === 'account:privacy') {
+        await answerTelegramCallback(env, callback.id)
+        command = { command: callbackData.endsWith(':usage') ? 'usage' : 'privacy', args: '' }
       }
       const actionCancel = /^action-cancel:([a-f0-9]{32})$/.exec(callbackData)
       if (actionCancel) {
@@ -1589,24 +1585,29 @@ export default {
       }
       if (callbackData === 'language:en' || callbackData === 'language:zh') {
         const selectedLocale = callbackData === 'language:zh' ? 'zh' : 'en'
+        if (selectedLocale === locale) {
+          await answerTelegramCallback(env, callback.id, selectedLocale === 'zh' ? '当前已是简体中文。' : 'English is already selected.')
+          return new Response('ok')
+        }
         await env.STATE.getByName(String(message.chat.id)).setLocale(message.chat.id, selectedLocale)
-        await answerTelegramCallback(env, callback.id)
-        await sendTelegramMessage(env, message.chat.id,
-          selectedLocale === 'zh' ? '语言已切换为简体中文。' : 'Language set to English.',
-          localizedMenu(selectedLocale, env))
+        await answerTelegramCallback(env, callback.id, selectedLocale === 'zh' ? '已切换为简体中文。' : 'Language set to English.')
+        await renderNavigationMessage(env, message, homeText(selectedLocale), homeKeyboard(selectedLocale))
         return new Response('ok')
       }
       if (callbackData === 'action:help') {
         await answerTelegramCallback(env, callback.id)
         const reply = isTelegramActionHandoffAvailable(env)
           ? locale === 'zh'
-            ? 'PriorSeal Verify Action 用于审核一笔已由 Agent 或钱包准备好的具体操作。优先从已集成的 Agent 发起请求；只有熟悉完整交易范围时，才在私聊中使用 /authorize <交易 JSON>。随后在 PriorSeal Web 核对操作，再由你自己的钱包签署一次性授权并单独确认提交同一笔交易。Bot 不签名、不广播。该流程生成可核验证据；集成 Agent 是否执行自己的策略仍由集成方负责。Insight Pre-Trade 报告可以作为可选附件；它不会自动批准或授权交易。'
-            : 'PriorSeal Verify Action reviews one specific action already prepared by an Agent or wallet. Start from an integrated Agent when available; use /authorize <transaction JSON> only if you already know the exact transaction scope. Review the action in PriorSeal Web, sign the one-time authorization in your own wallet, then separately confirm the same transaction. The bot never signs or broadcasts. This flow creates verifiable evidence; the integrator remains responsible for enforcing its own policy. An Insight Pre-Trade report can be attached optionally; it never approves or authorizes the action.'
+            ? '从已集成的 Agent 发起，或仅在明确完整交易范围时使用 /authorize <交易 JSON>。在 PriorSeal Web 审查后，由你自己的钱包签署并确认。Bot 只观察和核验，不签名、不广播。Insight 报告可作为附件，但不代表交易授权。'
+            : 'Start from an integrated Agent, or use /authorize <transaction JSON> only when you know the exact scope. Review in PriorSeal Web, then sign and confirm with your own wallet. The bot observes and verifies; it never signs or broadcasts. An Insight report may be attached, but it is not transaction authorization.'
           : locale === 'zh'
-            ? 'PriorSeal 行动交接当前未在此 Bot 配置完成。没有创建请求或发起交易。你仍可使用 PriorSeal Web 的凭证验证器查看已有行动凭证。'
-            : 'PriorSeal action handoff is not configured for this bot. No request or transaction was created. You can still use the PriorSeal Web verifier to review an existing action receipt.'
-        await sendTelegramMessage(env, message.chat.id, reply, {
-          inline_keyboard: [[{ text: locale === 'zh' ? '验证行动凭证' : 'Verify an action receipt', url: PRIORSEAL_VERIFY_URL }]],
+            ? '此 Bot 尚未启用行动交接；没有创建请求或发起交易。你仍可验证已有行动凭证。'
+            : 'Action handoff is not enabled in this bot. No request or transaction was created. You can still verify an existing receipt.'
+        await renderNavigationMessage(env, message, reply, {
+          inline_keyboard: [
+            [{ text: locale === 'zh' ? '验证行动凭证' : 'Verify an action receipt', url: PRIORSEAL_VERIFY_URL }],
+            [{ text: locale === 'zh' ? '返回' : 'Back', callback_data: 'product:priorseal' }],
+          ],
         })
         return new Response('ok')
       }
@@ -2290,29 +2291,18 @@ export default {
       reply = locale === 'zh' ? '选择界面语言：' : 'Choose your display language:'
       replyMarkup = languageKeyboard()
     } else if (command.command === 'start' || command.command === 'help' || command.command === 'menu' || command.command === 'cancel') {
-      let linkedAccount: TelegramAccountStatus | null = null
-      if (env.TELEGRAM_INTEGRATION_PRIVATE_KEY && message.chat.id > 0) {
-        try { linkedAccount = await telegramAccountStatus(env, message.chat.id) } catch (error) {
-          const code = safeOperationalErrorCode(error)
-          console.error(JSON.stringify({ event: 'telegram_account_status_failed', code }))
-        }
-      }
       if (command.command === 'help') {
         reply = locale === 'zh'
-          ? '这是一个入口，对应两套可独立使用的产品体系，并支持一条可选组合流程。Insight Pre-Trade 在行动前只读检查决策依据；PriorSeal Verify Action 关联一笔具体操作的用户授权与执行后凭证。两者组合时，Insight 报告只是可选附件，不会自动授权交易。使用 /menu 查看检查风险场景；市场评估会先展示报价和费用，等你确认后才读取最新评估数据。优先从已集成的 Agent 发起行动核验；只有熟悉完整交易范围时，才用 /authorize <交易 JSON> 直接创建请求。收到审查消息后，在 PriorSeal Web 核对范围，再由你自己的 EIP-1193 钱包签署一次性授权并单独确认提交同一笔交易。Bot 不持有密钥、不签名或广播；它观察执行并核验回执。/account 查看余额，/usage 查看记录，/link 或 /unlink 管理 Insight 账户，/privacy 查看留存说明，/cancel 取消待处理请求。'
-          : 'One Telegram entry serves two independent product systems and an optional combined flow. Insight Pre-Trade checks decision evidence before an action; PriorSeal Verify Action binds one specific action to the user’s authorization and post-execution evidence. An Insight report may be attached, but never authorizes a transaction. Use /menu for read-only assessment scenes; market assessments show the quote and cost and wait for your confirmation before fetching fresh assessment data. Start action verification from an integrated Agent when available. Use /authorize <transaction JSON> only if you already know the exact transaction scope. Review it in PriorSeal Web, sign a one-time authorization in your own EIP-1193 wallet, then separately confirm the same transaction. The bot never holds keys, signs, or broadcasts; it observes execution and verifies the receipt. /account shows credits; /usage shows assessments; /link and /unlink manage the Insight account; /privacy explains retention; /cancel cancels pending requests.'
-        replyMarkup = localizedMenu(locale, env)
+          ? '使用 /menu 选择产品或场景。只读评估会先显示费用，并在你确认后运行。PriorSeal 审查具体操作并核验执行凭证；Bot 不会替你签名或提交交易。账户、用量和隐私设置都在主菜单中。'
+          : 'Use /menu to choose a product or scenario. Read-only assessments show the cost and wait for your confirmation. PriorSeal reviews a specific action and verifies execution evidence; the bot never signs or submits transactions. Account, usage, and privacy controls are in the main menu.'
+        replyMarkup = homeKeyboard(locale)
+      } else if (command.command === 'cancel') {
+        await env.STATE.getByName(String(message.chat.id)).clearPendingAssessmentState(message.chat.id)
+        reply = locale === 'zh' ? '待确认步骤和未授权请求已取消。准备好后使用 /menu。' : 'Pending confirmations and unapproved requests were cancelled. Use /menu whenever you are ready.'
+        replyMarkup = homeKeyboard(locale)
       } else {
-        const cost = linkedAccount?.assessmentCostCredits
-        const paymentCopy = linkedAccount?.linked
-          ? (typeof cost === 'number' && cost > 0 ? (locale === 'zh' ? `每次成功评估 ${cost} Insight 积分。评估前会显示报价和可用余额，并要求你再次确认。` : `Each successful assessment costs ${cost} Insight credits. You will review the quote and available balance, then confirm before it runs.`) : (locale === 'zh' ? '暂时无法读取价格；价格恢复后才能评估。' : 'Pricing is temporarily unavailable; assessments stay disabled until it can be verified.'))
-          : linkedAccount && !linkedAccount.linked
-            ? (locale === 'zh' ? `可体验一次试点赞助评估；每个账户一次，试点每月上限 ${SPONSORED_TRIAL_MONTHLY_CREDIT_CAP} 积分。` : `You can try one sponsored pilot assessment per Telegram account, within a global monthly ceiling of ${SPONSORED_TRIAL_MONTHLY_CREDIT_CAP} credits.`)
-            : (locale === 'zh' ? '暂时无法确认账户状态和评估价格，评估功能暂不可用；请稍后重试。' : 'Account status and assessment pricing are temporarily unavailable. Assessments stay disabled; please retry later.')
-        reply = locale === 'zh'
-          ? `这里有两套可独立使用的产品体系，以及一条可选组合流程。\nInsight Pre-Trade：在行动前只读检查决策依据；下方 Polymarket、Kalshi、借贷、永续和 DEX 入口属于此产品。\nPriorSeal Verify Action：把一笔具体操作的用户授权与执行后证据关联起来；只有集成和配置可用时，才显示行动入口。用户在 PriorSeal Web 审查，并在自己的钱包签名和确认交易。\n组合使用：可把 Insight 签名报告附加到 PriorSeal 行动请求；两个产品分别验证各自的证据，Insight 结果不会自动批准交易。\nPolymarket：发送开放 event/market 链接，查看市场状态、场所报价和证据边界；Kalshi：发送市场链接或用 /kalshi <ticker>，选择 YES/NO 后查看报价和 API 结算声明边界。两者先显示费用并要求确认，不预测结果。\n借贷：填写支持协议的假设仓位，可选在确认后临时读取 Aave、Compound 或 Morpho 公开仓位。永续：选择已接入场所和市场；Hyperliquid、Aster 可选临时读取公开账户状态。DEX：查看已审核路线的报价，并绑定输入数量和最大滑点参数；不绑定收款地址或构造交易。\n市场/路由预览会标注读取时间；评估数据在确认后重新获取。只读评估不预测结果或推荐交易。Bot 不保管密钥、不代签或广播，只观察交易并核验回执。`
-          : `Two independent product systems share this Telegram entry, with one optional combined flow.\nInsight Pre-Trade: read-only checks of decision evidence before an action; the Polymarket, Kalshi, lending, perps, and DEX assessment entries below belong to this product.\nPriorSeal Verify Action: binds a user’s authorization for one specific action to post-execution evidence. The action entry appears only when its integration and configuration are ready. The user reviews the action in PriorSeal Web and signs and confirms it in their own wallet.\nCombined flow: attach a signed Insight report to a PriorSeal action request when useful. Each product verifies its own evidence; an Insight result never approves a transaction.\nPolymarket: send an open event/market link to review market state, venue quotes, and evidence limits. Kalshi: send a market link or use /kalshi <ticker>, then choose YES/NO to review venue quotes and API-declared settlement limits. Both show the cost and require confirmation; neither forecasts outcomes.\nLending: enter a what-if position for a supported protocol; optionally read a public Aave, Compound, or Morpho position once after confirmation. Perps: choose a connected venue and market; Hyperliquid and Aster optionally support a one-time public account-state read. DEX: review a quoted route bound to input amount and maximum slippage; no recipient or wallet call is included.\nMarket/route previews are timestamped; assessment data are fetched again after confirmation. Read-only assessments do not forecast outcomes or recommend trades. The bot does not hold keys, sign, or broadcast; it observes execution and verifies receipts.`
-        replyMarkup = localizedMenu(locale, env)
+        reply = homeText(locale)
+        replyMarkup = homeKeyboard(locale)
       }
     } else if (command.command === 'privacy') {
       reply = locale === 'zh'
