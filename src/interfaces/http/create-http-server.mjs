@@ -35,7 +35,6 @@ import { createX402PaymentService, discoverX402AvailableNetworks, matchX402Route
 import { x402CreditPurchaseId } from "../../application/commerce/x402-credit-packs.mjs";
 import { handlePriorSealMcpRequest } from "../mcp/priorseal-mcp.mjs";
 import { getAddress } from "viem";
-import { verifyInsightReadOnlyMarketContext } from "../../application/market-context/verify-insight-market-context.mjs";
 import { corsHeaders } from "./cors-headers.mjs";
 import { versionPayload } from "./http-metadata.mjs";
 const ERROR_STATUS = Object.freeze({ ARCHIVE_UNAUTHORIZED: 401, ARCHIVE_FORBIDDEN: 403, ARCHIVE_CONFLICT: 409, ARCHIVE_HASH_MISMATCH: 409, ARCHIVE_OBJECT_VERSION_UNSUPPORTED: 409, ARCHIVE_INDEX_MISSING: 404, ARCHIVE_INTEGRITY_FAILURE: 500, ARCHIVE_OBJECT_MISSING: 503, ARCHIVE_STORAGE_NOT_CONFIGURED: 503, ARCHIVE_STORAGE_UNAVAILABLE: 503, ARCHIVE_WRITE_UNVERIFIED: 503, AGENT_CREDENTIAL_REQUIRED: 401, AGENT_CREDENTIAL_INVALID: 403, AGENT_CREDITS_EXHAUSTED: 402, INVALID_JSON: 400, INVALID_REQUEST: 400, UNKNOWN_FIELD: 400, DANGEROUS_JSON_KEY: 400, JSON_TOO_DEEP: 400, INVALID_INTENT: 400, INVALID_AUTHORIZATION: 400, MISSING_AUTHORIZATION_SIGNATURE: 400, INVALID_AUTHORIZATION_SIGNATURE: 400, AUTHORIZATION_AUDIENCE_MISMATCH: 400, AUTHORIZATION_NOT_YET_VALID: 400, AUTHORIZATION_ISSUED_IN_FUTURE: 400, AUTHORIZATION_POLICY_MISMATCH: 409, AUTHORIZATION_EXPIRED: 410, AUTHORIZATION_ALREADY_USED: 409, AUTHORIZATION_NONCE_REUSED: 409, INVALID_TIMESTAMP_EVIDENCE: 400, INVALID_TIMESTAMP_PROFILE: 400, TIMESTAMP_POLICY_MISMATCH: 409, TIMESTAMP_AUTHORIZATION_MISMATCH: 409, TIMESTAMP_RESPONSE_HASH_MISMATCH: 409, TIMESTAMP_METADATA_MISMATCH: 409, INVALID_TIMESTAMP_POLICY: 400, TIMESTAMP_CLOCK_SKEW: 409, TIMESTAMP_AFTER_EXECUTION: 409, INVALID_TIMESTAMP_SIGNATURE: 409, INVALID_TIMESTAMP_CERTIFICATE_USAGE: 409, UNTRUSTED_TIMESTAMP_ROOT: 409, TIMESTAMP_SERVICE_UNAVAILABLE: 503, TIMESTAMP_NOT_CONFIGURED: 503, INVALID_TIMESTAMP_RESPONSE: 502, INVALID_WITNESS_POLICY: 400, INVALID_WITNESS_EVIDENCE: 400, WITNESS_POLICY_MISMATCH: 409, WITNESS_AUTHORIZATION_MISMATCH: 409, WITNESS_ACCEPTANCE_MISMATCH: 409, WITNESS_QUORUM_NOT_MET: 409, WITNESS_QUORUM_UNAVAILABLE: 503, WITNESS_NOT_CONFIGURED: 503, TRANSPARENCY_ANCHOR_REQUIRED: 409, TRANSPARENCY_AFTER_EXECUTION: 409, INVALID_CHAIN_ID: 400, INVALID_TX_HASH: 400, INVALID_ADDRESS: 400, INVALID_ASSET: 400, INVALID_UINT: 400, INVALID_TIME: 400, INVALID_IDENTIFIER: 400, INVALID_CONSTRAINT: 400, ERC4337_ENTRY_POINT_NOT_TRUSTED: 403, ERC4337_ENTRY_POINT_MISMATCH: 409, ERC4337_CODE_HASH_MISMATCH: 409, ERC4337_ACCOUNT_CALL_UNSUPPORTED: 409, ERC4337_ACCOUNT_CALL_MISMATCH: 409, ERC4337_SAFE_ACCOUNT_UNTRUSTED: 409, ERC4337_EVENT_MISMATCH: 409, ERC4337_EIP7702_UNTRUSTED: 403, ERC4337_EIP7702_AUTH_MISMATCH: 409, ERC4337_EIP7702_OPERATION_MISMATCH: 409, ERC4337_EIP7702_TRACE_UNAVAILABLE: 503, UNSUPPORTED_EXECUTION_ADAPTER: 400, INVALID_IDEMPOTENCY_KEY: 400, UNSUPPORTED_MEDIA_TYPE: 415, REQUEST_TOO_LARGE: 413, IDEMPOTENCY_CONFLICT: 409, POLICY_REJECTED: 403, INTENT_NOT_FOUND: 404, AUTHORIZATION_NOT_FOUND: 404, RECEIPT_NOT_FOUND: 404, FRESH_CHECK_UNSUPPORTED: 409, NOT_FOUND: 404, REQUEST_TIMEOUT: 504, ISSUER_NOT_CONFIGURED: 503, AUTHORIZATION_VERIFIER_UNAVAILABLE: 503, RATE_LIMITER_UNAVAILABLE: 503, RPC_NOT_CONFIGURED: 503, RPC_TIMEOUT: 503, RPC_FAILURE: 503, RPC_UNAVAILABLE: 503, RPC_HTTP_ERROR: 502, RPC_CALL_FAILED: 502, RPC_INVALID_RESPONSE: 502, SOLANA_CLUSTER_MISMATCH: 502 });
@@ -63,7 +62,7 @@ function x402JourneyStage(path, requestUrl) {
 function createHttpServer({ archiveCredentials = null, rpcChainIds, erc4337EntryPoints = [], safe4337Trust = [], eip7702Delegates = [], hyperliquidSpotIocConfigured = false, proofMode, store = createMemoryStore(), agentMeter = null, selfserveClaim = null, x402CreditPacks, issuer = "priorseal-local", privateKeyPem, publicKeyPem, keyId = "default", keyRegistry = createKeyRegistry(publicKeyPem ? [{ issuer, keyId, algorithm: "Ed25519", publicKey: publicKeyPem, status: "active", validFrom: null, validUntil: null }] : []), policy = null, authorizationAudience = "priorseal", verifyContractSignature, timestampProvider = null, requireTimestamp = false, witnessProvider = null, requireWitnessQuorum = false, transparencyProvider = null, observationWorker = null, maxBodyBytes = 64 * 1024, rateLimit = 60, rateLimiter = createMemoryRateLimiter({ limit: rateLimit }), requestTimeoutMs = 15e3, observer = async (request) => {
   if (request.kind !== "evm-transaction") throw new PriorSealError("UNSUPPORTED_EXECUTION_ADAPTER", `No default HTTP observer for ${request.kind}`);
   return observeEvm(request);
-}, integrationReadinessInspector, corsOrigins = [], trustProxy = false, publicPaidCommerceEnabled = true, x402, version = process.env.PRIORSEAL_BUILD_VERSION ?? "dev", staticDir, logger = null, now = () => Date.now(), marketContextKeyRegistryFetcher } = {}) {
+}, integrationReadinessInspector, corsOrigins = [], trustProxy = false, publicPaidCommerceEnabled = true, x402, version = process.env.PRIORSEAL_BUILD_VERSION ?? "dev", staticDir, logger = null, now = () => Date.now() } = {}) {
   if (privateKeyPem || publicKeyPem) {
     if (!privateKeyPem || !publicKeyPem) throw new TypeError("Issuer private and public keys must be configured together");
     assertEd25519KeyPair(privateKeyPem, publicKeyPem);
@@ -112,25 +111,6 @@ function createHttpServer({ archiveCredentials = null, rpcChainIds, erc4337Entry
       if (!paidRoute && req.method === "GET" && serveStaticAsset && await serveStaticAsset({ pathname: path, req, res })) return;
       if (!paidRoute && !await rateLimiter.allow(requester(req, trustProxy), now())) return respond(429, errorBody("RATE_LIMITED", "Too many requests", requestId), { "retry-after": "60" });
       const body = req.method === "POST" ? await readJsonBody(req, path === "/v1/archive" ? Math.max(maxBodyBytes, 1024 * 1024) : maxBodyBytes, deadline.signal) : {};
-      if (req.method === "POST" && path === "/v1/market-context/verify") {
-        assertOnlyFields(body, ["request", "decision"], "market context verification");
-        if (!body.request || typeof body.request !== "object" || Array.isArray(body.request) || !body.decision || typeof body.decision !== "object" || Array.isArray(body.decision)) {
-          throw new PriorSealError("INVALID_REQUEST", "request and decision must be objects");
-        }
-        try {
-          const context = await verifyInsightReadOnlyMarketContext({ request: body.request, decision: body.decision, now: now(), ...marketContextKeyRegistryFetcher ? { fetcher: marketContextKeyRegistryFetcher } : {} });
-          return respond(200, { context, requestId }, { "cache-control": "no-store" });
-        } catch (error) {
-          if (error instanceof PriorSealError && error.code.startsWith("INSIGHT_KEY_REGISTRY_")) {
-            const status = error.code === "INSIGHT_KEY_REGISTRY_UNAVAILABLE" ? 503 : 502;
-            return respond(status, errorBody(error.code, error.message, requestId), { "cache-control": "no-store" });
-          }
-          if (error instanceof PriorSealError && error.code === "MARKET_CONTEXT_INVALID") {
-            return respond(400, errorBody(error.code, error.message, requestId), { "cache-control": "no-store" });
-          }
-          throw error;
-        }
-      }
       if (req.method === "POST" && path === "/v1/experience-events") {
         assertOnlyFields(body, ["event"], "Experience event");
         if (typeof body.event !== "string" || !EXPERIENCE_EVENTS.has(body.event)) throw new PriorSealError("INVALID_REQUEST", "Experience event is not supported");
@@ -910,8 +890,7 @@ function openApiSpec() {
     ...OPENAPI,
     paths: {
       ...paths,
-      "/v1/agent-credit-packs/purchases/{purchaseId}": { get: { summary: "Read delivery status for an existing authenticated service-credit purchase" } },
-      "/v1/market-context/verify": { post: { summary: "Verify a fresh signed Insight DEX quote as read-only market context" } }
+      "/v1/agent-credit-packs/purchases/{purchaseId}": { get: { summary: "Read delivery status for an existing authenticated service-credit purchase" } }
     }
   };
 }

@@ -2,29 +2,17 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   buildExactCallIntent,
-  createPriorSealClient,
   parseAuthorizationCheckpoint,
   parseContextCommitments,
   parseExactCallTransaction,
 } from 'priorseal-sdk'
 import { AppShell, CodeValue, Field, Notice, PageHeader, Status, useDeploymentCapabilities } from '../components'
 import '../console-exact-call.css'
-import { api, BASE_URL } from '../lib/api'
+import { api } from '../lib/api'
 import { capabilityFeature, featureIsPublished } from '../features/capabilities/feature-registry'
 import { downloadJson } from '../lib/download'
 import { dateTime, fromUnix, toUnix } from '../lib/format'
 import { session } from '../lib/storage'
-import {
-  buildTelegramActionWalletTransaction,
-  confirmTelegramActionAuthorization,
-  createTelegramAuthorizationFetch,
-  loadTelegramActionHandoff,
-  readTelegramActionHandoffReference,
-  reportTelegramActionExecution,
-  type TelegramActionExecutionStatus,
-  type TelegramActionHandoff,
-  type TelegramActionHandoffReference,
-} from '../lib/telegram-action-handoff'
 import type {
   AuthorizationCheckpoint,
   AuthorizationRecord,
@@ -47,28 +35,6 @@ const example = JSON.stringify(
 )
 const RETIRED_SWAP_APPROVAL_NAMESPACE = 'priorseal.swap-approval.v1'
 
-function InsightAssessmentNotice({ handoff }: { handoff: TelegramActionHandoff | null }) {
-  const assessment = handoff?.insightAssessmentSummary
-  if (!assessment) return null
-  return (
-    <Notice tone="info" title="Insight read-only assessment attached">
-      <p>
-        {assessment.scenario} · {assessment.verdict}. Signed by trusted Insight key {assessment.keyId ?? 'unknown'} at{' '}
-        {new Date(assessment.issuedAt * 1000).toISOString()}; valid through{' '}
-        {new Date(assessment.validUntil * 1000).toISOString()}.
-      </p>
-      <p>
-        Assessment hash: <code>{assessment.assessmentHash}</code>
-      </p>
-      <p>
-        This signed report is committed to the wallet authorization. If PriorSeal returns a verifiable receipt and
-        included evidence bundle, the Bot will independently verify them before attempting to deliver an Action Evidence
-        Passport. The commitment does not prove that the integrator enforced the report as a policy gate.
-      </p>
-    </Notice>
-  )
-}
-
 export function ExactCallPage() {
   const draftRevision = useRef(0)
   const capsInitialized = useRef(false)
@@ -83,18 +49,6 @@ export function ExactCallPage() {
   const [finalityRequirement, setFinalityRequirement] = useState<'CONFIRMATIONS' | 'RPC_FINALIZED'>('CONFIRMATIONS')
   const [reorgDepth, setReorgDepth] = useState<number | null>(null)
   const [maxGasUsed, setMaxGasUsed] = useState('')
-  const [handoff, setHandoff] = useState<TelegramActionHandoff | null>(null)
-  const [handoffReference, setHandoffReference] = useState<TelegramActionHandoffReference | null>(null)
-  const [handoffMode, setHandoffMode] = useState(false)
-  const [handoffLoading, setHandoffLoading] = useState(false)
-  const [handoffError, setHandoffError] = useState('')
-  const [handoffCallbackError, setHandoffCallbackError] = useState('')
-  const [handoffCallbackConfirmed, setHandoffCallbackConfirmed] = useState(false)
-  const [executionTxHash, setExecutionTxHash] = useState('')
-  const [executionStatus, setExecutionStatus] = useState<TelegramActionExecutionStatus | null>(null)
-  const [executionError, setExecutionError] = useState('')
-  const [executionBusy, setExecutionBusy] = useState(false)
-  const executionPollDeadline = useRef(0)
   const [prepared, setPrepared] = useState<PreparedAuthorization | null>(null)
   const [checkpoint, setCheckpoint] = useState<AuthorizationCheckpoint | null>(null)
   const [authorizationActive, setAuthorizationActive] = useState(true)
@@ -105,57 +59,13 @@ export function ExactCallPage() {
   const exactCallFeature = capabilityFeature('exact-evm-call')
 
   useEffect(() => {
-    const markers = new URLSearchParams(
-      window.location.hash.startsWith('#') ? window.location.hash.slice(1) : window.location.hash,
-    )
-    if (!markers.has('telegram_handoff') && !markers.has('telegram_api') && !markers.has('telegram_user_id')) return
-    setHandoffMode(true)
-    const reference = readTelegramActionHandoffReference(window.location.hash)
-    if (!reference) {
-      setHandoffError(
-        'This Telegram authorization link is invalid or incomplete. Request a fresh link in the private bot chat.',
-      )
-      return
-    }
-    let active = true
-    setHandoffReference(reference)
-    setHandoffLoading(true)
-    setHandoffError('')
-    void loadTelegramActionHandoff(reference)
-      .then((action) => {
-        if (!active) return
-        setHandoff(action)
-        setIntentId(action.intentId)
-        setRaw(JSON.stringify(action.transaction, null, 2))
-        setAsset(action.asset)
-        setAmount(action.amount)
-        setExpiry(fromUnix(action.expiresAt))
-        setContexts(JSON.stringify(action.contextCommitments, null, 2))
-        setConfirmations(action.constraints.minConfirmations)
-        setFinalityRequirement(action.constraints.finalityRequirement)
-        setReorgDepth(action.constraints.maxToleratedReorgDepth)
-        setMaxGasUsed(action.constraints.maxGasUsed ?? '')
-      })
-      .catch((caught) => {
-        if (active) setHandoffError((caught as Error).message)
-      })
-      .finally(() => {
-        if (active) setHandoffLoading(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [])
-
-  useEffect(() => {
     if (!caps || capsInitialized.current) return
     capsInitialized.current = true
-    if (handoff) return
     setConfirmations((current) => Math.max(current, caps.minConfirmations))
     if (caps.finalityRequirement === 'RPC_FINALIZED') setFinalityRequirement('RPC_FINALIZED')
     if (caps.maxToleratedReorgDepth != null)
       setReorgDepth((current) => Math.max(current ?? 0, caps.maxToleratedReorgDepth!))
-  }, [caps, handoff])
+  }, [caps])
 
   useEffect(() => {
     draftRevision.current += 1
@@ -237,10 +147,6 @@ export function ExactCallPage() {
       })) as string[]
       const account = accounts[0]?.toLowerCase()
       if (!account) throw new Error('The wallet did not return an account.')
-      if (handoff && draft.intent.sender.toLowerCase() !== account)
-        throw new Error(
-          'Connect the transaction sender shown in this Telegram request. The authorization cannot be signed by a different wallet account.',
-        )
       const now = Math.floor(Date.now() / 1000)
       if (draft.intent.validUntil <= now) throw new Error('The draft expired. Update the expiry and prepare again.')
       const authorizationNonce = `0x${Array.from(crypto.getRandomValues(new Uint8Array(32)), (value) => value.toString(16).padStart(2, '0')).join('')}`
@@ -273,10 +179,6 @@ export function ExactCallPage() {
       })
       if (revision !== draftRevision.current)
         throw new Error('Inputs changed while preparing. Review the current draft and prepare again.')
-      if (handoff && value.authorization.intentHash.toLowerCase() !== handoff.expectedIntentHash.toLowerCase())
-        throw new Error(
-          'The server-canonicalized intent does not match the Telegram action request. Do not sign; ask the integrator to create a fresh request.',
-        )
       setPrepared(value)
       setCheckpoint({
         schema: 'priorseal.authorization-checkpoint.v1',
@@ -329,14 +231,7 @@ export function ExactCallPage() {
             },
           }
         : wallet()
-      const acceptanceApi =
-        handoff && handoffReference
-          ? createPriorSealClient({
-              baseUrl: BASE_URL,
-              fetch: createTelegramAuthorizationFetch(handoffReference, BASE_URL),
-            })
-          : api
-      const completed = await acceptanceApi.authorizeWithWallet(checkpoint.request, provider, {
+      const completed = await api.authorizeWithWallet(checkpoint.request, provider, {
         checkpoint,
         onCheckpoint: setCheckpoint,
       })
@@ -355,121 +250,12 @@ export function ExactCallPage() {
       session.saveIntent(record.authorization.intent)
       session.saveAuthorization(record)
       setResult(record)
-      if (handoff && handoffReference) {
-        try {
-          await confirmTelegramActionAuthorization(handoffReference, {
-            authorizationId: record.authorization.authorizationId,
-            intentHash: record.authorization.intentHash,
-          })
-          setHandoffCallbackConfirmed(true)
-          setHandoffCallbackError('')
-        } catch (caught) {
-          setHandoffCallbackError((caught as Error).message)
-        }
-      }
     } catch (caught) {
       setError((caught as Error).message)
     } finally {
       setBusy(false)
     }
   }
-
-  async function retryHandoffCallback() {
-    if (!result || !handoffReference) return
-    setBusy(true)
-    setHandoffCallbackError('')
-    try {
-      await confirmTelegramActionAuthorization(handoffReference, {
-        authorizationId: result.authorization.authorizationId,
-        intentHash: result.authorization.intentHash,
-      })
-      setHandoffCallbackConfirmed(true)
-    } catch (caught) {
-      setHandoffCallbackError((caught as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function reportSubmittedTransaction(txHash: string) {
-    if (!handoff || !handoffReference) return
-    setExecutionBusy(true)
-    setExecutionError('')
-    try {
-      const status = await reportTelegramActionExecution(handoffReference, {
-        requestId: handoff.requestId,
-        chainId: handoff.transaction.chainId,
-        txHash,
-      })
-      setExecutionStatus(status)
-    } catch (caught) {
-      setExecutionError((caught as Error).message)
-    } finally {
-      setExecutionBusy(false)
-    }
-  }
-
-  async function submitTelegramActionTransaction() {
-    if (
-      !handoff ||
-      !handoffReference ||
-      !result ||
-      !authorizationActive ||
-      !handoffCallbackConfirmed ||
-      executionTxHash
-    )
-      return
-    setExecutionBusy(true)
-    setExecutionError('')
-    try {
-      if (result.authorization.intentHash.toLowerCase() !== handoff.expectedIntentHash.toLowerCase())
-        throw new Error('The accepted authorization no longer matches this Telegram request. Do not submit it.')
-      const provider = wallet()
-      const accounts = await provider.request({ method: 'eth_accounts' })
-      const account = Array.isArray(accounts) && typeof accounts[0] === 'string' ? accounts[0].toLowerCase() : ''
-      if (!account)
-        throw new Error('Reconnect the same wallet account shown as the transaction sender before submitting.')
-      const chainValue = await provider.request({ method: 'eth_chainId' })
-      let chainId = 0
-      try {
-        if (typeof chainValue === 'string') chainId = Number(BigInt(chainValue))
-      } catch {
-        /* reported below as a network mismatch */
-      }
-      const tx = buildTelegramActionWalletTransaction(handoff, account, chainId)
-      const txHash = await provider.request({
-        method: 'eth_sendTransaction',
-        params: [tx],
-      })
-      if (typeof txHash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(txHash))
-        throw new Error(
-          'The wallet returned an invalid transaction hash. Check the wallet before trying again; do not resubmit an unknown transaction.',
-        )
-      const normalizedHash = txHash.toLowerCase()
-      setExecutionTxHash(normalizedHash)
-      setExecutionStatus({ requestId: handoff.requestId, status: 'OBSERVING' })
-      executionPollDeadline.current = Date.now() + 5 * 60 * 1000
-      setExecutionBusy(false)
-      await reportSubmittedTransaction(normalizedHash)
-    } catch (caught) {
-      setExecutionError((caught as Error).message)
-    } finally {
-      setExecutionBusy(false)
-    }
-  }
-
-  useEffect(() => {
-    if (
-      !executionTxHash ||
-      executionStatus?.status !== 'OBSERVING' ||
-      !handoffReference ||
-      executionBusy ||
-      Date.now() >= executionPollDeadline.current
-    )
-      return
-    const timer = window.setTimeout(() => void reportSubmittedTransaction(executionTxHash), 15_000)
-    return () => window.clearTimeout(timer)
-  }, [executionTxHash, executionStatus?.status, executionBusy, handoffReference])
 
   if (caps && !featureIsPublished(exactCallFeature, caps))
     return (
@@ -490,112 +276,8 @@ export function ExactCallPage() {
     return (
       <AppShell>
         <PageHeader eyebrow="EXACT CALL" title="Authorization accepted">
-          {handoff
-            ? 'Review the transaction details again in your wallet before submitting the exact call.'
-            : 'The signed intent binds this call envelope. No transaction was submitted by this page.'}
+          The signed intent binds this call envelope. No transaction was submitted by this page.
         </PageHeader>
-        {handoff?.serviceFee && (
-          <Notice tone="info" title="Service fee and gas">
-            <p>
-              PriorSeal service fee: ${handoff.serviceFee.totalUsd} USD, paid by the integrating Agent Credits account
-              (authorization acceptance $
-              {handoff.serviceFee.components.find((entry) => entry.routeId === 'authorization-acceptance')?.priceUsd};
-              execution observation $
-              {handoff.serviceFee.components.find((entry) => entry.routeId === 'execution-observation')?.priceUsd}
-              ). The first portable evidence bundle is included.
-            </p>
-            <p>
-              Network gas is separate and will be shown and paid in your wallet. This Telegram flow does not use x402.
-            </p>
-          </Notice>
-        )}
-        <InsightAssessmentNotice handoff={handoff} />
-        {handoff && handoffCallbackConfirmed && !executionTxHash && authorizationActive && (
-          <Notice tone="info" title="Ready for your wallet">
-            PriorSeal accepted this one-use authorization. Submit the exact transaction below only if the wallet prompt
-            still matches the reviewed chain, sender, target, value, nonce and calldata.
-            <p>
-              <button
-                className="button primary"
-                disabled={executionBusy}
-                onClick={() => void submitTelegramActionTransaction()}
-              >
-                {executionBusy ? 'Waiting for your wallet…' : 'Submit exact transaction with wallet'}
-              </button>
-            </p>
-          </Notice>
-        )}
-        {handoff && handoffCallbackError && (
-          <Notice tone="warning" title="Authorization accepted; Bot confirmation pending">
-            Do not sign again or submit the transaction yet. Retry sends only the existing authorization ID and intent
-            hash to Telegram.
-            <p>
-              <button className="text-link" disabled={busy} onClick={() => void retryHandoffCallback()}>
-                Retry handoff confirmation
-              </button>
-            </p>
-            <p>{handoffCallbackError}</p>
-          </Notice>
-        )}
-        {handoff && !handoffCallbackConfirmed && !handoffCallbackError && (
-          <Notice tone="info" title="Authorization accepted">
-            The wallet signature was accepted by PriorSeal. Confirm the handoff to Telegram before submitting the
-            transaction.
-          </Notice>
-        )}
-        {handoff && executionTxHash && (
-          <Notice
-            tone={
-              executionStatus?.status === 'RECEIPT_VERIFIED'
-                ? 'success'
-                : executionStatus?.status === 'FAILED' || executionStatus?.status === 'RECEIPT_REJECTED'
-                  ? 'danger'
-                  : 'warning'
-            }
-            title={
-              executionStatus?.status === 'RECEIPT_VERIFIED'
-                ? 'PriorSeal receipt verified'
-                : executionStatus?.status === 'FAILED' || executionStatus?.status === 'RECEIPT_REJECTED'
-                  ? 'Execution needs review'
-                  : 'Transaction submitted; observing finality'
-            }
-          >
-            <p>
-              Transaction: <CodeValue value={executionTxHash} />
-            </p>
-            {executionStatus?.status === 'RECEIPT_VERIFIED' ? (
-              <p>
-                {executionStatus.receiptDelivered
-                  ? 'The Bot delivered the verified signed receipt to this Telegram chat.'
-                  : 'The receipt passed signature and request-binding checks. The Bot could not confirm document delivery yet; check again to retry delivery.'}
-              </p>
-            ) : executionStatus?.status === 'FAILED' || executionStatus?.status === 'RECEIPT_REJECTED' ? (
-              <p>PriorSeal did not issue a verified receipt for this transaction. Do not submit it again.</p>
-            ) : (
-              <p>
-                The page checks the existing transaction every 15 seconds for up to five minutes. Keep this page open;
-                never submit the transaction again to retry observation.
-              </p>
-            )}
-            {executionError && (
-              <p>
-                {executionError} The saved transaction hash is unchanged; retrying will not open another wallet
-                transaction.
-              </p>
-            )}
-            {executionStatus?.status !== 'RECEIPT_VERIFIED' &&
-              executionStatus?.status !== 'FAILED' &&
-              executionStatus?.status !== 'RECEIPT_REJECTED' && (
-                <button
-                  className="button secondary"
-                  disabled={executionBusy}
-                  onClick={() => void reportSubmittedTransaction(executionTxHash)}
-                >
-                  {executionBusy ? 'Checking…' : 'Check this transaction again'}
-                </button>
-              )}
-          </Notice>
-        )}
         <section className="panel exact-result">
           <span className="exact-index">ACCEPTED / 01</span>
           <Status value={authorizationActive ? 'AUTHORIZED' : 'HISTORICAL ACCEPTANCE'} />
@@ -655,8 +337,7 @@ export function ExactCallPage() {
           </Link>
         }
       >
-        Import an already constructed EVM call. In a Telegram handoff, your EIP-1193 wallet signs the one-use
-        authorization and separately submits the exact call after you confirm it in the wallet.
+        Import an already constructed EVM call and review its authorization boundary before signing.
       </PageHeader>
       <div className="exact-flow" aria-label="Exact-call authorization steps">
         <div>
@@ -672,40 +353,6 @@ export function ExactCallPage() {
           <strong>Confirm the canonical intent</strong>
         </div>
       </div>
-      {handoffMode && (
-        <Notice tone="info" title="Telegram action request">
-          Review every transaction field and context commitment below. Your wallet signs the one-use authorization.
-          After PriorSeal accepts it, you can explicitly submit the same call with that wallet; the Bot only observes
-          and verifies the receipt.
-        </Notice>
-      )}
-      {handoff?.serviceFee && (
-        <Notice tone="warning" title="PriorSeal service fee and wallet gas">
-          <p>
-            Service fee: ${handoff.serviceFee.totalUsd} USD, paid from the integrating Agent Credits account
-            (authorization acceptance $
-            {handoff.serviceFee.components.find((entry) => entry.routeId === 'authorization-acceptance')?.priceUsd};
-            execution observation $
-            {handoff.serviceFee.components.find((entry) => entry.routeId === 'execution-observation')?.priceUsd}
-            ). The first portable evidence bundle is included.
-          </p>
-          <p>
-            Gas is separate and paid by your wallet when you submit the transaction. This Telegram flow does not accept
-            x402.
-          </p>
-        </Notice>
-      )}
-      <InsightAssessmentNotice handoff={handoff} />
-      {handoffLoading && (
-        <Notice tone="info" title="Loading action request">
-          Fetching the short-lived request from the authenticated Telegram Bot.
-        </Notice>
-      )}
-      {handoffError && (
-        <Notice tone="danger" title="Action request unavailable">
-          {handoffError}
-        </Notice>
-      )}
       {capError && (
         <Notice tone="warning" title="Deployment capabilities unavailable">
           {capError}{' '}
@@ -723,7 +370,7 @@ export function ExactCallPage() {
         >
           <input
             type="file"
-            disabled={busy || handoffMode}
+            disabled={busy}
             accept="application/json,.json"
             onChange={(event) => void importCheckpoint(event.target.files?.[0])}
           />
@@ -745,14 +392,12 @@ export function ExactCallPage() {
                 rows={10}
                 value={raw}
                 placeholder={example}
-                readOnly={Boolean(handoff)}
                 onChange={(event) => setRaw(event.target.value)}
               />
             </Field>
             <Field label="Import transaction file">
               <input
                 type="file"
-                disabled={Boolean(handoff)}
                 accept="application/json,.json"
                 onChange={async (event) => {
                   const file = event.target.files?.[0]
@@ -774,19 +419,17 @@ export function ExactCallPage() {
               <Field label="Asset context" hint="Descriptive metadata; exact-call does not verify token settlement.">
                 <input
                   value={asset}
-                  readOnly={Boolean(handoff)}
                   onChange={(event) => setAsset(event.target.value)}
                   placeholder="eip155:8453/native"
                 />
               </Field>
               <Field label="Amount context" hint="Atomic-unit integer; not a verified amount-out or spend limit.">
-                <input value={amount} readOnly={Boolean(handoff)} onChange={(event) => setAmount(event.target.value)} />
+                <input value={amount} onChange={(event) => setAmount(event.target.value)} />
               </Field>
               <Field label="Valid until">
                 <input
                   type="datetime-local"
                   value={expiry}
-                  readOnly={Boolean(handoff)}
                   onChange={(event) => setExpiry(event.target.value)}
                 />
               </Field>
@@ -795,7 +438,6 @@ export function ExactCallPage() {
                   type="number"
                   min={caps?.minConfirmations ?? 0}
                   value={confirmations}
-                  readOnly={Boolean(handoff)}
                   onChange={(event) => setConfirmations(Number(event.target.value))}
                 />
               </Field>
@@ -805,7 +447,6 @@ export function ExactCallPage() {
               >
                 <select
                   value={finalityRequirement}
-                  disabled={Boolean(handoff)}
                   onChange={(event) => setFinalityRequirement(event.target.value as 'CONFIRMATIONS' | 'RPC_FINALIZED')}
                 >
                   <option value="CONFIRMATIONS" disabled={caps?.finalityRequirement === 'RPC_FINALIZED'}>
@@ -823,7 +464,6 @@ export function ExactCallPage() {
                   min={caps?.maxToleratedReorgDepth ?? 0}
                   max="9999"
                   value={reorgDepth ?? ''}
-                  readOnly={Boolean(handoff)}
                   onChange={(event) => setReorgDepth(event.target.value === '' ? null : Number(event.target.value))}
                 />
               </Field>
@@ -834,7 +474,6 @@ export function ExactCallPage() {
                 <input
                   inputMode="numeric"
                   value={maxGasUsed}
-                  readOnly={Boolean(handoff)}
                   onChange={(event) => setMaxGasUsed(event.target.value)}
                   placeholder="250000"
                 />
@@ -851,7 +490,6 @@ export function ExactCallPage() {
               <textarea
                 rows={4}
                 value={contexts}
-                readOnly={Boolean(handoff)}
                 onChange={(event) => setContexts(event.target.value)}
                 placeholder={'[{"namespace":"agent-call-envelope.v1","algorithm":"sha256","digest":"0x…"}]'}
               />
@@ -863,12 +501,10 @@ export function ExactCallPage() {
             )}
             <button
               className="button primary"
-              disabled={
-                busy || !draft.intent || !caps || Boolean(unsupported) || (handoffMode && (!handoff || handoffLoading))
-              }
+              disabled={busy || !draft.intent || !caps || Boolean(unsupported)}
               onClick={() => void prepare()}
             >
-              {busy ? 'Preparing…' : handoff ? 'Review this action →' : 'Prepare canonical intent →'}
+              {busy ? 'Preparing…' : 'Prepare canonical intent →'}
             </button>
           </fieldset>
         </section>

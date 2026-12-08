@@ -23,17 +23,9 @@ const SECURITY_HEADERS = Object.freeze({
   "x-frame-options": "DENY",
   "x-permitted-cross-domain-policies": "none"
 });
-const TELEGRAM_MINI_APP_PATHS = /* @__PURE__ */ new Set(["/app/lending", "/app/lending/"]);
-const TELEGRAM_MINI_APP_SECURITY_HEADERS = Object.freeze({
-  "content-security-policy": "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; base-uri 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org; form-action 'self'"
-});
-function withSecurityHeaders(response, pathname) {
+function withSecurityHeaders(response) {
   const headers = new Headers(response.headers);
   for (const [name, value] of Object.entries(SECURITY_HEADERS)) headers.set(name, value);
-  if (pathname && TELEGRAM_MINI_APP_PATHS.has(pathname)) {
-    for (const [name, value] of Object.entries(TELEGRAM_MINI_APP_SECURITY_HEADERS)) headers.set(name, value);
-    headers.delete("x-frame-options");
-  }
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 function isWorkerRoute(pathname) {
@@ -92,10 +84,6 @@ function workerCorsHeadersForRequest(request, environment) {
 }
 var stdin_default = {
   async fetch(request, environment, context) {
-    const telegramMiniAppPath = new URL(request.url).pathname;
-    if (TELEGRAM_MINI_APP_PATHS.has(telegramMiniAppPath) && !httpsRedirect(request)) {
-      return withSecurityHeaders(await environment.ASSETS.fetch(request), telegramMiniAppPath);
-    }
     const redirect = httpsRedirect(request);
     if (redirect) return redirect;
     const pathname = new URL(request.url).pathname;

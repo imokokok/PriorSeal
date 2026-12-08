@@ -7,19 +7,11 @@ export async function verifyReceiptSignature(receipt: Receipt, publicKey: string
 }
 export { buildReviewManifest, verifyReviewManifestLocally, verifyReviewManifestWithChain, createInsightSwapRiskChainReader, parseTrustProfile } from './review-manifest.js'
 export { createActionEvidencePassport, parseActionEvidencePassport, summarizeActionEvidencePassport, verifyActionEvidencePassport } from './action-evidence-passport.js'
-export {
-  INSIGHT_TELEGRAM_ASSESSMENT_NAMESPACE,
-  INSIGHT_TELEGRAM_ASSESSMENT_PROFILE,
-  INSIGHT_TELEGRAM_ASSESSMENT_ROLE,
-  normalizeInsightTelegramAssessment,
-  verifyInsightTelegramAssessment,
-} from './insight-telegram-assessment.js'
 export { verifyInsightDecisionInputAssessment, verifyInsightDecisionInputPair, isInsightDecisionInputPolicy } from './insight-decision-input.js'
 export type { InsightDecisionInputAssessment, InsightDecisionInputPolicy, InsightSwapRiskPolicy, DecisionInputVerification } from './insight-decision-input.js'
 export type { InsightProtocolTrust, InsightProtocolResult } from './insight-protocol-trust.js'
 export type { ReviewManifest, ReviewAttachment, ReviewAttachmentInput, ReviewArtifactResult, ReviewResult, ReviewManifestChainResult, InsightSwapRiskChainReader, InsightSwapRiskChainReplay, TrustProfile } from './review-manifest.js'
 export type { ActionEvidencePassport, ActionEvidencePassportSummary, ActionEvidencePassportVerification, ServicePaymentAttachment } from './action-evidence-passport.js'
-export type { InsightTelegramAssessment, InsightTelegramAssessmentOptions, InsightTelegramAssessmentVerification } from './insight-telegram-assessment.js'
 import {
   hashJson as hashCanonicalJson,
   verifyReceiptOffline as verifyWithTrustedKey,
