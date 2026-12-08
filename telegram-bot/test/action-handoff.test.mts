@@ -625,6 +625,7 @@ test('action preflight verifies and commits Insight, and the portal returns only
     assert.equal(insightCommitment?.digest, (await telegramInsightAssessmentCommitment(serializeTelegramInsightAssessment(report.value))).digest)
     assert.match(telegramText, /Insight read-only assessment: base_lending · ALLOW/)
     assert.match(telegramText, /does not prove that the integrator enforced/)
+    assert.doesNotMatch(telegramText, /[\u2012-\u2015\u2E3A\u2E3B]/u)
 
     const portal = await handleTelegramActionHandoffApi(
       new Request('https://bot.priorseal.xyz/telegram/action-handoffs?telegramUserId=145034722', {
