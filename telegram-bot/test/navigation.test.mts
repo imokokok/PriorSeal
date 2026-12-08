@@ -43,7 +43,9 @@ test('PriorSeal action entry is conditional while receipt verification is always
 
   const ready = navigationPage('product:priorseal', 'en', { actionAvailable: true })!
   assert.deepEqual(callbackDataRows(ready.replyMarkup), ['action:help', 'navigation:home'])
-  assert.ok(JSON.stringify(ready.replyMarkup).includes('https://priorseal.xyz/verify'))
+  const buttons = (ready.replyMarkup.inline_keyboard as Array<Array<Record<string, unknown>>>).flat()
+  const receiptUrl = buttons.find(({ url }) => typeof url === 'string')?.url
+  assert.equal(receiptUrl, 'https://priorseal.xyz/verify')
 })
 
 test('localized BotFather menus expose only the core navigation and controls', () => {
