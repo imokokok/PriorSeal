@@ -307,6 +307,9 @@ function formatActionRequest(
             ? `Insight 只读评估：${assessmentSummary.scenario} · ${assessmentSummary.verdict} · ${assessmentSummary.assessmentHash}`
             : `Insight read-only assessment: ${assessmentSummary.scenario} · ${assessmentSummary.verdict} · ${assessmentSummary.assessmentHash}`,
           locale === 'zh'
+            ? 'Insight 评估额度（如适用）已在报告生成时单独处理；本次附加报告不会重复扣费。'
+            : 'Any Insight assessment charge was handled separately when the report was generated; attaching it here does not charge Insight again.',
+          locale === 'zh'
             ? '该签名报告摘要已绑定到授权上下文；此绑定不代表集成方执行了报告建议或策略门控。'
             : 'The signed report summary is bound to the authorization context; this does not prove that the integrator enforced its recommendation or policy gate.',
         ]
@@ -481,6 +484,19 @@ export async function createTelegramUserActionRequest(
     return integrationResponse({ error: 'action_service_fee_binding_failed' }, 503)
   }
   return storeAndDeliverActionRequest({ ...pricedAction, serviceFee }, env, assessmentSummary)
+}
+
+export function isTelegramActionHandoffAvailable(envValue: Cloudflare.Env): boolean {
+  const env = envValue as ActionEnv
+  const allowedUsers = (env.ALLOWED_CHAT_IDS ?? '').split(',').map((entry) => entry.trim()).filter(Boolean)
+  return Boolean(
+    configuredPortalEnv(env) &&
+      env.PRIORSEAL_AGENT_API_KEY?.trim() &&
+      allowedUsers.length > 0 &&
+      !allowedUsers.includes('*') &&
+      allowedUsers.some((entry) => /^[1-9][0-9]{0,23}$/.test(entry)) &&
+      parseTelegramActionChainAllowlist(env.TELEGRAM_ACTION_ALLOWED_CHAIN_IDS),
+  )
 }
 
 async function telegramJson(
