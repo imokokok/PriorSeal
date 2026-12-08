@@ -27,7 +27,7 @@ function backButton(locale: TelegramLocale, target: 'home' | 'insight' | 'predic
 export function homeText(locale: TelegramLocale): string {
   return locale === 'zh'
     ? 'Insight × PriorSeal\n两套产品，可独立或组合使用。\n\nInsight Pre-Trade：行动前只读检查。\nPriorSeal Verify Action：审查一笔操作，关联你的授权并核验执行凭证。\n组合时可将 Insight 报告附加到 PriorSeal 请求；报告不授权交易。'
-    : 'Insight × PriorSeal\nTwo products. Use separately or together.\n\nInsight Pre-Trade — read-only checks before action.\nPriorSeal Verify Action — review one action, bind your authorization, and verify its execution evidence.\nTogether, attach an Insight report to a PriorSeal request. It never authorizes a transaction.'
+    : 'Insight × PriorSeal\nTwo products. Use separately or together.\n\nInsight Pre-Trade: read-only checks before action.\nPriorSeal Verify Action: review one action, bind your authorization, and verify its execution evidence.\nTogether, attach an Insight report to a PriorSeal request. It never authorizes a transaction.'
 }
 
 export function homeKeyboard(locale: TelegramLocale): Record<string, unknown> {

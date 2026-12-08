@@ -280,14 +280,15 @@ function formatActionRequest(
       ? `上下文摘要：${request.contextCommitments.map((entry) => `${entry.namespace} ${entry.digest}`).join('; ')}`
       : `Context commitments: ${request.contextCommitments.map((entry) => `${entry.namespace} ${entry.digest}`).join('; ')}`
     : ''
+  const missingFeeComponent = locale === 'zh' ? '未报价' : 'not quoted'
   const feeLines =
     locale === 'zh'
       ? [
-          `PriorSeal 服务费：$${request.serviceFee.totalUsd} USD（授权接受 ${request.serviceFee.components.find((entry) => entry.routeId === 'authorization-acceptance')?.priceUsd ?? '—'} + 执行观察 ${request.serviceFee.components.find((entry) => entry.routeId === 'execution-observation')?.priceUsd ?? '—'}），由集成方 Agent Credits 账户支付。`,
+          `PriorSeal 服务费：$${request.serviceFee.totalUsd} USD（授权接受 ${request.serviceFee.components.find((entry) => entry.routeId === 'authorization-acceptance')?.priceUsd ?? missingFeeComponent} + 执行观察 ${request.serviceFee.components.find((entry) => entry.routeId === 'execution-observation')?.priceUsd ?? missingFeeComponent}），由集成方 Agent Credits 账户支付。`,
           '钱包网络 Gas 费另计，由你在钱包中支付；此 Telegram Bot 不接受 x402 付款。',
         ]
       : [
-          `PriorSeal service fee: $${request.serviceFee.totalUsd} USD (authorization acceptance ${request.serviceFee.components.find((entry) => entry.routeId === 'authorization-acceptance')?.priceUsd ?? '—'} + execution observation ${request.serviceFee.components.find((entry) => entry.routeId === 'execution-observation')?.priceUsd ?? '—'}), paid from the integrator's Agent Credits account.`,
+          `PriorSeal service fee: $${request.serviceFee.totalUsd} USD (authorization acceptance ${request.serviceFee.components.find((entry) => entry.routeId === 'authorization-acceptance')?.priceUsd ?? missingFeeComponent} + execution observation ${request.serviceFee.components.find((entry) => entry.routeId === 'execution-observation')?.priceUsd ?? missingFeeComponent}), paid from the integrator's Agent Credits account.`,
           'Wallet network gas is separate and paid by you; this Telegram bot does not accept x402 payments.',
         ]
   return [
