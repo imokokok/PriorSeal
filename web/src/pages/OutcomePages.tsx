@@ -1,12 +1,11 @@
 import type { ReactNode } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { PriorSealMark } from '../brand'
 import { AppShell, CodeValue, CopyButton, Notice, PageHeader, Status } from '../components'
 import { downloadJson } from '../lib/download'
 import { dateTime } from '../lib/format'
 import type { AuthorizationRecord } from '../types'
 import '../console-outcomes.css'
-import { TelegramScenarioMiniAppPage } from './TelegramScenarioMiniAppPage'
 
 export function AuthorizationAcceptedPage({ record }: { record: AuthorizationRecord }) {
   const authorization = record.authorization
@@ -55,9 +54,6 @@ export function ConsoleNotFoundPage() {
 }
 
 export function PublicNotFoundPage() {
-  const location = useLocation()
-  // Telegram's Mini App URL is served through the public SPA fallback.
-  if (location.pathname === '/telegram/scenarios') return <TelegramScenarioMiniAppPage />
   return <main id="main-content" className="public-document public-missing">
     <header className="public-document__nav"><Link className="logo" to="/" aria-label="PriorSeal home"><span className="logo-symbol"><PriorSealMark /></span><span className="logo-type">PriorSeal<small>Verified Action</small></span></Link><Link to="/app">Open console →</Link></header>
     <article><span className="outcome-index">PUBLIC COLLECTION / 404</span><h1 data-route-heading tabIndex={-1}>This page is not in the collection.</h1><p className="public-document__lede">The address may have changed, or the page may no longer be available. You can continue from the public collection or open your local workspace.</p><div className="outcome-actions"><Link className="button primary" to="/">Return to the collection</Link><Link className="button secondary" to="/app">Open console</Link></div><div className="public-missing__footer"><span>PRIORSEAL / VERIFIED ACTION</span><span>404 / UNKNOWN ADDRESS</span></div></article>

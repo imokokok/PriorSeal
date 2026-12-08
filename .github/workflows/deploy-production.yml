@@ -79,37 +79,6 @@ jobs:
           fi
           npm run worker:deploy
 
-      - name: Deploy and verify the Telegram bot Worker
-        id: telegram-worker-deploy
-        if: steps.release-current.outputs.current == 'true'
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          RELEASE_SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          if [[ -z "$CLOUDFLARE_API_TOKEN" || -z "$CLOUDFLARE_ACCOUNT_ID" ]]; then
-            echo "::error::Production Cloudflare credentials are not configured."
-            exit 1
-          fi
-
-          deploy_output="$(npm exec -- wrangler deploy --config telegram-bot/wrangler.jsonc --tag "$RELEASE_SHA" --message "Git $RELEASE_SHA")"
-          printf '%s\n' "$deploy_output"
-          version_id="$(printf '%s\n' "$deploy_output" | sed -nE 's/^Current Version ID: ([0-9a-f-]{36})$/\1/p' | tail -n 1)"
-          if [[ -z "$version_id" ]]; then
-            echo "::error::Wrangler did not report the Telegram Worker version ID."
-            exit 1
-          fi
-
-          versions="$(npm exec -- wrangler versions list --config telegram-bot/wrangler.jsonc --json)"
-          version_number="$(printf '%s\n' "$versions" | jq -er --arg id "$version_id" --arg sha "$RELEASE_SHA" '.[] | select(.id == $id and .annotations["workers/tag"] == $sha) | .number')"
-          deployments="$(npm exec -- wrangler deployments list --config telegram-bot/wrangler.jsonc --json)"
-          printf '%s\n' "$deployments" | jq -e --arg id "$version_id" 'any(.[]; any(.versions[]?; .version_id == $id and .percentage == 100))' >/dev/null
-
-          echo "version_id=$version_id" >> "$GITHUB_OUTPUT"
-          echo "version_number=$version_number" >> "$GITHUB_OUTPUT"
-          echo "Verified Telegram Worker version $version_number ($version_id) at 100% with Git SHA $RELEASE_SHA"
-
       - name: Verify public MCP protocol compatibility
         id: mcp-compatibility
         if: steps.release-current.outputs.current == 'true'
@@ -204,10 +173,7 @@ jobs:
           PREVIOUS_WORKER_VERSION_ID: ${{ steps.worker-deploy.outputs.previous_worker_version_id }}
           PREVIOUS_RELEASE_SHA: ${{ steps.worker-deploy.outputs.previous_release_sha }}
           PREVIOUS_BASELINE_DRIFT: ${{ steps.worker-deploy.outputs.previous_baseline_drift }}
-          TELEGRAM_WORKER_VERSION_ID: ${{ steps.telegram-worker-deploy.outputs.version_id }}
-          TELEGRAM_WORKER_VERSION_NUMBER: ${{ steps.telegram-worker-deploy.outputs.version_number }}
           DEPLOY_OUTCOME: ${{ steps.worker-deploy.outcome }}
-          TELEGRAM_DEPLOY_OUTCOME: ${{ steps.telegram-worker-deploy.outcome }}
           ROLLBACK_OUTCOME: ${{ steps.rollback.outputs.rollback }}
           ROLLBACK_WORKER_VERSION_ID: ${{ steps.rollback.outputs.rollback_worker_version_id }}
           MCP_CLASSIFICATION: ${{ steps.mcp-compatibility.outputs.classification }}
@@ -242,11 +208,7 @@ jobs:
             rollbackWorkerVersionId: valueOrNull(process.env.ROLLBACK_WORKER_VERSION_ID),
             mcpFailureClassification: valueOrNull(process.env.MCP_CLASSIFICATION),
             readOnlySmokeFailureClassification: valueOrNull(process.env.SMOKE_CLASSIFICATION),
-            telegramWorkerVersionId: valueOrNull(process.env.TELEGRAM_WORKER_VERSION_ID),
-            telegramWorkerVersionNumber: valueOrNull(process.env.TELEGRAM_WORKER_VERSION_NUMBER),
-            telegramWorkerTrafficPercent: process.env.TELEGRAM_WORKER_VERSION_ID ? 100 : null,
             deployOutcome: valueOrNull(process.env.DEPLOY_OUTCOME),
-            telegramDeployOutcome: valueOrNull(process.env.TELEGRAM_DEPLOY_OUTCOME),
             mcpCompatibilityOutcome: valueOrNull(process.env.MCP_OUTCOME),
             readOnlySmokeOutcome: valueOrNull(process.env.SMOKE_OUTCOME),
           };
@@ -265,8 +227,6 @@ jobs:
           PREVIOUS_RELEASE_SHA: ${{ steps.worker-deploy.outputs.previous_release_sha }}
           PREVIOUS_BASELINE_DRIFT: ${{ steps.worker-deploy.outputs.previous_baseline_drift }}
           DEPLOY_OUTCOME: ${{ steps.worker-deploy.outcome }}
-          TELEGRAM_WORKER_VERSION_ID: ${{ steps.telegram-worker-deploy.outputs.version_id }}
-          TELEGRAM_DEPLOY_OUTCOME: ${{ steps.telegram-worker-deploy.outcome }}
           ROLLBACK_OUTCOME: ${{ steps.rollback.outputs.rollback }}
           ROLLBACK_WORKER_VERSION_ID: ${{ steps.rollback.outputs.rollback_worker_version_id }}
           MCP_CLASSIFICATION: ${{ steps.mcp-compatibility.outputs.classification }}
@@ -282,17 +242,14 @@ jobs:
             echo "- Deploy run: [$DEPLOY_RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$DEPLOY_RUN_ID)"
             if [[ "$RELEASE_CURRENT" != "true" ]]; then
               echo "- Release result: skipped because a newer main commit superseded this run"
-            elif [[ "$DEPLOY_OUTCOME" == "success" && "$TELEGRAM_DEPLOY_OUTCOME" == "success" && "$MCP_OUTCOME" == "success" && "$SMOKE_OUTCOME" == "success" ]]; then
+            elif [[ "$DEPLOY_OUTCOME" == "success" && "$MCP_OUTCOME" == "success" && "$SMOKE_OUTCOME" == "success" ]]; then
               echo "- Worker version: \`${WORKER_VERSION_ID:-unknown}\`"
-              echo "- Telegram Worker version: \`${TELEGRAM_WORKER_VERSION_ID:-unknown}\` at 100%"
-              echo "- Post-deploy checks: Telegram Worker SHA and traffic verified; MCP protocol compatibility and read-only GET smoke passed; no synthetic authorization rows written"
               echo "- Rollback target: \`${PREVIOUS_WORKER_VERSION_ID:-none}\` (${PREVIOUS_RELEASE_SHA:-no prior release SHA})"
               if [[ -n "$PREVIOUS_BASELINE_DRIFT" ]]; then
                 echo "- Baseline reconciliation: one-time authorized identity drift \`${PREVIOUS_BASELINE_DRIFT}\`; ambiguous prior version withheld as rollback target"
               fi
               echo "- Structured release manifest: attached as a same-run artifact"
             else
-              echo "- Release result: core-deploy=${DEPLOY_OUTCOME:-not-run}, telegram-deploy=${TELEGRAM_DEPLOY_OUTCOME:-not-run}, mcp=${MCP_OUTCOME:-not-run}, read-only-smoke=${SMOKE_OUTCOME:-not-run}"
               echo "- Failure classification: mcp=${MCP_CLASSIFICATION:-not-run}, read-only-smoke=${SMOKE_CLASSIFICATION:-not-run}"
               echo "- Automatic rollback: ${ROLLBACK_OUTCOME:-not-triggered}; target=${ROLLBACK_WORKER_VERSION_ID:-${PREVIOUS_WORKER_VERSION_ID:-none}}"
             fi

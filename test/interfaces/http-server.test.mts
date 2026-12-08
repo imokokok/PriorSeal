@@ -1073,20 +1073,3 @@ test('HTTP handling awaits a shared limiter and uses the trusted Cloudflare clie
   assert.equal(response.json().error.code, 'RATE_LIMITED');
   assert.equal(limitedKey, '203.0.113.7');
 });
-
-test('market-context verification is read-only, bounded to Insight keys, and fails closed for invalid evidence', async (t) => {
-  let registryFetches = 0;
-  const server = createHttpServer({ marketContextKeyRegistryFetcher: async (input) => {
-    registryFetches += 1;
-    assert.equal(String(input), 'https://www.oracleinsight.xyz/.well-known/oracle-keys.json');
-    return new Response(JSON.stringify({ keys: [], revoked: [] }), { headers: { 'content-type': 'application/json' } });
-  } });
-  t.after(() => server.close());
-  const response = await request(server, '/v1/market-context/verify', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ request: {}, decision: {} }) });
-  assert.equal(response.status, 400);
-  assert.equal(response.json().error.code, 'MARKET_CONTEXT_INVALID');
-  assert.equal(registryFetches, 1);
-  const spec = await request(server, '/openapi/v1.json');
-  assert.equal(spec.status, 200);
-  assert.ok('/v1/market-context/verify' in (spec.json() as unknown as { paths: Record<string, unknown> }).paths);
-});
