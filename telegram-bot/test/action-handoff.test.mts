@@ -29,7 +29,7 @@ import {
   validateAcceptedAuthorization,
   validatePinnedPriorSealReceipt,
 } from '../src/action-handoff.ts'
-import { createTelegramUserActionRequest, handleTelegramActionHandoffApi } from '../src/action-handoff-api.ts'
+import { createTelegramUserActionRequest, handleTelegramActionHandoffApi, isTelegramActionHandoffAvailable } from '../src/action-handoff-api.ts'
 import {
   buildTelegramActionWalletTransaction,
   confirmTelegramActionAuthorization,
@@ -40,6 +40,27 @@ import {
 } from '../../web/src/lib/telegram-action-handoff.ts'
 
 const now = Math.floor(Date.now() / 1000)
+
+test('PriorSeal action entry appears only with a pinned integration, Agent credential, explicit user allowlist, and supported chain', () => {
+  const ready = {
+    TELEGRAM_BOT_TOKEN: 'test-token',
+    TELEGRAM_ACTION_PUBLIC_ORIGIN: 'https://bot.priorseal.xyz',
+    TELEGRAM_ACTION_PORTAL_ORIGIN: 'https://priorseal.xyz',
+    TELEGRAM_ACTION_ALLOWED_CHAIN_IDS: '8453',
+    PRIORSEAL_API_BASE_URL: 'https://priorseal.xyz',
+    PRIORSEAL_AGENT_API_KEY: 'test-agent-secret',
+    PRIORSEAL_RECEIPT_ISSUER: 'priorseal.xyz',
+    PRIORSEAL_RECEIPT_KEY_ID: 'test-key',
+    PRIORSEAL_RECEIPT_PUBLIC_KEY_PEM: '-----BEGIN PUBLIC KEY-----\ntest\n-----END PUBLIC KEY-----',
+    ALLOWED_CHAT_IDS: '145034722',
+  } as Parameters<typeof isTelegramActionHandoffAvailable>[0]
+
+  assert.equal(isTelegramActionHandoffAvailable(ready), true)
+  assert.equal(isTelegramActionHandoffAvailable({ ...ready, PRIORSEAL_AGENT_API_KEY: undefined }), false)
+  assert.equal(isTelegramActionHandoffAvailable({ ...ready, ALLOWED_CHAT_IDS: '*' }), false)
+  assert.equal(isTelegramActionHandoffAvailable({ ...ready, TELEGRAM_ACTION_ALLOWED_CHAIN_IDS: '' }), false)
+  assert.equal(isTelegramActionHandoffAvailable({ ...ready, PRIORSEAL_RECEIPT_PUBLIC_KEY_PEM: undefined }), false)
+})
 
 const insightDomain = { name: 'Insight Telegram Read-only Assessment', version: '1' } as const
 const insightTypes = {

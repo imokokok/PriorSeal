@@ -2,11 +2,18 @@
 
 ## Product boundary
 
-The Bot keeps Insight assessments read-only across four scene families: prediction markets, lending, perpetuals, and reviewed DEX routes. A signed Insight report is not a PriorSeal Verified Action, and attaching an Insight digest as a context commitment does not prove that an integrator enforces an Insight policy.
+The Bot is one Telegram entry for two independently usable product systems and one optional combined workflow. **Insight Pre-Trade** checks decision evidence before an action across prediction markets, lending, perpetuals, and reviewed DEX routes. **PriorSeal Verify Action** binds a user's authorization for one specific action to post-execution evidence. The combined workflow may attach an Insight report to a PriorSeal action request, but each product verifies its own evidence. Insight assessment credits, when applicable, are handled when the assessment is generated; attaching that report does not charge Insight again. The action request separately shows the PriorSeal service fee payer and the user's wallet gas. A signed Insight report is not a PriorSeal Verified Action, and its commitment does not prove that an integrator enforces an Insight policy.
 
 An optional action handoff is available only when its Worker secrets, public origins, pinned PriorSeal issuer key, and explicit private chat allowlist are configured. A user can start an action directly with `/authorize`; a trusted server can use the integration API. The Bot sends a short-lived link to PriorSeal Web. The human user reviews the exact call and signs a one-use authorization in an EIP-1193 wallet. After PriorSeal accepts it, the same wallet can submit the exact transaction after a second explicit confirmation in the wallet UI. PriorSeal Web reports the transaction hash through the scoped handoff capability. The Bot never receives a wallet secret, signs, or broadcasts. It asks PriorSeal to observe the transaction, verifies the included native evidence bundle against its statically pinned issuer key, and delivers a locally verified Action Evidence Passport in the Telegram private chat. When an Insight report is attached, the Passport also verifies that report against Insight's separately fetched public key registry and confirms its SHA-256 commitment is present in the wallet-signed authorization.
 
 The Bot does not run continuous alerts or accept x402 payments. An action handoff is not enabled in production merely because this code exists; the Bot, PriorSeal API, portal, allowlist, and keys must all be configured and smoke-tested together. The human user can start a request with `/authorize` and submits the call from their own EIP-1193 wallet. No separate Agent product or custodial executor is required.
+
+## Data ownership
+
+- Insight owns account links, credits, assessment records, and usage billing. The Bot calls the existing `/api/telegram/*` endpoints through the `INSIGHT_WEB` service binding; it does not connect directly to an Insight database. P3 owns the Insight database cutover and migration lineage.
+- The Bot's existing `TelegramBotState` Durable Object stores Telegram update deduplication, short-lived quotes and confirmations, and bounded action-handoff state. Its expiry rules make this integration state; it is not the authoritative account, credit ledger, authorization, or receipt database.
+- PriorSeal owns action authorization, execution observation, and signed receipt evidence through its current API and database. The Bot stores only the handoff data needed to complete its flow and verifies the returned evidence before delivery.
+- The combined flow attaches a signed Insight report only when requested. Avoid adding a second permanent copy or per-message database writes; keep Bot-side copies within the existing expiry policy.
 
 ## PriorSeal action handoff API
 
