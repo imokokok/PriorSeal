@@ -4,7 +4,7 @@ import { assertOnlyFields, assertSafeJson } from '../shared/safe-json.mjs';
 import { chainId, evmAddress, protocolId, uintString, unixSeconds } from './values.mjs';
 import { normalizeSolanaTransactionMessage, SOLANA_TRANSACTION_PROFILE } from './solana.mjs';
 import type { SolanaTransactionMessage } from './solana.mjs';
-import { HYPERLIQUID_MAINNET_CHAIN_REF, HYPERLIQUID_TESTNET_CHAIN_REF, HYPERLIQUID_MAX_SPOT_IOC_LIFETIME_MS, HYPERLIQUID_SPOT_IOC_ACTION, HYPERLIQUID_SPOT_IOC_PROFILE, HYPERLIQUID_PERP_IOC_ACTION, HYPERLIQUID_PERP_IOC_PROFILE, HYPERLIQUID_OUTCOME_IOC_ACTION, HYPERLIQUID_OUTCOME_IOC_PROFILE, hyperliquidSpotAssetId, normalizeHyperliquidAccount, normalizeHyperliquidNonce, normalizeHyperliquidSpotIocOrder, normalizeHyperliquidIocOrder } from './hyperliquid.mjs';
+import { HYPERLIQUID_MAINNET_CHAIN_REF, HYPERLIQUID_MAX_SPOT_IOC_LIFETIME_MS, HYPERLIQUID_SPOT_IOC_ACTION, HYPERLIQUID_SPOT_IOC_PROFILE, HYPERLIQUID_PERP_IOC_ACTION, HYPERLIQUID_PERP_IOC_PROFILE, hyperliquidSpotAssetId, normalizeHyperliquidAccount, normalizeHyperliquidNonce, normalizeHyperliquidSpotIocOrder, normalizeHyperliquidIocOrder } from './hyperliquid.mjs';
 import type { HyperliquidIocOrder } from './hyperliquid.mjs';
 
 export const INTENT_SCHEMA = 'priorseal.intent.v1';
@@ -75,18 +75,16 @@ export function buildIntent(inputValue: unknown): BuiltIntent {
   const solanaTransaction = executionProfile === SOLANA_TRANSACTION_INTENT_PROFILE;
   const hyperliquidSpotIoc = executionProfile === HYPERLIQUID_SPOT_IOC_INTENT_PROFILE;
   const hyperliquidPerpIoc = executionProfile === HYPERLIQUID_PERP_IOC_PROFILE;
-  const hyperliquidOutcomeIoc = executionProfile === HYPERLIQUID_OUTCOME_IOC_PROFILE;
-  if (exactCall && ![EXACT_CALL_PROFILE, ERC4337_USER_OPERATION_PROFILE, SOLANA_TRANSACTION_INTENT_PROFILE, HYPERLIQUID_SPOT_IOC_INTENT_PROFILE, HYPERLIQUID_PERP_IOC_PROFILE, HYPERLIQUID_OUTCOME_IOC_PROFILE].includes(String(executionProfile))) throw new PriorSealError('INVALID_INTENT', 'intent v2 requires a supported executionProfile');
+  if (exactCall && ![EXACT_CALL_PROFILE, ERC4337_USER_OPERATION_PROFILE, SOLANA_TRANSACTION_INTENT_PROFILE, HYPERLIQUID_SPOT_IOC_INTENT_PROFILE, HYPERLIQUID_PERP_IOC_PROFILE].includes(String(executionProfile))) throw new PriorSealError('INVALID_INTENT', 'intent v2 requires a supported executionProfile');
   if (!exactCall && executionProfile != null) throw new PriorSealError('INVALID_INTENT', 'executionProfile requires priorseal.intent.v2');
   if (executionProfile === EXACT_CALL_PROFILE && input.action !== 'CONTRACT_CALL') throw new PriorSealError('INVALID_INTENT', 'exact-call intents require action CONTRACT_CALL');
   if (erc4337 && input.action !== 'ERC4337_USER_OPERATION') throw new PriorSealError('INVALID_INTENT', 'ERC-4337 intents require action ERC4337_USER_OPERATION');
   if (solanaTransaction && input.action !== 'SOLANA_TRANSACTION') throw new PriorSealError('INVALID_INTENT', 'Solana transaction intents require action SOLANA_TRANSACTION');
   if (hyperliquidSpotIoc && input.action !== HYPERLIQUID_SPOT_IOC_ACTION) throw new PriorSealError('INVALID_INTENT', 'Hyperliquid IOC intents require action HYPERLIQUID_SPOT_IOC_ORDER');
   if (hyperliquidPerpIoc && input.action !== HYPERLIQUID_PERP_IOC_ACTION) throw new PriorSealError('INVALID_INTENT', 'Hyperliquid perp intents require action HYPERLIQUID_PERP_IOC_ORDER');
-  if (hyperliquidOutcomeIoc && input.action !== HYPERLIQUID_OUTCOME_IOC_ACTION) throw new PriorSealError('INVALID_INTENT', 'Hyperliquid outcome intents require action HYPERLIQUID_OUTCOME_IOC_ORDER');
   if (solanaTransaction) return buildSolanaIntent(input);
   if (hyperliquidSpotIoc) return buildHyperliquidSpotIocIntent(input);
-  if (hyperliquidPerpIoc || hyperliquidOutcomeIoc) return buildHyperliquidProfileIocIntent(input, hyperliquidOutcomeIoc);
+  if (hyperliquidPerpIoc) return buildHyperliquidPerpIocIntent(input);
   if (exactCall && (typeof input.chainId !== 'number' || !Number.isSafeInteger(input.chainId) || input.chainId < 1)) throw new PriorSealError('INVALID_CHAIN_ID', 'exact-call intent chainId must be a positive JSON integer');
   if (erc4337 && (typeof input.chainId !== 'number' || !Number.isSafeInteger(input.chainId) || input.chainId < 1)) throw new PriorSealError('INVALID_CHAIN_ID', 'ERC-4337 intent chainId must be a positive JSON integer');
   if (executionProfile === EXACT_CALL_PROFILE && input.nonce == null) throw new PriorSealError('INVALID_INTENT', 'exact-call intents require an explicit transaction nonce');
@@ -177,13 +175,11 @@ function buildHyperliquidSpotIocIntent(input: Record<string, unknown>) {
   return { ...intent, intentHash: hashJson(intent) } as BuiltIntent;
 }
 
-function buildHyperliquidProfileIocIntent(input: Record<string, unknown>, outcome: boolean): BuiltIntent {
-  const profile = outcome ? HYPERLIQUID_OUTCOME_IOC_PROFILE : HYPERLIQUID_PERP_IOC_PROFILE;
-  const expectedChainRef = outcome ? input.chainRef : HYPERLIQUID_MAINNET_CHAIN_REF;
-  if (input.chainId !== 0 || (outcome
-    ? expectedChainRef !== HYPERLIQUID_MAINNET_CHAIN_REF && expectedChainRef !== HYPERLIQUID_TESTNET_CHAIN_REF
-    : expectedChainRef !== HYPERLIQUID_MAINNET_CHAIN_REF)) {
-    throw new PriorSealError('INVALID_CHAIN_ID', `Hyperliquid ${outcome ? 'outcome' : 'perp'} intents require an explicitly supported network reference`);
+function buildHyperliquidPerpIocIntent(input: Record<string, unknown>): BuiltIntent {
+  const profile = HYPERLIQUID_PERP_IOC_PROFILE;
+  const expectedChainRef = HYPERLIQUID_MAINNET_CHAIN_REF;
+  if (input.chainId !== 0 || (input.chainRef != null && input.chainRef !== expectedChainRef)) {
+    throw new PriorSealError('INVALID_CHAIN_ID', 'Hyperliquid perp intents require hyperliquid:mainnet');
   }
   if (input.hyperliquidOrder == null) throw new PriorSealError('INVALID_HYPERLIQUID_ORDER', 'Hyperliquid IOC intents require hyperliquidOrder');
   const order = normalizeHyperliquidIocOrder(input.hyperliquidOrder, profile);
@@ -194,7 +190,7 @@ function buildHyperliquidProfileIocIntent(input: Record<string, unknown>, outcom
   if (BigInt(nonce) >= BigInt(order.expiresAfter) || BigInt(order.expiresAfter) - BigInt(nonce) > BigInt(HYPERLIQUID_MAX_SPOT_IOC_LIFETIME_MS)) throw new PriorSealError('INVALID_HYPERLIQUID_ORDER', 'Hyperliquid IOC expiry must be later than its nonce and within five minutes');
   const validUntil = unixSeconds(input.validUntil, 'validUntil');
   if (validUntil > Math.floor(order.expiresAfter / 1000)) throw new PriorSealError('INVALID_HYPERLIQUID_ORDER', 'PriorSeal validity must not outlive Hyperliquid order expiry');
-  const expectedAsset = outcome ? `${expectedChainRef}/outcome:${order.assetId}` : `hyperliquid:mainnet/perp:${order.assetId}`;
+  const expectedAsset = `hyperliquid:mainnet/perp:${order.assetId}`;
   if (input.asset !== expectedAsset) throw new PriorSealError('INVALID_ASSET', 'Hyperliquid asset must match the selected execution profile and order assetId');
   if (input.chainIds != null || input.callTarget != null || input.calldataHash != null || input.transactionValue != null || input.entryPoint != null || input.entryPointCodeHash != null || input.entryPointVersion != null || input.userOperationHash != null || input.accountCallProfile != null || input.accountCallTarget != null || input.accountCallValue != null || input.accountCallDataHash != null || input.eip7702 != null || input.solanaTransaction != null) throw new PriorSealError('INVALID_INTENT', 'EVM, ERC-4337, and Solana fields are not valid in a Hyperliquid IOC intent');
   const constraints = input.constraints == null ? undefined : assertOnlyFields(input.constraints, ['minConfirmations', 'maxGasUsed', 'maxToleratedReorgDepth', 'finalityRequirement'], 'intent.constraints');
@@ -210,7 +206,7 @@ function buildHyperliquidProfileIocIntent(input: Record<string, unknown>, outcom
   const intent = {
     schema: EXACT_CALL_INTENT_SCHEMA, executionProfile: profile,
     intentId: protocolId(input.intentId, 'intentId'), chainId: 0, chainRef: expectedChainRef,
-    action: outcome ? HYPERLIQUID_OUTCOME_IOC_ACTION : HYPERLIQUID_PERP_IOC_ACTION,
+    action: HYPERLIQUID_PERP_IOC_ACTION,
     asset: expectedAsset, amount: uintString(input.amount, 'amount'), sender, recipient, validUntil, nonce,
     hyperliquidOrder: order,
     ...(input.contextCommitments ? { contextCommitments: normalizeContextCommitments(input.contextCommitments, true) } : {}),

@@ -88,18 +88,9 @@ This offer connects the independently selectable Insight and PriorSeal products 
 
 The buyer promise is: **do not merely trust an Agent's explanation—inspect what informed the action, who approved its exact boundary, and whether the observed execution stayed within it.** Start with one defined execution route, an identified evidence consumer, explicit assessment and authorization inputs, and a reproducible review of the exported evidence.
 
-## Boundary with Insight's four scenarios
+## External decision evidence
 
-Insight's lending, perpetual, DEX swap, and prediction-market scenarios are assessment domains. They do not create four additional PriorSeal products. PriorSeal remains centered on one product, **Verified Action**, and applies it only to execution profiles whose authorization, ordering, observation, and matching semantics have been reviewed.
-
-| Insight scenario | PriorSeal classification |
-| --- | --- |
-| Lending | A reviewed exact-call binding can form a Verified Action when the principal authorizes that same call before execution and PriorSeal later observes and matches the supported execution. An Insight lending assessment by itself remains assessment evidence. |
-| Perpetuals | A Verified Action is available only for a specifically supported and configured order profile. A read-only leverage or oracle assessment does not authorize or prove an order. |
-| DEX swaps | Reviewed exact-call bindings can form a Verified Action for their admitted routes and call shapes. A quote or risk report without principal authorization and execution matching remains assessment evidence. |
-| Prediction markets | Current market and resolution-source evidence integrations verify or preserve signed evidence. They do not authorize a market order or match its execution, so they remain evidence integrations rather than Verified Actions. |
-
-In a joint workflow, Insight owns its assessment and signing key; PriorSeal verifies that artifact and may bind its digest as context. The integrator owns the policy gate and execution path; the principal authorizes the exact action; PriorSeal records the configured pre-execution proof, observes the identified execution, and reports the supported match. A read-only four-scenario assessment experience remains an Insight assessment journey even when PriorSeal verifies its signed result.
+An integration may bind the digest of an external assessment or other evidence to a Verified Action. PriorSeal records that commitment alongside the bounded authorization and observed execution; it does not interpret the external decision, enforce the integrator's policy, or merge trust roots. The integrator remains responsible for verifying required evidence and enforcing its submission gate.
 
 ## Claim boundaries
 

@@ -11,7 +11,7 @@ import { verifyTimestampEvidence } from '../../domain/rfc3161.mjs';
 import { txHash as normalizeTxHash } from '../../domain/values.mjs';
 import { decodeBase58, SOLANA_MAINNET_CAIP2, SOLANA_TRANSACTION_PROFILE } from '../../domain/solana.mjs';
 import type { SolanaTransactionMessage } from '../../domain/solana.mjs';
-import { HYPERLIQUID_SPOT_IOC_PROFILE, HYPERLIQUID_PERP_IOC_PROFILE, HYPERLIQUID_OUTCOME_IOC_PROFILE, isHyperliquidCloid, sameHyperliquidIocOrder } from '../../domain/hyperliquid.mjs';
+import { HYPERLIQUID_SPOT_IOC_PROFILE, HYPERLIQUID_PERP_IOC_PROFILE, isHyperliquidCloid, sameHyperliquidIocOrder } from '../../domain/hyperliquid.mjs';
 import type { ExecutionObservationRequest } from '../../domain/execution-adapter.mjs';
 import { assertOnlyFields } from '../../shared/safe-json.mjs';
 import { findIdempotentReplay, reserveIdempotentResponse } from '../idempotency.mjs';
@@ -62,7 +62,7 @@ export async function observeExecution({ input: inputValue, store, observer, sig
   const intent = authorizationRecord?.authorization.intent ?? (input.intent ? buildIntent(input.intent) : input.intentId ? await store.getIntent(input.intentId) : null);
   if (!intent) throw new PriorSealError('INTENT_NOT_FOUND', 'Intent not found');
   const solana = intent.executionProfile === SOLANA_TRANSACTION_PROFILE;
-  const hyperliquid = intent.executionProfile === HYPERLIQUID_SPOT_IOC_PROFILE || intent.executionProfile === HYPERLIQUID_PERP_IOC_PROFILE || intent.executionProfile === HYPERLIQUID_OUTCOME_IOC_PROFILE;
+  const hyperliquid = intent.executionProfile === HYPERLIQUID_SPOT_IOC_PROFILE || intent.executionProfile === HYPERLIQUID_PERP_IOC_PROFILE;
   const requestedTxHash = solana ? normalizeSolanaSignature(input.txHash) : hyperliquid ? normalizeHyperliquidCloid(input.txHash) : normalizeTxHash(input.txHash);
   if (input.intentId && input.intentId !== intent.intentId) throw new PriorSealError('INVALID_REQUEST', 'intentId must match the authorization');
   if (input.chainId !== undefined && String(input.chainId) !== String(intent.chainId)) {
@@ -160,7 +160,7 @@ export function classifyAuthorizationAssociation(authorization: Authorization | 
   const solana = authorization.intent.executionProfile === SOLANA_TRANSACTION_PROFILE;
   const hyperliquid = authorization.intent.executionProfile === HYPERLIQUID_SPOT_IOC_PROFILE
     || authorization.intent.executionProfile === HYPERLIQUID_PERP_IOC_PROFILE
-    || authorization.intent.executionProfile === HYPERLIQUID_OUTCOME_IOC_PROFILE;
+;
   const correlated = validTransactionSignature(observation.txHash, solana, hyperliquid)
     && observation.intentHash === authorization.intentHash
     && String(observation.chainId) === String(authorization.intent.chainId)
@@ -189,8 +189,7 @@ export function classifyExecutionCorrelation(authorization: Authorization | null
   const erc4337 = intent.executionProfile === 'priorseal.execution-profile.erc4337-user-operation.v1';
   const solana = intent.executionProfile === SOLANA_TRANSACTION_PROFILE;
   const hyperliquid = intent.executionProfile === HYPERLIQUID_SPOT_IOC_PROFILE
-    || intent.executionProfile === HYPERLIQUID_PERP_IOC_PROFILE
-    || intent.executionProfile === HYPERLIQUID_OUTCOME_IOC_PROFILE;
+    || intent.executionProfile === HYPERLIQUID_PERP_IOC_PROFILE;
   const matches = validTransactionSignature(observation.txHash, solana, hyperliquid)
     && observation.intentHash === authorization.intentHash
     && String(observation.chainId) === String(intent.chainId)

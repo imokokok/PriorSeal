@@ -58,9 +58,6 @@ export function VerifyPage() {
   const [profile, setProfile] = useState<TrustProfile | null>(null);
   const [profileRaw, setProfileRaw] = useState("");
   const [fingerprints, setFingerprints] = useState<string[]>([]);
-  const [insightKeys, setInsightKeys] = useState("");
-  const [insightProtocol, setInsightProtocol] = useState("");
-  const [insightTrusted, setInsightTrusted] = useState(false);
   const [verifiedWithTrust, setVerifiedWithTrust] = useState(false);
   const [result, setResult] = useState<LocalVerificationResult | null>(null);
   const [review, setReview] = useState<ReviewResult | null>(null);
@@ -125,9 +122,6 @@ export function VerifyPage() {
       setKeyTrusted(false);
       setPublicKey("");
       setIssuer("");
-      setInsightKeys("");
-      setInsightProtocol("");
-      setInsightTrusted(false);
     };
     window.addEventListener(trustProfilesClearedEvent, cleared);
     return () => window.removeEventListener(trustProfilesClearedEvent, cleared);
@@ -148,9 +142,6 @@ export function VerifyPage() {
     audience,
     keyTrusted,
     profile,
-    insightKeys,
-    insightProtocol,
-    insightTrusted,
   ]);
   useEffect(() => {
     let active = true;
@@ -189,17 +180,6 @@ export function VerifyPage() {
 
   function loadProfile(value: unknown, alreadyConfirmed = false) {
     const parsed = parseTrustProfile(value);
-    setInsightKeys(
-      parsed.insightKeyRegistry
-        ? JSON.stringify(parsed.insightKeyRegistry, null, 2)
-        : "",
-    );
-    setInsightProtocol(
-      parsed.insightProtocolTrust
-        ? JSON.stringify(parsed.insightProtocolTrust, null, 2)
-        : "",
-    );
-    setInsightTrusted(false);
     const trusted = alreadyConfirmed && isConfirmedTrustProfile(parsed);
     setProfile(parsed);
     setAudience(parsed.audience);
@@ -290,21 +270,10 @@ export function VerifyPage() {
           "Specify the expected authorization audience from an independent source.",
         );
       let verified: LocalVerificationResult;
-      const reviewOptions = {
-        ...options,
-        ...(insightTrusted && insightKeys.trim()
-          ? {
-              insightKeyRegistry: JSON.parse(insightKeys),
-              ...(insightProtocol.trim()
-                ? { insightProtocolTrust: JSON.parse(insightProtocol) }
-                : {}),
-            }
-          : {}),
-      };
       if (passport) {
         const evaluated = await verifier.verifyActionEvidencePassport(
           parsed,
-          reviewOptions,
+          options,
         );
         if (run !== verificationRun.current) return;
         setReview(evaluated.review);
@@ -324,7 +293,7 @@ export function VerifyPage() {
       } else if (manifest) {
         const evaluated = await verifier.verifyReviewManifestLocally(
           nativeManifest,
-          reviewOptions,
+          options,
         );
         if (run !== verificationRun.current) return;
         setReview(evaluated);
@@ -531,62 +500,6 @@ export function VerifyPage() {
               </button>
             </div>
           </form>
-          <details className="polish-details">
-            <summary>Insight trust for a combined review</summary>
-            <Field label="Independent Insight key registry">
-              <textarea
-                value={insightKeys}
-                onChange={(event) => {
-                  setInsightKeys(event.target.value);
-                  setInsightTrusted(false);
-                }}
-                rows={5}
-              />
-            </Field>
-            <Field
-              label="Independent Insight protocol trust"
-              hint="insight.protocol-trust.v1: exact registry bytes/hash/length, immutable releases/profile and your consumer policy."
-            >
-              <textarea
-                value={insightProtocol}
-                onChange={(event) => {
-                  setInsightProtocol(event.target.value);
-                  setInsightTrusted(false);
-                }}
-                rows={6}
-              />
-            </Field>
-            <Field label="Insight protocol trust file">
-              <input
-                type="file"
-                accept="application/json,.json"
-                onChange={(event) =>
-                  void readFile(event.target.files?.[0], (text) => {
-                    setInsightProtocol(text);
-                    setInsightTrusted(false);
-                  })
-                }
-              />
-            </Field>
-            <label className="check-row">
-              <input
-                type="checkbox"
-                checked={insightTrusted}
-                disabled={!insightKeys.trim()}
-                onChange={(event) => setInsightTrusted(event.target.checked)}
-              />
-              <span>
-                I independently confirmed these Insight keys, registry bytes and
-                consumer policy.
-              </span>
-            </label>
-            <p className="panel-copy">
-              V5 requires its signed semantic profile and a policy-admitted
-              registry lineage. Legacy v1–v4 review is relative to the exact
-              pinned registry bytes; missing evidence stays incomplete.
-              Importing evidence does not establish trust.
-            </p>
-          </details>
         </section>
         <section className="panel verify-trust">
           <p className="section-index">02 / THE TRUST ROOT</p>
@@ -1047,80 +960,6 @@ export function VerifyPage() {
                     ))}
                   </tbody>
                 </table>
-              </div>
-              <div>
-                {review.artifacts
-                  .filter((artifact) => artifact.protocol)
-                  .map((artifact) => (
-                    <section
-                      className="trust-key"
-                      key={`protocol-${artifact.id}`}
-                    >
-                      <h4>Insight protocol: {artifact.protocol!.code}</h4>
-                      <dl className="data-grid">
-                        <div>
-                          <dt>Review scope</dt>
-                          <dd>{artifact.protocol!.scope}</dd>
-                        </div>
-                        <div>
-                          <dt>Signed or snapshot profile</dt>
-                          <dd>
-                            <CodeValue
-                              value={
-                                artifact.protocol!.profileId ??
-                                "Not established"
-                              }
-                            />
-                          </dd>
-                        </div>
-                        <div>
-                          <dt>Registry release</dt>
-                          <dd>
-                            <CodeValue
-                              value={
-                                artifact.protocol!.registryReleaseId ??
-                                "Not established"
-                              }
-                            />
-                          </dd>
-                        </div>
-                        <div>
-                          <dt>Consumer policy</dt>
-                          <dd>
-                            <CodeValue
-                              value={
-                                artifact.protocol!.policyId ??
-                                "Independently selected admission pins"
-                              }
-                            />
-                          </dd>
-                        </div>
-                        <div>
-                          <dt>Exact registry SHA-256</dt>
-                          <dd>
-                            <CodeValue
-                              value={
-                                artifact.protocol!.registrySnapshotSha256 ??
-                                "Not established"
-                              }
-                            />
-                          </dd>
-                        </div>
-                        <div>
-                          <dt>Registry byte length</dt>
-                          <dd>
-                            {artifact.protocol!.registrySnapshotByteLength ??
-                              "Not established"}
-                          </dd>
-                        </div>
-                      </dl>
-                      {artifact.protocol!.required.length > 0 && (
-                        <p>
-                          Required: {artifact.protocol!.required.join("; ")}
-                        </p>
-                      )}
-                    </section>
-                  ))}
               </div>
               <dl className="data-grid">
                 {Object.entries(review.relations).map(([name, value]) => (

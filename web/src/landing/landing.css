@@ -516,6 +516,3 @@
 @media (prefers-reduced-motion: reduce) {
   .evidence-illustration__seal, .museum-chain__detail { animation: none; }
 }
-
-
-.landing-swap { background: #59232c; }

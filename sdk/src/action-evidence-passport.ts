@@ -38,7 +38,7 @@ export function summarizeActionEvidencePassport(manifest: ReviewManifest): Actio
   const authorization = record(record(receipt.authorizationEvidence, 'review manifest authorization evidence').authorization, 'review manifest authorization')
   const compliance = record(receipt.compliance, 'review manifest compliance')
   return {
-    assessmentArtifactIds: manifest.attachments.filter((attachment) => attachment.role.startsWith('insight.')).map((attachment) => attachment.id),
+    assessmentArtifactIds: manifest.attachments.map((attachment) => attachment.id),
     authorizationId: text(authorization.authorizationId, 'authorizationId'), receiptId: text(receipt.receiptId, 'receiptId'), txHash: text(execution.txHash, 'txHash'),
     executionStatus: text(receipt.executionStatus, 'executionStatus'), complianceStatus: text(compliance.status, 'compliance status'),
   }

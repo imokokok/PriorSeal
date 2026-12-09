@@ -13,7 +13,7 @@ const toolGroups = [
 ]
 
 const flow = [
-  ['01', 'Inspect the decision input', 'Verify any Insight assessment or other external evidence before it influences a proposal.'],
+  ['01', 'Bind external evidence', 'Record an evidence digest with the action context; the integrator keeps its own policy gate.'],
   ['02', 'Inspect capabilities', 'Read live deployment capabilities before constructing a workflow.'],
   ['03', 'Prepare authority', 'Prepare the bounded authorization and exact signing payload.'],
   ['04', 'Principal signs', 'A human-controlled principal reviews and signs outside MCP.'],

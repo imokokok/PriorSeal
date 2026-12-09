@@ -28,8 +28,6 @@ const frozenExamples = new Map<string, string>([
   ['examples/thoughtproof-sentinel-paired-v1/verify.reference.mts', '074ff61b3127da51eb59c67fdb6bf0d02730ffcdc4eef4d4ad9864f192334c12'],
   ['examples/thoughtproof-sentinel-paired-v2/verify.reference.mts', '749921c3436a498cf931071ff650d19e8f08470206ebf7a156fbc3a400693e20'],
   ['examples/thoughtproof-sentinel-paired-v2-final/verify.reference.mts', '57265552ea729bea37d5c6ce2c979e2455316c2dcb5e947620a80e504c7574bb'],
-  ['examples/web3-agent-kit-base-swap-v1/verify.reference.mts', '906113559b1f471dc499f205ad6c3c42351114b45e980effac48ba19a6f8e408'],
-  ['examples/web3-agent-kit-integration-spike-v1/verify.source.reference.mts', '2edf745d403fe89ed24b03e8a18589400c60b97509ff33d63b3ac3c4df1d4cf9'],
 ]);
 const sha256 = (path: string): string => createHash('sha256').update(readFileSync(path)).digest('hex');
 const onDemandGeneratorSources = [
@@ -37,9 +35,6 @@ const onDemandGeneratorSources = [
   'scripts/generate-thoughtproof-sentinel-m2-final-pairs.mts',
   'scripts/generate-thoughtproof-sentinel-m2-vectors.mts',
   'scripts/generate-thoughtproof-sentinel-paired-vectors.mts',
-  'scripts/generate-web3-agent-kit-base-swap-v2-vectors.mts',
-  'scripts/generate-web3-agent-kit-base-swap-vectors.mts',
-  'scripts/web3-agent-kit-base-swap-generator.mts',
   'scripts/prepare-wak-p1-run-sheet.mts',
 ].map((path) => join(projectRoot, path));
 const onDemandToolSources = [
@@ -182,31 +177,6 @@ for (const sourcePath of sources) {
     }
   } else {
     writeFileSync(outputPath, output);
-  }
-}
-
-// Historical WAK READMEs invoke this Python filename. Its only job is to
-// replace itself with the TypeScript-backed Node packager; keep it generated.
-if (!testsOnly && !testsWithOperations && !generatorsOnly && !toolsOnly && !operationsOnly) {
-  const compatibilityLauncherPath = join(projectRoot, 'scripts', 'package-web3-agent-kit-integration-spike-v1.py');
-  const compatibilityLauncher = `#!/usr/bin/env python3
-"""Compatibility launcher for the frozen WAK bundle documentation."""
-
-import os
-import sys
-from pathlib import Path
-
-
-SCRIPT = Path(__file__).with_suffix(".mjs")
-os.execvp("node", ("node", str(SCRIPT), *sys.argv[1:]))
-`;
-  if (check) {
-    if (!existsSync(compatibilityLauncherPath) || readFileSync(compatibilityLauncherPath, 'utf8') !== compatibilityLauncher) {
-      console.error('scripts/package-web3-agent-kit-integration-spike-v1.py is missing or stale; run npm run core:build');
-      process.exitCode = 1;
-    }
-  } else {
-    writeFileSync(compatibilityLauncherPath, compatibilityLauncher);
   }
 }
 

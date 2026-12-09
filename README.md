@@ -112,7 +112,6 @@ These examples have different evidence scopes. The labels distinguish synthetic 
 | Example | What it demonstrates |
 | --- | --- |
 | [Exact-call SDK integration](examples/web3-agent-kit-context-binding-v1/) | Binds a partner-owned call-envelope digest to principal authorization. |
-| [Base swap v2 fixture](examples/web3-agent-kit-base-swap-v2/) — **synthetic** | Combines signed Insight assessment, an Agent-side policy decision, and PriorSeal authorization. |
 | [Base Sepolia evidence](examples/web3-agent-kit-base-sepolia-live-v1/) — **testnet** | One testnet transaction authorized before signing; it does not contain a live Insight attestation. |
 
 Browse [all examples](examples/) for additional fixtures and integration references.

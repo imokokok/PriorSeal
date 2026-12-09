@@ -118,14 +118,8 @@ export type HyperliquidPerpIocOrder = HyperliquidSpotIocOrder & {
   marketIndex?: number
 }
 
-export type HyperliquidOutcomeIocOrder = HyperliquidSpotIocOrder & {
-  marketKind: 'outcome'
-  outcomeId: number
-  side: 0 | 1
-}
-
-export type HyperliquidIocOrder = HyperliquidSpotIocOrder | HyperliquidPerpIocOrder | HyperliquidOutcomeIocOrder
-export type HyperliquidIocExecution = HyperliquidSpotIocExecution | (HyperliquidPerpIocOrder & Omit<HyperliquidSpotIocExecution, keyof HyperliquidSpotIocOrder>) | (HyperliquidOutcomeIocOrder & Omit<HyperliquidSpotIocExecution, keyof HyperliquidSpotIocOrder>)
+export type HyperliquidIocOrder = HyperliquidSpotIocOrder | HyperliquidPerpIocOrder
+export type HyperliquidIocExecution = HyperliquidSpotIocExecution | (HyperliquidPerpIocOrder & Omit<HyperliquidSpotIocExecution, keyof HyperliquidSpotIocOrder>)
 
 export type HyperliquidTerminalOrderStatus =
   | 'filled' | 'canceled' | 'marginCanceled' | 'vaultWithdrawalCanceled' | 'openInterestCapCanceled'

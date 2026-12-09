@@ -41,7 +41,7 @@ const paths = [
 
 const roles = [
   { title: 'Wallet & Agent teams', copy: 'Give an Agent a legible proposal and one explicit approval boundary. Keep signing and submission infrastructure in the system you already operate.' },
-  { title: 'High-value operations', copy: 'Start with a single payment, swap, lending or treasury route. Bring the decision input, the approver and the reviewer into one evidence trail.' },
+  { title: 'High-value operations', copy: 'Start with one payment, contract call or treasury route. Bind any external evidence, the approver and the observed execution into one reviewable trail.' },
   { title: 'Reviewers & counterparties', copy: 'Receive portable artifacts instead of dashboard screenshots. Verify signed claims with independently selected keys and preserve uncertainty.' },
 ] as const
 
@@ -57,7 +57,7 @@ export function SolutionsPage() {
     </header>
     <main id="main-content">
       <section className="solutions-hero">
-        <div><p className="museum-kicker">PRIORSEAL / SOLUTIONS</p><h1 data-route-heading tabIndex={-1}>Choose the<br /><em>outcome</em>,<br />not four tools.</h1></div>
+        <div><p className="museum-kicker">PRIORSEAL / SOLUTIONS</p><h1 data-route-heading tabIndex={-1}>Bound one<br /><em>action</em>,<br />review its evidence.</h1></div>
         <div className="solutions-hero__copy"><p>Every offer preserves a clear boundary between intelligence, authority, execution and review. Select the smallest path that solves the action you need to make trustworthy.</p><Link className="museum-button" to="/developers">Review Agent integration <span>→</span></Link></div>
       </section>
 
