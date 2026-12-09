@@ -1,5 +1,7 @@
 import { defineConfig, devices } from '@playwright/test'
 
+const previewPort = Number(process.env.PLAYWRIGHT_PORT ?? process.env.INSIGHT_E2E_PORT ?? 4173)
+
 export default defineConfig({
   testDir: './test/e2e',
   fullyParallel: false,
@@ -11,7 +13,7 @@ export default defineConfig({
   // Linux and macOS rasterize the bundled web fonts differently. Keep local review strict while allowing only the stable CI renderer delta.
   expect: { toHaveScreenshot: { animations: 'disabled', maxDiffPixelRatio: process.env.CI ? 0.06 : 0.015 } },
   use: {
-    baseURL: 'http://127.0.0.1:4173',
+    baseURL: `http://127.0.0.1:${previewPort}`,
     locale: 'en-US',
     timezoneId: 'UTC',
     trace: 'retain-on-failure',
@@ -23,7 +25,8 @@ export default defineConfig({
   }],
   webServer: {
     command: 'npm run preview:web',
-    url: 'http://127.0.0.1:4173/health/live',
+    url: `http://127.0.0.1:${previewPort}/health/live`,
+    env: { PORT: String(previewPort) },
     reuseExistingServer: !process.env.CI,
     timeout: 30_000,
   },

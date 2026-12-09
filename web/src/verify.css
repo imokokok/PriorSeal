@@ -12,7 +12,20 @@
 .passport-export .field { min-width: min(100%, 260px); flex: 1 1 260px; margin: 0; }
 .passport-export .button { flex: 0 0 auto; }
 
+.verifier-issuer-registry { scroll-margin-top: 24px; }
+.verifier-issuer-registry > summary { color: var(--wine); }
+.verifier-issuer-registry > .panel-copy { max-width: 720px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.verify-layout > .verify-trust .verifier-registry-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.verifier-registry-table { margin-top: 16px; }
+.verifier-registry-table table { min-width: 760px; }
+.verifier-registry-table th { padding: 11px; color: var(--porcelain); background: var(--ink); font: 600 10px "JetBrains Mono", monospace; text-align: left; text-transform: uppercase; }
+.verifier-registry-table td { padding: 12px 11px; border-bottom: 1px solid var(--rule-soft); vertical-align: top; font-size: 11px; }
+.verifier-registry-table td:first-child strong, .verifier-registry-table td:first-child small { display: block; }
+.verifier-registry-table td:first-child small { margin-top: 5px; color: var(--muted); }
+.verifier-registry-table .code-value { display: flex; }
+
 @media (max-width: 720px) {
   .passport-export { align-items: stretch; flex-direction: column; }
   .passport-export .button { width: 100%; }
+  .verify-layout > .verify-trust .verifier-registry-summary { grid-template-columns: 1fr; }
 }

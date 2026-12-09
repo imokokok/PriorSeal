@@ -14,8 +14,8 @@ const paths = [
     index: '01',
     eyebrow: 'FLAGSHIP / INSIGHT + PRIORSEAL',
     title: 'Trusted Agent Execution',
-    copy: 'For one consequential treasury, wallet or trading action where the decision input, human authority and observed outcome must all remain inspectable.',
-    steps: ['Insight assessment', 'Integrator-owned gate', 'Bounded authorization', 'Observed execution', 'Independent review'],
+    copy: 'For one consequential treasury, wallet or trading action where an optional decision input, human authority and observed outcome remain inspectable.',
+    steps: ['Optional decision input', 'Integrator-owned gate', 'Bounded authorization', 'Observed execution', 'Independent review'],
     action: 'Explore the controlled workflow',
     to: '/developers',
   },
@@ -51,9 +51,9 @@ export function SolutionsPage() {
   return <div className="priorseal-museum solutions-public">
     <header className="museum-nav">
       <PublicMark />
-      <nav className={menuOpen ? 'is-open' : ''} aria-label="Solutions navigation" id="solutions-navigation"><Link to="/" onClick={() => setMenuOpen(false)}>Product</Link><Link to="/capabilities" onClick={() => setMenuOpen(false)}>Capabilities</Link><Link to="/integrations/mcp" onClick={() => setMenuOpen(false)}>MCP integration</Link><Link to="/support" onClick={() => setMenuOpen(false)}>Support</Link></nav>
+      <nav className={menuOpen ? 'is-open' : ''} aria-label="PriorSeal navigation" id="solutions-navigation"><Link to="/developers" onClick={() => setMenuOpen(false)}>Integrate</Link><Link to="/verify" onClick={() => setMenuOpen(false)}>Verify</Link><Link to="/solutions" onClick={() => setMenuOpen(false)}>Solutions</Link></nav>
       <button className="museum-nav__menu" type="button" aria-controls="solutions-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}>{menuOpen ? 'Close' : 'Menu'} <span aria-hidden="true">{menuOpen ? '×' : '+'}</span></button>
-      <Link className="museum-nav__entry" to="/developers">Agent developer guide <span>↗</span></Link>
+      <Link className="museum-nav__entry" to="/developers">Start an integration <span>↗</span></Link>
     </header>
     <main id="main-content">
       <section className="solutions-hero">

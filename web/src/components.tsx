@@ -1,7 +1,6 @@
-import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useState, type ReactElement, type ReactNode } from 'react'
+import { cloneElement, isValidElement, useId, useState, type ReactElement, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { PriorSealMark } from './brand'
-import { getCapabilities, type Capabilities } from './lib/api'
 import { short } from './lib/format'
 import { summarizeWalletGuardedAction, type WalletGuardedAction } from 'priorseal-sdk'
 
@@ -48,45 +47,12 @@ export function GuardedActionCard({ action }: { action: WalletGuardedAction }) {
   </article>
 }
 
-type ToolPageContext = {
-  capabilities: Capabilities | null
-  capabilitiesState: 'loading' | 'ready' | 'unavailable'
-  capabilitiesError: string
-  refreshCapabilities: () => void
-}
-
-const ToolPageContext = createContext<ToolPageContext>({ capabilities: null, capabilitiesState: 'loading', capabilitiesError: '', refreshCapabilities: () => {} })
-
-export function useDeploymentCapabilities() {
-  return useContext(ToolPageContext)
-}
-
 export function PublicToolShell({ children }: { children: ReactNode }) {
-  const [capabilities, setCapabilities] = useState<Capabilities | null>(null)
-  const [capabilitiesState, setCapabilitiesState] = useState<'loading' | 'ready' | 'unavailable'>('loading')
-  const [capabilitiesError, setCapabilitiesError] = useState('')
-  const refreshCapabilities = useCallback(() => {
-    setCapabilitiesState('loading')
-    setCapabilitiesError('')
-    getCapabilities().then((value) => {
-      setCapabilities(value)
-      setCapabilitiesState('ready')
-    }).catch((caught: Error) => {
-      setCapabilities(null)
-      setCapabilitiesState('unavailable')
-      setCapabilitiesError(caught.message)
-    })
-  }, [])
-
-  useEffect(() => { refreshCapabilities() }, [refreshCapabilities])
-
-  return <ToolPageContext.Provider value={{ capabilities, capabilitiesState, capabilitiesError, refreshCapabilities }}>
-    <div className="public-tool-shell">
-      <header className="public-tool-header">
-        <Logo />
-        <nav aria-label="PriorSeal tools"><Link to="/developers">Guide</Link><Link to="/api">API</Link><Link to="/sdk">SDK</Link><Link to="/keys">Keys</Link><Link to="/verify">Verify</Link></nav>
-      </header>
-      <main id="main-content" className="public-tool-main">{children}</main>
-    </div>
-  </ToolPageContext.Provider>
+  return <div className="public-tool-shell">
+    <header className="public-tool-header">
+      <Logo />
+      <nav aria-label="PriorSeal navigation"><Link to="/developers">Integrate</Link><Link to="/verify">Verify</Link><Link to="/solutions">Solutions</Link></nav>
+    </header>
+    <main id="main-content" className="public-tool-main">{children}</main>
+  </div>
 }

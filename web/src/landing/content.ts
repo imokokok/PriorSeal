@@ -1,11 +1,3 @@
-export const sectionLinks = [
-  ['System', 'system'],
-  ['Flagship workflow', 'flagship'],
-  ['Evidence chain', 'chain'],
-  ['Receipt', 'receipt'],
-  ['Proof scope', 'boundaries'],
-] as const
-
 export const proofSequence = [
   {
     number: '01',
