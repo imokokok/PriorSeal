@@ -1,6 +1,6 @@
 import { normalizeExecution } from '../../../domain/execution.mjs';
 import { hashJson } from '../../../domain/hashing.mjs';
-import { HYPERLIQUID_MAINNET_CHAIN_REF, HYPERLIQUID_TESTNET_CHAIN_REF, HYPERLIQUID_PERP_IOC_PROFILE, HYPERLIQUID_OUTCOME_IOC_PROFILE, HYPERLIQUID_SPOT_IOC_PROFILE, HYPERLIQUID_PERP_IOC_ACTION, HYPERLIQUID_OUTCOME_IOC_ACTION, HYPERLIQUID_SPOT_IOC_ACTION, hyperliquidIocCoin, hyperliquidTerminalDisposition, normalizeHyperliquidIocExecution, normalizeHyperliquidIocOrder } from '../../../domain/hyperliquid.mjs';
+import { HYPERLIQUID_MAINNET_CHAIN_REF, HYPERLIQUID_PERP_IOC_PROFILE, HYPERLIQUID_SPOT_IOC_PROFILE, HYPERLIQUID_PERP_IOC_ACTION, HYPERLIQUID_SPOT_IOC_ACTION, hyperliquidIocCoin, hyperliquidTerminalDisposition, normalizeHyperliquidIocExecution, normalizeHyperliquidIocOrder } from '../../../domain/hyperliquid.mjs';
 import type { HyperliquidInfoObservationEvidence, HyperliquidIocOrder } from '../../../domain/hyperliquid.mjs';
 
 type Fetcher = typeof fetch;
@@ -20,18 +20,12 @@ const ORDER_TIMESTAMP_SKEW_MS = 60_000;
 /** Observes one cloid-bound HyperCore IOC order. It never signs, submits,
  * or reads an API-wallet credential. */
 export async function observeHyperliquidSpotIoc({ txHash, order: authorizedOrder, nonce, user, profile: requestedProfile, chainRef: requestedChainRef, workflow = 'execution_observation', infoUrl, fetcher = fetch, now = () => Date.now(), signal, metrics }: { txHash: string; order: HyperliquidIocOrder; nonce: string; user: string; profile?: string; chainRef?: string; workflow?: 'execution_observation'; infoUrl?: string; fetcher?: Fetcher; now?: () => number; signal?: AbortSignal; metrics?: HyperliquidMetrics | null }) {
-  const profile = requestedProfile ?? ('marketKind' in authorizedOrder && authorizedOrder.marketKind === 'outcome' ? HYPERLIQUID_OUTCOME_IOC_PROFILE : 'marketKind' in authorizedOrder && authorizedOrder.marketKind === 'perp' ? HYPERLIQUID_PERP_IOC_PROFILE : HYPERLIQUID_SPOT_IOC_PROFILE);
-  const expectedChainRef = profile === HYPERLIQUID_OUTCOME_IOC_PROFILE
-    ? requestedChainRef ?? HYPERLIQUID_TESTNET_CHAIN_REF
-    : HYPERLIQUID_MAINNET_CHAIN_REF;
+  const profile = requestedProfile ?? ('marketKind' in authorizedOrder ? HYPERLIQUID_PERP_IOC_PROFILE : HYPERLIQUID_SPOT_IOC_PROFILE);
+  const expectedChainRef = HYPERLIQUID_MAINNET_CHAIN_REF;
   const chainRef = requestedChainRef ?? expectedChainRef;
-  if (profile === HYPERLIQUID_OUTCOME_IOC_PROFILE
-    ? chainRef !== HYPERLIQUID_MAINNET_CHAIN_REF && chainRef !== HYPERLIQUID_TESTNET_CHAIN_REF
-    : chainRef !== expectedChainRef) throw new TypeError('Hyperliquid profile and network reference do not match');
+  if (chainRef !== expectedChainRef) throw new TypeError('Hyperliquid profile and network reference do not match');
   const order = normalizeHyperliquidIocOrder(authorizedOrder, profile);
-  const resolvedInfoUrl = profile === HYPERLIQUID_OUTCOME_IOC_PROFILE
-    ? chainRef === HYPERLIQUID_MAINNET_CHAIN_REF ? 'https://api.hyperliquid.xyz/info' : 'https://api.hyperliquid-testnet.xyz/info'
-    : infoUrl ?? 'https://api.hyperliquid.xyz/info';
+  const resolvedInfoUrl = infoUrl ?? 'https://api.hyperliquid.xyz/info';
   const status = await postInfo<HyperliquidOrderStatus>(resolvedInfoUrl, { type: 'orderStatus', user, oid: order.clientOrderId }, 'order_status', fetcher, signal, metrics, workflow);
   const endpointHash = hashJson(resolvedInfoUrl);
   const baseEvidence = (observedAtMillis: number, fills: FillCollection | null = null): HyperliquidInfoObservationEvidence => ({
@@ -145,7 +139,7 @@ function terminalMismatch(txHash: string, user: string, order: HyperliquidIocOrd
 function pending(txHash: string, user: string, order: HyperliquidIocOrder, nonce: string, profile: string, chainRef: string, now: () => number, hyperliquidInfoObservation: HyperliquidInfoObservationEvidence) {
   return normalizeExecution({ chainId: 0, chainRef, txHash, status: 'PENDING', observedAt: Math.floor(now() / 1000), action: profileAction(profile), nonce, sender: user, recipient: user, asset: hyperliquidAssetRef(chainRef, order), amount: '0', hyperliquidInfoObservation, executionDataAvailable: false, observationSource: 'hyperliquid-info:orderStatus+userFillsByTime:paginated', finalityState: 'PENDING', confirmations: 0 });
 }
-function profileAction(profile: string): string { return profile === HYPERLIQUID_PERP_IOC_PROFILE ? HYPERLIQUID_PERP_IOC_ACTION : profile === HYPERLIQUID_OUTCOME_IOC_PROFILE ? HYPERLIQUID_OUTCOME_IOC_ACTION : HYPERLIQUID_SPOT_IOC_ACTION; }
+function profileAction(profile: string): string { return profile === HYPERLIQUID_PERP_IOC_PROFILE ? HYPERLIQUID_PERP_IOC_ACTION : HYPERLIQUID_SPOT_IOC_ACTION; }
 function hyperliquidAssetRef(chainRef: string, order: HyperliquidIocOrder): string { return `${chainRef}/${'marketKind' in order ? order.marketKind : 'spot'}:${order.assetId}`; }
 function fillTimestamp(value: unknown): number { if (!value || typeof value !== 'object' || !Number.isSafeInteger((value as Record<string, unknown>).time) || Number((value as Record<string, unknown>).time) <= 0) throw new TypeError('Hyperliquid fill timestamp is invalid'); return Number((value as Record<string, unknown>).time); }
 function positiveTimestamp(value: unknown, field: string): number { if (!Number.isSafeInteger(value) || Number(value) <= 0) throw new TypeError(`Hyperliquid ${field} is invalid`); return Number(value); }

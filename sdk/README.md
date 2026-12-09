@@ -7,19 +7,17 @@ execution evidence. Install the published package with:
 npm install priorseal-sdk
 ```
 
-## Hyperliquid HIP-3 and HIP-4
+## Hyperliquid spot and perpetual orders
 
 The SDK builds unsigned IOC intents for Hyperliquid. It does not hold exchange
 credentials, sign exchange actions, or submit orders.
 
-- HIP-3 perpetual intents bind the selected DEX and market indexes and may
-  include an Insight assessment digest.
-- HIP-4 outcome intents bind the outcome, side, network, and IOC fields. They
-  may include an Insight assessment digest and a separate settlement-check
-  digest via `insightSettlement`.
-- `hyperliquidInsightOutcomeSettlementCommitment` validates and formats the
-  settlement digest commitment. A digest binds bytes to the intent; it does not
-  authenticate Insight, the venue response, or settlement truth.
+- Spot and perpetual intents bind the account, market, price, size, IOC window,
+  and client order id. HIP-3 perpetual intents also bind the selected DEX and
+  market indexes.
+- The SDK prepares the authorization and verifies observed order and fill
+  evidence. The integrator retains exchange credentials, submits the order,
+  and enforces any external policy or evidence checks.
 
 See the [Hyperliquid integration guide](https://github.com/imokokok/PriorSeal/blob/main/docs/integrations/hyperliquid.md)
 for the complete flow and trust boundaries.

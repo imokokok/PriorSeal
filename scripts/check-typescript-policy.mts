@@ -9,10 +9,7 @@ const errors: string[] = [];
 
 const reviewedJavaScriptTools = new Set<string>();
 
-// build-core.mts emits this byte-stable shim for published WAK README commands.
-const generatedCompatibilityLaunchers = new Set([
-  'scripts/package-web3-agent-kit-integration-spike-v1.py',
-]);
+const generatedCompatibilityLaunchers = new Set<string>();
 
 // Each exception has a checked TypeScript source. Null is the pinned third-party file.
 const reviewedPortableJavaScript = new Map<string, string | null>([
@@ -24,18 +21,13 @@ const reviewedPortableJavaScript = new Map<string, string | null>([
   ['examples/thoughtproof-sentinel-paired-v1/verify.mjs', 'examples/thoughtproof-sentinel-paired-v1/verify.reference.mts'],
   ['examples/thoughtproof-sentinel-paired-v2/verify.mjs', 'examples/thoughtproof-sentinel-paired-v2/verify.reference.mts'],
   ['examples/thoughtproof-sentinel-paired-v2-final/verify.mjs', 'examples/thoughtproof-sentinel-paired-v2-final/verify.reference.mts'],
-  ['examples/web3-agent-kit-base-swap-v1/verify.mjs', 'examples/web3-agent-kit-base-swap-v1/verify.reference.mts'],
-  ['examples/web3-agent-kit-integration-spike-v1/verify.mjs', 'examples/web3-agent-kit-integration-spike-v1/verify.source.reference.mts'],
-  ['examples/web3-agent-kit-integration-spike-v1/verify.source.mjs', 'examples/web3-agent-kit-integration-spike-v1/verify.source.reference.mts'],
-  ['examples/web3-agent-kit-integration-spike-v1.0.1/verify.mjs', 'examples/web3-agent-kit-integration-spike-v1.0.1/verify.source.mts'],
-  ['examples/web3-agent-kit-integration-spike-v1.1/verify.mjs', 'examples/web3-agent-kit-integration-spike-v1.1/verify.source.mts'],
 ]);
 
 const reviewedLegacyJavaScriptTests = new Set<string>();
 
 // Guard the whole tracked repository, including new directories that the
 // source-specific checks below do not yet know about.
-const trackedFiles = execFileSync('git', ['ls-files', '-z'], { cwd: projectRoot, encoding: 'utf8' }).split('\0').filter(Boolean);
+const trackedFiles = execFileSync('git', ['ls-files', '-z'], { cwd: projectRoot, encoding: 'utf8' }).split('\0').filter(path => path && existsSync(join(projectRoot, path)));
 const allowedRuntimeDirectories = ['src/', 'scripts/', 'sdk/scripts/', 'examples/', 'test/'];
 for (const path of trackedFiles) {
   if (/\.(?:js|jsx|cjs)$/.test(path)) errors.push(`${path}: maintained JavaScript must be TypeScript`);

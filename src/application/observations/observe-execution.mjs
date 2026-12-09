@@ -11,7 +11,7 @@ import { canonicalize, hashJson } from "../../domain/hashing.mjs";
 import { verifyTimestampEvidence } from "../../domain/rfc3161.mjs";
 import { txHash as normalizeTxHash } from "../../domain/values.mjs";
 import { decodeBase58, SOLANA_MAINNET_CAIP2, SOLANA_TRANSACTION_PROFILE } from "../../domain/solana.mjs";
-import { HYPERLIQUID_SPOT_IOC_PROFILE, HYPERLIQUID_PERP_IOC_PROFILE, HYPERLIQUID_OUTCOME_IOC_PROFILE, isHyperliquidCloid, sameHyperliquidIocOrder } from "../../domain/hyperliquid.mjs";
+import { HYPERLIQUID_SPOT_IOC_PROFILE, HYPERLIQUID_PERP_IOC_PROFILE, isHyperliquidCloid, sameHyperliquidIocOrder } from "../../domain/hyperliquid.mjs";
 import { assertOnlyFields } from "../../shared/safe-json.mjs";
 import { findIdempotentReplay, reserveIdempotentResponse } from "../idempotency.mjs";
 async function observeExecution({ input: inputValue, store, observer, signal, privateKeyPem, publicKeyPem, issuer, keyId, idempotencyKey, transparencyProvider, authorizationAudience = "priorseal", verifyContractSignature, now = () => Date.now() }) {
@@ -26,7 +26,7 @@ async function observeExecution({ input: inputValue, store, observer, signal, pr
   const intent = authorizationRecord?.authorization.intent ?? (input.intent ? buildIntent(input.intent) : input.intentId ? await store.getIntent(input.intentId) : null);
   if (!intent) throw new PriorSealError("INTENT_NOT_FOUND", "Intent not found");
   const solana = intent.executionProfile === SOLANA_TRANSACTION_PROFILE;
-  const hyperliquid = intent.executionProfile === HYPERLIQUID_SPOT_IOC_PROFILE || intent.executionProfile === HYPERLIQUID_PERP_IOC_PROFILE || intent.executionProfile === HYPERLIQUID_OUTCOME_IOC_PROFILE;
+  const hyperliquid = intent.executionProfile === HYPERLIQUID_SPOT_IOC_PROFILE || intent.executionProfile === HYPERLIQUID_PERP_IOC_PROFILE;
   const requestedTxHash = solana ? normalizeSolanaSignature(input.txHash) : hyperliquid ? normalizeHyperliquidCloid(input.txHash) : normalizeTxHash(input.txHash);
   if (input.intentId && input.intentId !== intent.intentId) throw new PriorSealError("INVALID_REQUEST", "intentId must match the authorization");
   if (input.chainId !== void 0 && String(input.chainId) !== String(intent.chainId)) {
@@ -108,7 +108,7 @@ function classifyAuthorizationAssociation(authorization, observation) {
   if (!authorization || !observation || observation.executionDataAvailable === false) return "UNRELATED";
   if (!validateTemporalEvidence(authorization.intent, observation)) return "UNRELATED";
   const solana = authorization.intent.executionProfile === SOLANA_TRANSACTION_PROFILE;
-  const hyperliquid = authorization.intent.executionProfile === HYPERLIQUID_SPOT_IOC_PROFILE || authorization.intent.executionProfile === HYPERLIQUID_PERP_IOC_PROFILE || authorization.intent.executionProfile === HYPERLIQUID_OUTCOME_IOC_PROFILE;
+  const hyperliquid = authorization.intent.executionProfile === HYPERLIQUID_SPOT_IOC_PROFILE || authorization.intent.executionProfile === HYPERLIQUID_PERP_IOC_PROFILE;
   const correlated = validTransactionSignature(observation.txHash, solana, hyperliquid) && observation.intentHash === authorization.intentHash && String(observation.chainId) === String(authorization.intent.chainId) && (!solana || observation.chainRef === SOLANA_MAINNET_CAIP2) && (!hyperliquid || observation.chainRef === authorization.intent.chainRef) && sameAddress(observation.sender, authorization.delegate.executor, solana) && String(observation.nonce ?? "") === String(authorization.intent.nonce) && (authorization.intent.executionProfile !== "priorseal.execution-profile.erc4337-user-operation.v1" || same(observation.userOperationHash, authorization.intent.userOperationHash) && same(observation.entryPoint, authorization.intent.entryPoint) && same(observation.entryPointVersion, authorization.intent.entryPointVersion) && same(observation.entryPointCodeHash, authorization.intent.entryPointCodeHash) && (authorization.intent.accountCallProfile == null || same(observation.accountCallProfile, authorization.intent.accountCallProfile) && same(observation.accountCallTarget, authorization.intent.accountCallTarget) && same(observation.accountCallValue, authorization.intent.accountCallValue) && same(observation.accountCallDataHash, authorization.intent.accountCallDataHash)) && matchesEip7702(authorization.intent.eip7702, observation.eip7702Delegation));
   if (!correlated) return "UNRELATED";
   if (["CONFIRMED", "REVERTED"].includes(observation.status ?? "") && ["CONFIRMED", "FINALIZED"].includes(observation.finalityState ?? "")) return "FINAL";
@@ -122,7 +122,7 @@ function classifyExecutionCorrelation(authorization, observation) {
   const exactCall = intent.executionProfile === "priorseal.execution-profile.exact-call.v1";
   const erc4337 = intent.executionProfile === "priorseal.execution-profile.erc4337-user-operation.v1";
   const solana = intent.executionProfile === SOLANA_TRANSACTION_PROFILE;
-  const hyperliquid = intent.executionProfile === HYPERLIQUID_SPOT_IOC_PROFILE || intent.executionProfile === HYPERLIQUID_PERP_IOC_PROFILE || intent.executionProfile === HYPERLIQUID_OUTCOME_IOC_PROFILE;
+  const hyperliquid = intent.executionProfile === HYPERLIQUID_SPOT_IOC_PROFILE || intent.executionProfile === HYPERLIQUID_PERP_IOC_PROFILE;
   const matches = validTransactionSignature(observation.txHash, solana, hyperliquid) && observation.intentHash === authorization.intentHash && String(observation.chainId) === String(intent.chainId) && (!solana || observation.chainRef === SOLANA_MAINNET_CAIP2) && (!hyperliquid || observation.chainRef === intent.chainRef) && sameAddress(observation.sender, authorization.delegate.executor, solana) && same(observation.action, intent.action) && String(observation.nonce ?? "") === String(intent.nonce) && (solana ? Boolean(observation.solanaTransaction && intent.solanaTransaction && canonicalize(observation.solanaTransaction) === canonicalize(intent.solanaTransaction)) : hyperliquid ? Boolean(observation.hyperliquidOrder && intent.hyperliquidOrder && sameHyperliquidIocOrder(intent.hyperliquidOrder, observation.hyperliquidOrder)) : exactCall ? same(observation.target, intent.callTarget) && same(observation.calldataHash, intent.calldataHash) && String(observation.nativeValue ?? "") === String(intent.transactionValue) : same(observation.recipient, intent.recipient) && same(observation.asset, intent.asset) && String(observation.amount ?? "") === String(intent.amount)) && (!erc4337 || same(observation.userOperationHash, intent.userOperationHash) && same(observation.entryPoint, intent.entryPoint) && same(observation.entryPointVersion, intent.entryPointVersion) && same(observation.entryPointCodeHash, intent.entryPointCodeHash) && (intent.accountCallProfile == null || same(observation.accountCallProfile, intent.accountCallProfile) && same(observation.accountCallTarget, intent.accountCallTarget) && same(observation.accountCallValue, intent.accountCallValue) && same(observation.accountCallDataHash, intent.accountCallDataHash)) && matchesEip7702(intent.eip7702, observation.eip7702Delegation));
   return matches ? "MATCH" : "MISMATCH";
 }

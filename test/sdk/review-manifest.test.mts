@@ -32,7 +32,7 @@ test('review manifest preserves original artifacts and requires caller trust rat
   assert.equal((await verifyReviewManifestLocally(mismatch, { trustedKeys: key, now: 1200 })).code, 'EVIDENCE_RELATION_MISMATCH');
 });
 
-test('unknown external proof, missing Insight evidence and changed raw bytes cannot become complete verification', async () => {
+test('external evidence bytes are preserved without interpreting claims', async () => {
   const { key, bundle } = fixture();
   const rawJson = '{ "signed": "exact bytes" }';
   const manifest = await buildReviewManifest({ bundle, attachments: [{ id: 'external', role: 'external', profile: 'unknown.v1', rawJson }] });
@@ -40,8 +40,10 @@ test('unknown external proof, missing Insight evidence and changed raw bytes can
   assert.ok(attachment);
   assert.equal(attachment.rawJson, rawJson);
   const partial = await verifyReviewManifestLocally(manifest, { trustedKeys: key, now: 1200 });
-  assert.equal(partial.valid, false);
-  assert.deepEqual(partial.unverified, ['external']);
+  assert.equal(partial.valid, true);
+  assert.deepEqual(partial.unverified, []);
+  assert.equal(partial.artifacts[0]?.signatureValid, null);
+  assert.equal(partial.artifacts[0]?.trusted, null);
   const tampered = structuredClone(manifest);
   const tamperedAttachment = tampered.attachments[0];
   assert.ok(tamperedAttachment);
@@ -49,7 +51,7 @@ test('unknown external proof, missing Insight evidence and changed raw bytes can
   const { manifestHash: _hash, ...content } = tampered;
   tampered.manifestHash = hashJson(content);
   assert.equal((await verifyReviewManifestLocally(tampered, { trustedKeys: key, now: 1200 })).artifacts[0].code, 'ARTIFACT_HASH_MISMATCH');
-  await assert.rejects(buildReviewManifest({ bundle, attachments: [{ id: 'one', role: 'insight.source', profile: 'insight.pretrade.v3', rawJson: '{}' }, { id: 'two', role: 'insight.source', profile: 'insight.pretrade.v3', rawJson: '{}' }] }), /Ambiguous/);
+  await assert.rejects(buildReviewManifest({ bundle, attachments: [{ id: 'same', role: 'external.one', profile: 'external.v1', rawJson: '{}' }, { id: 'same', role: 'external.two', profile: 'external.v1', rawJson: '{}' }] }), /Invalid/);
 });
 
 test('trust profile rejects ambiguous key identity and invalid windows while preserving custom audience', () => {
@@ -61,20 +63,4 @@ test('trust profile rejects ambiguous key identity and invalid windows while pre
   for (const malformed of [[], { ...profile, issuer: 7 }, { ...profile, keys: [null] }, { ...profile, keys: [{ ...key, publicKey: 7 }] }, { ...profile, keys: [{ ...key, status: {} }] }]) {
     assert.throws(() => parseTrustProfile(malformed), /trust profile|trust key/);
   }
-});
-
-test('Insight trust follows the published default attester role and rejects ambiguous registries', () => {
-  const { key } = fixture();
-  const insightKey = { key_id: 'insight-one', public_key: `0x${'a'.repeat(40)}`, role: 'attester', revoked: false, validFrom: '1970-01-01T00:00:00Z', validUntil: null };
-  const profile = { schema: 'priorseal.trust-profile.v1', issuer: 'test', audience: 'test', source: 'independent provisioning', confirmedAt: 0, keys: [key], insightKeyRegistry: { keys: [insightKey] } };
-  assert.equal(parseTrustProfile(profile).insightKeyRegistry?.keys?.[0]?.role, 'attester');
-  assert.equal(parseTrustProfile({ ...profile, insightKeyRegistry: { keys: [{ ...insightKey, role: undefined }] } }).insightKeyRegistry?.keys?.[0]?.role, undefined);
-  for (const registry of [
-    { keys: [{ ...insightKey, role: 'unknown-role' }] },
-    { keys: [insightKey, { ...insightKey, public_key: `0x${'b'.repeat(40)}` }] },
-    { keys: [insightKey, { ...insightKey, key_id: 'another-id' }] },
-    { keys: [insightKey], public_keys: [insightKey] },
-    { keys: [{ ...insightKey, validFrom: 'not-a-date' }] },
-    { keys: [insightKey], revoked: [], revoked_keys: [] },
-  ]) assert.throws(() => parseTrustProfile({ ...profile, insightKeyRegistry: registry }), /Insight/);
 });

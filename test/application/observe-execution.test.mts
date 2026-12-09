@@ -58,47 +58,6 @@ test('observation is idempotent, linked to its intent, signed, and reorg-aware',
   assert.equal((await store.getReceipt(first.response.receipt.receiptId))?.receiptId, first.response.receipt.receiptId);
 });
 
-test('HIP-4 observation preserves the explicitly authorized mainnet or testnet reference', async () => {
-  for (const chainRef of ['hyperliquid:mainnet', 'hyperliquid:testnet'] as const) {
-    const account = `0x${'e'.repeat(40)}`;
-    const cloid = `0x${'f'.repeat(32)}`;
-    const intent = buildIntent({
-      schema: 'priorseal.intent.v2',
-      executionProfile: 'priorseal.execution-profile.hyperliquid-outcome-ioc.v1',
-      intentId: `observe-hip4-${chainRef.split(':')[1]}`,
-      chainId: 0,
-      chainRef,
-      action: 'HYPERLIQUID_OUTCOME_IOC_ORDER',
-      asset: `${chainRef}/outcome:100000070`,
-      amount: '1', sender: account, recipient: account,
-      validUntil: 1_700_000_060, nonce: '1700000000000',
-      hyperliquidOrder: {
-        assetId: 100_000_070, isBuy: true, limitPrice: '0.4', size: '2', timeInForce: 'Ioc',
-        clientOrderId: cloid, expiresAfter: 1_700_000_060_000, marketKind: 'outcome', outcomeId: 7, side: 0,
-      },
-    });
-    let requestedNetwork: string | undefined;
-    const store = createMemoryStore();
-    await store.saveIntent(intent);
-    const result = await observeExecution({
-      input: { intentId: intent.intentId, txHash: cloid },
-      store,
-      now: () => 1_700_000_002_000,
-      observer: async (request) => {
-        requestedNetwork = request.kind === 'venue-order' ? request.hyperliquidChainRef : undefined;
-        return {
-          chainId: 0, chainRef, txHash: cloid, status: 'PENDING',
-          action: 'HYPERLIQUID_OUTCOME_IOC_ORDER', sender: account, recipient: account,
-          asset: `${chainRef}/outcome:100000070`, amount: '0', nonce: '1700000000000',
-          observedAt: 1_700_000_002, confirmations: 0, finalityState: 'PENDING', executionDataAvailable: false,
-        };
-      },
-    });
-    assert.equal(requestedNetwork, chainRef);
-    assert.equal(result.response.observation.chainRef, chainRef);
-  }
-});
-
 test('background observation detects a reorg and commits its signed evidence once', async () => {
   const keys = generateKeyPairSync('ed25519');
   const privateKeyPem = keys.privateKey.export({ type: 'pkcs8', format: 'pem' });

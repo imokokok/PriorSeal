@@ -1,7 +1,14 @@
 import type { Intent, KeyEntry, Receipt, TimestampPolicy, VerificationResult } from './types.js'
 import { verifyTypedData } from 'viem'
 import { solanaAuthorizationMessage, SOLANA_MAINNET_CAIP2, SOLANA_TRANSACTION_PROFILE } from './solana-transaction.js'
-import { HYPERLIQUID_MAINNET_CHAIN_REF, HYPERLIQUID_TESTNET_CHAIN_REF, HYPERLIQUID_MAX_SPOT_IOC_LIFETIME_MS, HYPERLIQUID_OUTCOME_ASSET_ID_MIN, HYPERLIQUID_SPOT_IOC_ACTION, HYPERLIQUID_SPOT_IOC_PROFILE, HYPERLIQUID_PERP_IOC_ACTION, HYPERLIQUID_PERP_IOC_PROFILE, HYPERLIQUID_OUTCOME_IOC_ACTION, HYPERLIQUID_OUTCOME_IOC_PROFILE } from './hyperliquid-spot.js'
+import { HYPERLIQUID_MAINNET_CHAIN_REF, HYPERLIQUID_MAX_SPOT_IOC_LIFETIME_MS, HYPERLIQUID_SPOT_IOC_ACTION, HYPERLIQUID_SPOT_IOC_PROFILE, HYPERLIQUID_PERP_IOC_ACTION, HYPERLIQUID_PERP_IOC_PROFILE } from './hyperliquid-spot.js'
+
+// Read-only compatibility for existing signed HIP-4 receipts. Current SDK
+// builders and PriorSeal runtime no longer create or observe outcome orders.
+const LEGACY_HYPERLIQUID_TESTNET_CHAIN_REF = 'hyperliquid:testnet'
+const LEGACY_HYPERLIQUID_OUTCOME_IOC_ACTION = 'HYPERLIQUID_OUTCOME_IOC_ORDER'
+const LEGACY_HYPERLIQUID_OUTCOME_IOC_PROFILE = 'priorseal.execution-profile.hyperliquid-outcome-ioc.v1'
+const HYPERLIQUID_STANDARD_ASSET_ID_LIMIT = 100_000_000
 
 const forbidden = new Set(['__proto__', 'prototype', 'constructor'])
 const identifierPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
@@ -197,10 +204,10 @@ function validIntentShape(value: Intent) {
   const solanaTransaction = value.executionProfile === SOLANA_TRANSACTION_PROFILE
   const hyperliquidSpotIoc = value.executionProfile === HYPERLIQUID_SPOT_IOC_PROFILE
   const hyperliquidPerpIoc = value.executionProfile === HYPERLIQUID_PERP_IOC_PROFILE
-  const hyperliquidOutcomeIoc = value.executionProfile === HYPERLIQUID_OUTCOME_IOC_PROFILE
+  const hyperliquidOutcomeIoc = value.executionProfile === LEGACY_HYPERLIQUID_OUTCOME_IOC_PROFILE
   const hyperliquidIoc = hyperliquidSpotIoc || hyperliquidPerpIoc || hyperliquidOutcomeIoc
   if (!exactCall && value.schema !== 'priorseal.intent.v1') return false
-  if (exactCall !== (exactCallProfile || erc4337 || solanaTransaction || hyperliquidIoc) || (exactCallProfile && value.action !== 'CONTRACT_CALL') || (erc4337 && value.action !== 'ERC4337_USER_OPERATION') || (solanaTransaction && value.action !== 'SOLANA_TRANSACTION') || (hyperliquidSpotIoc && value.action !== HYPERLIQUID_SPOT_IOC_ACTION) || (hyperliquidPerpIoc && value.action !== HYPERLIQUID_PERP_IOC_ACTION) || (hyperliquidOutcomeIoc && value.action !== HYPERLIQUID_OUTCOME_IOC_ACTION)) return false
+  if (exactCall !== (exactCallProfile || erc4337 || solanaTransaction || hyperliquidIoc) || (exactCallProfile && value.action !== 'CONTRACT_CALL') || (erc4337 && value.action !== 'ERC4337_USER_OPERATION') || (solanaTransaction && value.action !== 'SOLANA_TRANSACTION') || (hyperliquidSpotIoc && value.action !== HYPERLIQUID_SPOT_IOC_ACTION) || (hyperliquidPerpIoc && value.action !== HYPERLIQUID_PERP_IOC_ACTION) || (hyperliquidOutcomeIoc && value.action !== LEGACY_HYPERLIQUID_OUTCOME_IOC_ACTION)) return false
   if (!identifierPattern.test(value.intentId) || !identifierPattern.test(value.action) || !positiveUnixSeconds(value.validUntil)) return false
   if (hyperliquidSpotIoc) {
     if (value.chainId !== 0 || value.chainRef !== HYPERLIQUID_MAINNET_CHAIN_REF || !canonicalAddress(value.sender) || value.recipient !== value.sender
@@ -214,7 +221,7 @@ function validIntentShape(value: Intent) {
       || value.accountCallProfile != null || value.accountCallTarget != null || value.accountCallValue != null || value.accountCallDataHash != null || value.eip7702 != null || value.solanaTransaction != null
       || !validContextCommitments(value.contextCommitments)) return false
   } else if (hyperliquidPerpIoc || hyperliquidOutcomeIoc) {
-    const outcomeNetworkAllowed = value.chainRef === HYPERLIQUID_TESTNET_CHAIN_REF || value.chainRef === HYPERLIQUID_MAINNET_CHAIN_REF
+    const outcomeNetworkAllowed = value.chainRef === LEGACY_HYPERLIQUID_TESTNET_CHAIN_REF || value.chainRef === HYPERLIQUID_MAINNET_CHAIN_REF
     const expectedChainRef = hyperliquidOutcomeIoc ? value.chainRef : HYPERLIQUID_MAINNET_CHAIN_REF
     const orderValid = hyperliquidPerpIoc ? validHyperliquidPerpIocOrder(value.hyperliquidOrder) : validHyperliquidOutcomeIocOrder(value.hyperliquidOrder)
     const marketPath = hyperliquidOutcomeIoc ? 'outcome' : 'perp'
@@ -264,7 +271,7 @@ function validIntentShape(value: Intent) {
 function validHyperliquidSpotIocOrder(value: unknown): boolean {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !hasOnlyFields(value, ['assetId', 'isBuy', 'limitPrice', 'size', 'timeInForce', 'clientOrderId', 'expiresAfter'])) return false
   const order = value as NonNullable<Intent['hyperliquidOrder']>
-  return Number.isSafeInteger(order.assetId) && order.assetId >= 10_000 && order.assetId < HYPERLIQUID_OUTCOME_ASSET_ID_MIN
+  return Number.isSafeInteger(order.assetId) && order.assetId >= 10_000 && order.assetId < HYPERLIQUID_STANDARD_ASSET_ID_LIMIT
     && typeof order.isBuy === 'boolean'
     && canonicalDecimal(order.limitPrice, false)
     && canonicalDecimal(order.size, true)
@@ -278,7 +285,7 @@ function validHyperliquidPerpIocOrder(value: unknown): boolean {
   const order = value as Record<string, unknown>
   const coin = order.coin
   const dex = order.dex
-  return order.marketKind === 'perp' && Number.isSafeInteger(order.assetId) && Number(order.assetId) >= 0 && Number(order.assetId) < HYPERLIQUID_OUTCOME_ASSET_ID_MIN
+  return order.marketKind === 'perp' && Number.isSafeInteger(order.assetId) && Number(order.assetId) >= 0 && Number(order.assetId) < HYPERLIQUID_STANDARD_ASSET_ID_LIMIT
     && typeof coin === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(coin)
     && (dex === undefined ? !coin.includes(':') && Number(order.assetId) < 100_000 : typeof dex === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(dex) && coin.startsWith(`${dex}:`))
     && typeof order.isBuy === 'boolean' && canonicalDecimal(order.limitPrice, false) && canonicalDecimal(order.size, true)
@@ -297,12 +304,12 @@ function validHyperliquidOutcomeIocOrder(value: unknown): boolean {
 }
 
 function validHyperliquidIocExecution(value: unknown, expected: NonNullable<Intent['hyperliquidOrder']>, profile: string): boolean {
-  const marketFields = profile === HYPERLIQUID_PERP_IOC_PROFILE ? ['marketKind', 'coin', 'dex'] : profile === HYPERLIQUID_OUTCOME_IOC_PROFILE ? ['marketKind', 'outcomeId', 'side'] : []
+  const marketFields = profile === HYPERLIQUID_PERP_IOC_PROFILE ? ['marketKind', 'coin', 'dex'] : profile === LEGACY_HYPERLIQUID_OUTCOME_IOC_PROFILE ? ['marketKind', 'outcomeId', 'side'] : []
   if (!value || typeof value !== 'object' || Array.isArray(value) || !hasOnlyFields(value, ['assetId', 'isBuy', 'limitPrice', 'size', 'timeInForce', 'clientOrderId', 'expiresAfter', ...marketFields, 'orderId', 'orderStatus', 'filledSize', 'averagePrice', 'fee', 'statusTimestamp'])) return false
   const execution = value as Record<string, unknown>
   const orderInput: Record<string, unknown> = { assetId: execution.assetId, isBuy: execution.isBuy, limitPrice: execution.limitPrice, size: execution.size, timeInForce: execution.timeInForce, clientOrderId: execution.clientOrderId, expiresAfter: execution.expiresAfter }
   for (const field of marketFields) if (execution[field] !== undefined) orderInput[field] = execution[field]
-  const validOrder = profile === HYPERLIQUID_PERP_IOC_PROFILE ? validHyperliquidPerpIocOrder(orderInput) : profile === HYPERLIQUID_OUTCOME_IOC_PROFILE ? validHyperliquidOutcomeIocOrder(orderInput) : validHyperliquidSpotIocOrder(orderInput)
+  const validOrder = profile === HYPERLIQUID_PERP_IOC_PROFILE ? validHyperliquidPerpIocOrder(orderInput) : profile === LEGACY_HYPERLIQUID_OUTCOME_IOC_PROFILE ? validHyperliquidOutcomeIocOrder(orderInput) : validHyperliquidSpotIocOrder(orderInput)
   if (!validOrder || !/^(0|[1-9][0-9]*)$/.test(String(execution.orderId ?? '')) || !hyperliquidTerminalDisposition(execution.orderStatus) || !Number.isSafeInteger(execution.statusTimestamp) || Number(execution.statusTimestamp) <= 0 || !canonicalDecimal(execution.filledSize, false) || (execution.averagePrice !== null && !canonicalDecimal(execution.averagePrice, true)) || (execution.fee !== null && !canonicalDecimal(execution.fee, false))) return false
   const actual = execution as unknown as NonNullable<Receipt['execution']['hyperliquidOrder']>
   const expectedFields: Record<string, unknown> = { assetId: expected.assetId, isBuy: expected.isBuy, limitPrice: expected.limitPrice, size: expected.size, timeInForce: expected.timeInForce, clientOrderId: expected.clientOrderId, expiresAfter: expected.expiresAfter }
@@ -504,7 +511,7 @@ function bindingFor(intent: NonNullable<Receipt['authorizationEvidence']>['autho
   const reasons: string[] = []
   const same = (left: unknown, right: unknown) => String(left ?? '').toLowerCase() === String(right ?? '').toLowerCase()
   const solana = intent.executionProfile === SOLANA_TRANSACTION_PROFILE
-  const hyperliquid = intent.executionProfile === HYPERLIQUID_SPOT_IOC_PROFILE || intent.executionProfile === HYPERLIQUID_PERP_IOC_PROFILE || intent.executionProfile === HYPERLIQUID_OUTCOME_IOC_PROFILE
+  const hyperliquid = intent.executionProfile === HYPERLIQUID_SPOT_IOC_PROFILE || intent.executionProfile === HYPERLIQUID_PERP_IOC_PROFILE || intent.executionProfile === LEGACY_HYPERLIQUID_OUTCOME_IOC_PROFILE
   const sameIdentity = (left: unknown, right: unknown) => solana ? String(left ?? '') === String(right ?? '') : same(left, right)
   const exactCall = intent.executionProfile === 'priorseal.execution-profile.exact-call.v1' || solana || hyperliquid
   const erc4337 = intent.executionProfile === 'priorseal.execution-profile.erc4337-user-operation.v1'
@@ -589,7 +596,7 @@ function complianceFor(authorization: NonNullable<Receipt['authorizationEvidence
   if (unavailableBindingReasons.length) return assessment('NOT_ASSESSABLE', unavailableBindingReasons)
   const correlationReasons: string[] = []
   const solana = authorization.authorizer.type === 'solana-ed25519'
-  const hyperliquid = authorization.intent.executionProfile === HYPERLIQUID_SPOT_IOC_PROFILE || authorization.intent.executionProfile === HYPERLIQUID_PERP_IOC_PROFILE || authorization.intent.executionProfile === HYPERLIQUID_OUTCOME_IOC_PROFILE
+  const hyperliquid = authorization.intent.executionProfile === HYPERLIQUID_SPOT_IOC_PROFILE || authorization.intent.executionProfile === HYPERLIQUID_PERP_IOC_PROFILE || authorization.intent.executionProfile === LEGACY_HYPERLIQUID_OUTCOME_IOC_PROFILE
   if (Number(execution.chainId) !== Number(authorization.intent.chainId)) correlationReasons.push('CHAIN_MISMATCH')
   if ((solana || hyperliquid) && execution.chainRef !== authorization.intent.chainRef) correlationReasons.push('CHAIN_MISMATCH')
   if (solana ? String(execution.sender ?? '') !== authorization.delegate.executor : String(execution.sender ?? '').toLowerCase() !== authorization.delegate.executor.toLowerCase()) correlationReasons.push('EXECUTOR_MISMATCH')

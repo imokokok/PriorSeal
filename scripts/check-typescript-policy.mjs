@@ -7,9 +7,7 @@ import ts from "typescript";
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 const errors = [];
 const reviewedJavaScriptTools = /* @__PURE__ */ new Set();
-const generatedCompatibilityLaunchers = /* @__PURE__ */ new Set([
-  "scripts/package-web3-agent-kit-integration-spike-v1.py"
-]);
+const generatedCompatibilityLaunchers = /* @__PURE__ */ new Set();
 const reviewedPortableJavaScript = /* @__PURE__ */ new Map([
   ["examples/402signal-eip3009-settlement-binding-v1/vendor/route-guard-v0.7.3.mjs", null],
   ["examples/402signal-eip3009-settlement-binding-v1/verify.mjs", "examples/402signal-eip3009-settlement-binding-v1/src/verify-source.mts"],
@@ -18,15 +16,10 @@ const reviewedPortableJavaScript = /* @__PURE__ */ new Map([
   ["examples/insight-boundaryattest-three-object-v0.2/verify.mjs", "examples/insight-boundaryattest-three-object-v0.2/verify.reference.mts"],
   ["examples/thoughtproof-sentinel-paired-v1/verify.mjs", "examples/thoughtproof-sentinel-paired-v1/verify.reference.mts"],
   ["examples/thoughtproof-sentinel-paired-v2/verify.mjs", "examples/thoughtproof-sentinel-paired-v2/verify.reference.mts"],
-  ["examples/thoughtproof-sentinel-paired-v2-final/verify.mjs", "examples/thoughtproof-sentinel-paired-v2-final/verify.reference.mts"],
-  ["examples/web3-agent-kit-base-swap-v1/verify.mjs", "examples/web3-agent-kit-base-swap-v1/verify.reference.mts"],
-  ["examples/web3-agent-kit-integration-spike-v1/verify.mjs", "examples/web3-agent-kit-integration-spike-v1/verify.source.reference.mts"],
-  ["examples/web3-agent-kit-integration-spike-v1/verify.source.mjs", "examples/web3-agent-kit-integration-spike-v1/verify.source.reference.mts"],
-  ["examples/web3-agent-kit-integration-spike-v1.0.1/verify.mjs", "examples/web3-agent-kit-integration-spike-v1.0.1/verify.source.mts"],
-  ["examples/web3-agent-kit-integration-spike-v1.1/verify.mjs", "examples/web3-agent-kit-integration-spike-v1.1/verify.source.mts"]
+  ["examples/thoughtproof-sentinel-paired-v2-final/verify.mjs", "examples/thoughtproof-sentinel-paired-v2-final/verify.reference.mts"]
 ]);
 const reviewedLegacyJavaScriptTests = /* @__PURE__ */ new Set();
-const trackedFiles = execFileSync("git", ["ls-files", "-z"], { cwd: projectRoot, encoding: "utf8" }).split("\0").filter(Boolean);
+const trackedFiles = execFileSync("git", ["ls-files", "-z"], { cwd: projectRoot, encoding: "utf8" }).split("\0").filter((path) => path && existsSync(join(projectRoot, path)));
 const allowedRuntimeDirectories = ["src/", "scripts/", "sdk/scripts/", "examples/", "test/"];
 for (const path of trackedFiles) {
   if (/\.(?:js|jsx|cjs)$/.test(path)) errors.push(`${path}: maintained JavaScript must be TypeScript`);

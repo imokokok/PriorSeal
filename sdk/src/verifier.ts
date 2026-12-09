@@ -5,12 +5,9 @@ import { verifyEd25519 } from './verifier-core.js'
 export async function verifyReceiptSignature(receipt: Receipt, publicKey: string): Promise<boolean> {
   try { return await verifyEd25519(receipt, publicKey) } catch { return false }
 }
-export { buildReviewManifest, verifyReviewManifestLocally, verifyReviewManifestWithChain, createInsightSwapRiskChainReader, parseTrustProfile } from './review-manifest.js'
+export { buildReviewManifest, verifyReviewManifestLocally, parseTrustProfile } from './review-manifest.js'
 export { createActionEvidencePassport, parseActionEvidencePassport, summarizeActionEvidencePassport, verifyActionEvidencePassport } from './action-evidence-passport.js'
-export { verifyInsightDecisionInputAssessment, verifyInsightDecisionInputPair, isInsightDecisionInputPolicy } from './insight-decision-input.js'
-export type { InsightDecisionInputAssessment, InsightDecisionInputPolicy, InsightSwapRiskPolicy, DecisionInputVerification } from './insight-decision-input.js'
-export type { InsightProtocolTrust, InsightProtocolResult } from './insight-protocol-trust.js'
-export type { ReviewManifest, ReviewAttachment, ReviewAttachmentInput, ReviewArtifactResult, ReviewResult, ReviewManifestChainResult, InsightSwapRiskChainReader, InsightSwapRiskChainReplay, TrustProfile } from './review-manifest.js'
+export type { ReviewManifest, ReviewAttachment, ReviewAttachmentInput, ReviewArtifactResult, ReviewResult, TrustProfile } from './review-manifest.js'
 export type { ActionEvidencePassport, ActionEvidencePassportSummary, ActionEvidencePassportVerification, ServicePaymentAttachment } from './action-evidence-passport.js'
 import {
   hashJson as hashCanonicalJson,
