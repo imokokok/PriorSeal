@@ -793,19 +793,19 @@ test('legacy unsigned intent draft API is no longer exposed', async (t) => {
 });
 test('API rejects unknown fields and unsafe JSON keys without exposing internals', async (t) => {
   const server = await serverFor(t);
-  const unknown = await request(server, '/v1/market-context/verify', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ unexpected: true }) });
+  const unknown = await request(server, '/v1/receipts/verify', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ unexpected: true }) });
   assert.equal(unknown.status, 400);
   assert.equal(unknown.json().error.code, 'UNKNOWN_FIELD');
-  const badType = await request(server, '/v1/market-context/verify', { method: 'POST', body: '{}' });
+  const badType = await request(server, '/v1/receipts/verify', { method: 'POST', body: '{}' });
   assert.equal(badType.status, 415);
-  const spoofedType = await request(server, '/v1/market-context/verify', { method: 'POST', headers: { 'content-type': 'application/json-extra' }, body: '{}' });
+  const spoofedType = await request(server, '/v1/receipts/verify', { method: 'POST', headers: { 'content-type': 'application/json-extra' }, body: '{}' });
   assert.equal(spoofedType.status, 415);
-  const malformedUtf8 = await request(server, '/v1/market-context/verify', { method: 'POST', headers: { 'content-type': 'application/json' }, stream: Readable.from([Buffer.from([0x7b, 0x22, 0x78, 0x22, 0x3a, 0x22, 0xff, 0x22, 0x7d])]) });
+  const malformedUtf8 = await request(server, '/v1/receipts/verify', { method: 'POST', headers: { 'content-type': 'application/json' }, stream: Readable.from([Buffer.from([0x7b, 0x22, 0x78, 0x22, 0x3a, 0x22, 0xff, 0x22, 0x7d])]) });
   assert.equal(malformedUtf8.status, 400);
   assert.equal(malformedUtf8.json().error.code, 'INVALID_JSON');
-  const jsonWithCharset = await request(server, '/v1/market-context/verify', { method: 'POST', headers: { 'content-type': 'application/json; charset=utf-8' }, body: '{}' });
-  assert.equal(jsonWithCharset.status, 400);
-  assert.equal(jsonWithCharset.json().error.code, 'INVALID_REQUEST');
+  const jsonWithCharset = await request(server, '/v1/receipts/verify', { method: 'POST', headers: { 'content-type': 'application/json; charset=utf-8' }, body: '{}' });
+  assert.equal(jsonWithCharset.status, 200);
+  assert.equal((jsonWithCharset.json() as unknown as { result: { code: string } }).result.code, 'UNKNOWN_KEY');
   const health = await request(server, '/health/live');
   assert.equal(health.json().status, 'ok');
 });
@@ -1033,21 +1033,4 @@ test('HTTP handling awaits a shared limiter and uses the trusted Cloudflare clie
   assert.equal(response.status, 429);
   assert.equal(response.json().error.code, 'RATE_LIMITED');
   assert.equal(limitedKey, '203.0.113.7');
-});
-
-test('market-context verification is read-only, bounded to Insight keys, and fails closed for invalid evidence', async (t) => {
-  let registryFetches = 0;
-  const server = createHttpServer({ marketContextKeyRegistryFetcher: async (input) => {
-    registryFetches += 1;
-    assert.equal(String(input), 'https://www.oracleinsight.xyz/.well-known/oracle-keys.json');
-    return new Response(JSON.stringify({ keys: [], revoked: [] }), { headers: { 'content-type': 'application/json' } });
-  } });
-  t.after(() => server.close());
-  const response = await request(server, '/v1/market-context/verify', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ request: {}, decision: {} }) });
-  assert.equal(response.status, 400);
-  assert.equal(response.json().error.code, 'MARKET_CONTEXT_INVALID');
-  assert.equal(registryFetches, 1);
-  const spec = await request(server, '/openapi/v1.json');
-  assert.equal(spec.status, 200);
-  assert.ok('/v1/market-context/verify' in (spec.json() as unknown as { paths: Record<string, unknown> }).paths);
 });

@@ -32,7 +32,7 @@ function string(value: unknown, label: string): string {
 
 const exactCallProfile = 'priorseal.execution-profile.exact-call.v1';
 
-/** Selects the built console entry: the first script with type="module" and a src attribute. */
+/** Selects the built public app entry: the first module script with a src attribute. */
 export function selectConsoleEntry(html: string): string | undefined {
   return [...html.matchAll(/<script\b([^>]*)>/gi)]
     .map(([, attributes]) => {

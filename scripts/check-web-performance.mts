@@ -22,6 +22,7 @@ async function measurement(pattern: RegExp, label: string, limits: BudgetLimits)
 const checks = await Promise.all([
   // The public agent site keeps the first load bounded while route tools stay split into deferred chunks.
   measurement(/^index-.*\.js$/, 'application entry', { raw: 500_000, gzip: 150_000 }),
+  measurement(/^VerifyPage-.*\.js$/, 'receipt verification route', { raw: 32_000, gzip: 10_000 }),
   measurement(/^index-.*\.css$/, 'entry CSS', { raw: 78_000, gzip: 16_000 }),
   measurement(/^DeveloperHubPage-.*\.css$/, 'developer guide CSS', { raw: 2_500, gzip: 900 }),
   measurement(/^McpPage-.*\.css$/, 'MCP integration CSS', { raw: 11_000, gzip: 3_000 }),

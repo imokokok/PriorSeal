@@ -1,12 +1,8 @@
-import { Link, useLocation } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { PriorSealMark } from '../brand'
-import { TelegramScenarioMiniAppPage } from './TelegramScenarioMiniAppPage'
 import '../public-outcomes.css'
 
 export function PublicNotFoundPage() {
-  const location = useLocation()
-  if (location.pathname === '/telegram/scenarios') return <TelegramScenarioMiniAppPage />
-
   return <main id="main-content" className="public-document public-missing">
     <header className="public-document__nav">
       <Link className="logo" to="/" aria-label="PriorSeal home"><span className="logo-symbol"><PriorSealMark /></span><span className="logo-type">PriorSeal<small>Verified Action</small></span></Link>

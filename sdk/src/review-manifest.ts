@@ -5,12 +5,6 @@ import { hashJson } from './verifier-core.js'
 import { verifyVerificationBundleLocally, type LocalVerifierOptions, type LocalVerificationResult } from './verifier.js'
 import { matchUniqueContextCommitment } from './context-commitment.js'
 import {
-  INSIGHT_TELEGRAM_ASSESSMENT_NAMESPACE,
-  INSIGHT_TELEGRAM_ASSESSMENT_PROFILE,
-  INSIGHT_TELEGRAM_ASSESSMENT_ROLE,
-  verifyInsightTelegramAssessment,
-} from './insight-telegram-assessment.js'
-import {
   isInsightDecisionInputPolicy,
   isInsightSwapRiskPolicy,
   verifyInsightDecisionInputPair,
@@ -77,7 +71,7 @@ export type ReviewResult = {
   verificationOrigin: 'local'
   priorSeal: LocalVerificationResult
   artifacts: ReviewArtifactResult[]
-  relations: { transaction: boolean | null; insightPair: boolean | null; insightAuthorizationBinding: boolean | null; insightDecisionInputPair: boolean | null; insightDecisionInputAuthorizationBinding: boolean | null; insightTransactionRiskBinding: boolean | null; insightProtocol: boolean | null; insightTelegramAssessmentBinding: boolean | null }
+  relations: { transaction: boolean | null; insightPair: boolean | null; insightAuthorizationBinding: boolean | null; insightDecisionInputPair: boolean | null; insightDecisionInputAuthorizationBinding: boolean | null; insightTransactionRiskBinding: boolean | null; insightProtocol: boolean | null }
   requiredExternalChecks: LocalVerificationResult['requiredExternalChecks']
   unverified: string[]
 }
@@ -103,7 +97,7 @@ export type ReviewManifestChainResult = {
   insightSwapRiskReplay: InsightSwapRiskChainReplay | null
 }
 
-const roles = new Set(['insight.source', 'insight.destination', 'insight.execution', 'insight.decision-input.source', 'insight.decision-input.destination', 'insight.swap-transaction-risk', INSIGHT_TELEGRAM_ASSESSMENT_ROLE])
+const roles = new Set(['insight.source', 'insight.destination', 'insight.execution', 'insight.decision-input.source', 'insight.decision-input.destination', 'insight.swap-transaction-risk'])
 const decisionInputRoles = new Set(['insight.decision-input.source', 'insight.decision-input.destination'])
 const transactionRiskRole = 'insight.swap-transaction-risk'
 const txHashPattern = /^0x[0-9a-fA-F]{64}$/
@@ -314,7 +308,7 @@ export async function buildReviewManifest(input: { bundle: VerificationBundle; a
 /** The manifest's keys are discovery metadata only. All verification uses caller trust. */
 export async function verifyReviewManifestLocally(manifest: ReviewManifest, options: LocalVerifierOptions & { insightKeyRegistry?: InsightKeyRegistry; insightProtocolTrust?: InsightProtocolTrust; insightDecisionInputPolicy?: InsightDecisionInputPolicy; insightSwapRiskPolicy?: InsightSwapRiskPolicy } = {}): Promise<ReviewResult> {
   const empty: LocalVerificationResult = { valid: false, code: 'INVALID_REVIEW_MANIFEST', verificationScope: 'LOCAL_COMPLETE', requiredExternalChecks: [] }
-  const result: ReviewResult = { valid: false, code: 'INVALID_REVIEW_MANIFEST', verificationOrigin: 'local', priorSeal: empty, artifacts: [], relations: { transaction: null, insightPair: null, insightAuthorizationBinding: null, insightDecisionInputPair: null, insightDecisionInputAuthorizationBinding: null, insightTransactionRiskBinding: null, insightProtocol: null, insightTelegramAssessmentBinding: null }, requiredExternalChecks: [], unverified: [] }
+  const result: ReviewResult = { valid: false, code: 'INVALID_REVIEW_MANIFEST', verificationOrigin: 'local', priorSeal: empty, artifacts: [], relations: { transaction: null, insightPair: null, insightAuthorizationBinding: null, insightDecisionInputPair: null, insightDecisionInputAuthorizationBinding: null, insightTransactionRiskBinding: null, insightProtocol: null }, requiredExternalChecks: [], unverified: [] }
   try {
     if (manifest?.schema !== 'priorseal.review-manifest.v1' || !Number.isSafeInteger(manifest.assembledAt) || manifest.assembledAt < 0 || !/^[0-9a-f]{64}$/.test(manifest.manifestHash) || (manifest.expectedTxHash !== null && !txHashPattern.test(manifest.expectedTxHash))) return result
     validateAttachments(manifest.attachments)
@@ -324,7 +318,6 @@ export async function verifyReviewManifestLocally(manifest: ReviewManifest, opti
     result.requiredExternalChecks = result.priorSeal.requiredExternalChecks
     const proofs: Record<string, RoutableAttestation> = {}
     const decisionInputs: Record<string, InsightDecisionInputAssessment> = {}
-    let telegramAssessmentAttachment: ReviewAttachment | undefined
     let transactionRiskReport: InsightSwapRiskReport | undefined
     const configuredSwapRiskPolicy = isInsightSwapRiskPolicy(options.insightSwapRiskPolicy) ? options.insightSwapRiskPolicy : undefined
     let registry = options.insightKeyRegistry
@@ -334,24 +327,6 @@ export async function verifyReviewManifestLocally(manifest: ReviewManifest, opti
       const row: ReviewArtifactResult = { id: attachment.id, role: attachment.role, profile: attachment.profile, integrityValid: await hashBytes(attachment.rawJson) === attachment.sha256, signatureValid: null, trusted: null, code: 'UNSUPPORTED_VERIFIER_PROFILE' }
       result.artifacts.push(row)
       if (!row.integrityValid) { row.code = 'ARTIFACT_HASH_MISMATCH'; continue }
-      if (attachment.role === INSIGHT_TELEGRAM_ASSESSMENT_ROLE) {
-        if (attachment.profile !== INSIGHT_TELEGRAM_ASSESSMENT_PROFILE) {
-          row.code = 'UNSUPPORTED_INSIGHT_TELEGRAM_ASSESSMENT_PROFILE'
-          result.unverified.push(attachment.id)
-          continue
-        }
-        const verification = await verifyInsightTelegramAssessment(JSON.parse(attachment.rawJson), {
-          keyRegistry: registry,
-          now: options.now,
-          allowHistorical: true,
-        })
-        row.signatureValid = verification.signatureValid
-        row.trusted = verification.trusted
-        row.code = verification.code
-        if (verification.valid && verification.signatureValid && verification.trusted) telegramAssessmentAttachment = attachment
-        else result.unverified.push(attachment.id)
-        continue
-      }
       if (decisionInputRoles.has(attachment.role)) {
         if (attachment.profile !== 'insight.decision-input.v1') { result.unverified.push(attachment.id); continue }
         const decisionInput = JSON.parse(attachment.rawJson) as InsightDecisionInputAssessment
@@ -412,7 +387,7 @@ export async function verifyReviewManifestLocally(manifest: ReviewManifest, opti
       String(execution.data.taker).toLowerCase() === receipt.authorizationEvidence?.authorization.delegate.executor.toLowerCase()
     )))
     const source = proofs['insight.source'], destination = proofs['insight.destination']
-    const hasInsight = manifest.attachments.some(attachment => attachment.role !== INSIGHT_TELEGRAM_ASSESSMENT_ROLE && roles.has(attachment.role))
+    const hasInsight = manifest.attachments.some(attachment => roles.has(attachment.role))
     const commitsInsight = receipt.authorizationEvidence?.authorization.intent.contextCommitments?.some(c => c.namespace === 'insight.pretrade-pair.v1')
     if (hasInsight || commitsInsight) {
       if (!source || !destination || !execution) result.unverified.push('insight.complete_pair')
@@ -442,25 +417,6 @@ export async function verifyReviewManifestLocally(manifest: ReviewManifest, opti
     }
     const hasDecisionInput = manifest.attachments.some(attachment => decisionInputRoles.has(attachment.role))
     const authorization = receipt.authorizationEvidence?.authorization
-    const telegramAssessmentCommitments = authorization?.intent.contextCommitments?.filter(
-      commitment => commitment.namespace === INSIGHT_TELEGRAM_ASSESSMENT_NAMESPACE,
-    ) ?? []
-    const hasTelegramAssessmentCommitment = telegramAssessmentCommitments.length > 0
-    const hasTelegramAssessmentAttachment = manifest.attachments.some(
-      attachment => attachment.role === INSIGHT_TELEGRAM_ASSESSMENT_ROLE,
-    )
-    if (hasTelegramAssessmentCommitment || hasTelegramAssessmentAttachment) {
-      const commitment = telegramAssessmentCommitments[0]
-      result.relations.insightTelegramAssessmentBinding = Boolean(
-        telegramAssessmentAttachment &&
-        telegramAssessmentCommitments.length === 1 &&
-        commitment?.algorithm === 'sha256' &&
-        commitment.digest.toLowerCase() === `0x${telegramAssessmentAttachment.sha256}`,
-      )
-      if (!result.relations.insightTelegramAssessmentBinding) {
-        result.unverified.push('insight.telegram-assessment.authorization_binding')
-      }
-    }
     const commitsDecisionInput = authorization?.intent.contextCommitments?.some(commitment => commitment.namespace === 'insight.decision-input-pair.v1') === true
     if (hasDecisionInput || commitsDecisionInput) {
       const sourceDecisionInput = decisionInputs['insight.decision-input.source']
