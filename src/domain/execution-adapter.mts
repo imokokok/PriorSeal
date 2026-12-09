@@ -36,7 +36,7 @@ export type Erc4337ObservationContext = {
 };
 
 type ObservationRequestBase = {
-	workflow?: "execution_observation" | "fresh_evidence_check";
+	workflow?: "execution_observation";
 	chainId: number;
 	txHash: string;
 	confirmations: number;

@@ -116,8 +116,7 @@ function activation({ subjectAddress, keyRegistryUrl }: { subjectAddress: string
       ? [{ rel: 'inspect_real_target', method: 'GET' as const, href: `${origin}${VERIFIED_ACTION_READINESS_PATH}&chainId={chainId}&subjectAddress={publicEvmAddress}` }]
       : [
           { rel: 'read_agent_integration', method: 'GET' as const, href: `${origin}/.well-known/priorseal-agent.json` },
-          { rel: 'open_first_verified_action', method: 'GET' as const, href: `${origin}/app/onboarding?start=verified-action` },
-          { rel: 'open_agent_credit_onboarding', method: 'GET' as const, href: `${origin}/app/onboarding?start=agent-credits` },
+          { rel: 'read_agent_integration_guide', method: 'GET' as const, href: `${origin}/developers` },
           { rel: 'read_live_credit_options', method: 'GET' as const, href: `${origin}/v1/capabilities` },
         ],
     boundaries: [

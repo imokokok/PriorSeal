@@ -48,7 +48,7 @@ function evidenceApiCapabilities(value: unknown): boolean {
   const x402 = value.commerce.x402
   if (!x402.enabled) return true
   if (x402.product !== 'verified_action' || x402.resource !== '/v1/verified-action' || x402.operationParam !== 'operation' || !Array.isArray(x402.operations)) return false
-  return x402.operations.length === 3 && x402.operations.every(operation => record(operation) && ['evidence', 'evidence-bundle', 'fresh-check'].includes(String(operation.operation)) && hasString(operation, 'price'))
+  return x402.operations.length === 2 && x402.operations.every(operation => record(operation) && ['evidence', 'evidence-bundle'].includes(String(operation.operation)) && hasString(operation, 'price'))
 }
 
 function job(value: unknown): boolean {

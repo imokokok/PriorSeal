@@ -67,7 +67,7 @@ test('Bazaar discovery checker rejects a missing Verified Action listing', async
 
 function capabilities() {
   return {
-    payments: { x402: { configured: true, routes: [{ method: 'GET', path: '/v1/verified-action', operationParam: 'operation', pricesByOperation: { readiness: '$0.02', evidence: '$0.02', 'evidence-bundle': '$0.02', 'fresh-check': '$0.02', 'standard-action': '$0.12' } }] } },
+    payments: { x402: { configured: true, routes: [{ method: 'GET', path: '/v1/verified-action', operationParam: 'operation', pricesByOperation: { readiness: '$0.02', evidence: '$0.02', 'evidence-bundle': '$0.02', 'standard-action': '$0.12' } }] } },
   };
 }
 

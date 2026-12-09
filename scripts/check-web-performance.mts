@@ -20,27 +20,23 @@ async function measurement(pattern: RegExp, label: string, limits: BudgetLimits)
 }
 
 const checks = await Promise.all([
-  // React/ReactDOM 19.3 increases the measured entry to ~298 KB raw / 94 KB gzip.
-  // Keep this per-file cap just above the measured build; the aggregate first-load cap below remains unchanged.
-  measurement(/^index-.*\.js$/, 'application entry', { raw: 300_000, gzip: 96_000 }),
-  measurement(/^App-.*\.js$/, 'console route', { raw: 96_000, gzip: 28_000 }),
-  measurement(/^verifier-.*\.js$/, 'offline verifier', { raw: 520_000, gzip: 130_000 }),
+  // The agent-facing public site uses a larger shared entry; keep the cap close to the measured build.
+  measurement(/^index-.*\.js$/, 'public application entry', { raw: 475_000, gzip: 145_000 }),
+  measurement(/^VerifyPage-.*\.js$/, 'offline receipt verifier route', { raw: 32_000, gzip: 10_000 }),
   measurement(/^index-.*\.css$/, 'entry CSS', { raw: 78_000, gzip: 16_000 }),
-  measurement(/^App-.*\.css$/, 'console CSS', { raw: 30_000, gzip: 6_000 }),
-  measurement(/^KeysPage-.*\.css$/, 'key registry CSS', { raw: 5_000, gzip: 1_500 }),
-  measurement(/^SdkPage-.*\.css$/, 'SDK page CSS', { raw: 4_500, gzip: 1_500 }),
-  measurement(/^ApiReferencePage-.*\.css$/, 'API page CSS', { raw: 4_500, gzip: 1_500 }),
-  measurement(/^ExactCallPage-.*\.css$/, 'exact-call CSS', { raw: 5_500, gzip: 1_700 }),
-  measurement(/^ArchivePage-.*\.css$/, 'archive page CSS', { raw: 6_500, gzip: 1_900 }),
+  measurement(/^KeysPage-.*\.css$/, 'agent key registry CSS', { raw: 4_800, gzip: 1_500 }),
+  measurement(/^SdkPage-.*\.css$/, 'SDK guide CSS', { raw: 4_500, gzip: 1_500 }),
+  measurement(/^ApiReferencePage-.*\.css$/, 'API reference CSS', { raw: 4_500, gzip: 1_500 }),
+  measurement(/^DeveloperHubPage-.*\.css$/, 'agent developer guide CSS', { raw: 2_000, gzip: 800 }),
+  measurement(/^CapabilitiesPage-.*\.css$/, 'capability guide CSS', { raw: 5_400, gzip: 1_600 }),
+  measurement(/^solutions-page-.*\.css$/, 'solutions page CSS', { raw: 8_400, gzip: 2_200 }),
+  measurement(/^McpPage-.*\.css$/, 'MCP integration CSS', { raw: 10_500, gzip: 2_800 }),
   measurement(/^PrivacyPage-.*\.css$/, 'privacy page CSS', { raw: 5_200, gzip: 1_700 }),
-  measurement(/^console-outcomes-.*\.css$/, 'outcome page CSS', { raw: 8_500, gzip: 2_300 }),
-  measurement(/^OnboardingPage-.*\.css$/, 'readiness page CSS', { raw: 2_300, gzip: 900 }),
-  measurement(/^VerifyPage-.*\.css$/, 'verdict page CSS', { raw: 3_800, gzip: 1_400 }),
-  measurement(/^AuditPage-.*\.css$/, 'audit review CSS', { raw: 1_000, gzip: 500 }),
-  measurement(/^EvidenceRelationshipView-.*\.css$/, 'evidence relationship CSS', { raw: 5_500, gzip: 1_600 }),
+  measurement(/^OutcomePages-.*\.css$/, 'public not-found CSS', { raw: 2_000, gzip: 900 }),
+  measurement(/^VerifyPage-.*\.css$/, 'receipt verifier CSS', { raw: 9_500, gzip: 2_500 }),
 ]);
 
-const initial = checks.filter(({ label }) => ['application entry', 'entry CSS'].includes(label));
+const initial = checks.filter(({ label }) => ['public application entry', 'entry CSS'].includes(label));
 const fontFiles = files.filter((file) => file.endsWith('.woff2'));
 const fontBytes = (await Promise.all(fontFiles.map((file) => stat(new URL(`assets/${file}`, root))))).reduce((total, item) => total + item.size, 0);
 const mobileInitialBytes = initial.reduce((total, item) => total + item.gzip, 0) + fontBytes;

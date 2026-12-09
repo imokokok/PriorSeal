@@ -20,7 +20,7 @@ const sender = `0x${'a'.repeat(40)}`;
 const recipient = `0x${'b'.repeat(40)}`;
 const intent = { intentId: 'intent-api-1', chainId: 8453, action: 'TRANSFER', asset: 'eip155:8453/native', amount: '1000000', sender, recipient, validUntil: 2_000_000_000, nonce: '0' };
 
-function verifiedActionRoute(pricesByOperation: Record<string, string> = { readiness: '$0.02', evidence: '$0.02', 'evidence-bundle': '$0.02', 'fresh-check': '$0.02', 'standard-action': '$0.12' }) {
+function verifiedActionRoute(pricesByOperation: Record<string, string> = { readiness: '$0.02', evidence: '$0.02', 'evidence-bundle': '$0.02', 'standard-action': '$0.12' }) {
   const operations = Object.keys(pricesByOperation);
   const discoveryOperation = operations.includes('standard-action') ? 'standard-action' : operations[0]!;
   return {
@@ -156,7 +156,7 @@ test('PriorSeal MCP exposes stateless discovery, deterministic tools, and a JSON
   });
   const listedResult = listed.json() as unknown as { result: { tools: { name: string; annotations: Record<string, unknown>; outputSchema: { required: string[] } }[] } };
   const toolNames = listedResult.result.tools.map(tool => tool.name);
-  assert.deepEqual(toolNames, ['priorseal_get_capabilities', 'priorseal_prepare_authorization', 'priorseal_prepare_controlled_execution', 'priorseal_accept_authorization', 'priorseal_get_authorization', 'priorseal_observe_execution', 'priorseal_get_observation_job', 'priorseal_get_receipt', 'priorseal_get_evidence_bundle', 'priorseal_get_evidence', 'priorseal_get_fresh_evidence_check', 'priorseal_verify_receipt']);
+  assert.deepEqual(toolNames, ['priorseal_get_capabilities', 'priorseal_prepare_authorization', 'priorseal_prepare_controlled_execution', 'priorseal_accept_authorization', 'priorseal_get_authorization', 'priorseal_observe_execution', 'priorseal_get_observation_job', 'priorseal_get_receipt', 'priorseal_get_evidence_bundle', 'priorseal_get_evidence', 'priorseal_verify_receipt']);
   const byName = new Map(listedResult.result.tools.map(tool => [tool.name, tool]));
   assert.deepEqual(byName.get('priorseal_get_receipt')!.annotations, { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
   assert.deepEqual(byName.get('priorseal_accept_authorization')!.annotations, { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true });
@@ -455,7 +455,7 @@ test('OpenAPI publishes one Verified Action resource and omits former paid x402 
   const operation = document.paths['/v1/verified-action'].get;
   assert.equal(document.openapi, '3.1.0');
   assert.match(operation.summary, /Single dynamically priced PriorSeal Verified Action/);
-  assert.deepEqual(operation.parameters?.[0], { name: 'operation', in: 'query', required: true, schema: { type: 'string', enum: ['readiness', 'evidence', 'evidence-bundle', 'fresh-check', 'standard-action'] } });
+  assert.deepEqual(operation.parameters?.[0], { name: 'operation', in: 'query', required: true, schema: { type: 'string', enum: ['readiness', 'evidence', 'evidence-bundle', 'standard-action'] } });
   assert.equal(operation.responses?.['402'] !== undefined, true);
   assert.match(operation['x-operation-responses']?.readiness.description ?? '', /signed, read-only integration-readiness report/);
   for (const path of [
@@ -508,7 +508,7 @@ test('x402 integration readiness is receipt-independent, exposes Bazaar query me
     PRIORSEAL_X402_RESOURCE_ORIGIN: 'https://api.example.test',
     PRIORSEAL_X402_PAY_TO: `0x${'b'.repeat(40)}`,
     PRIORSEAL_X402_NETWORKS: 'eip155:8453',
-    PRIORSEAL_X402_ROUTES_JSON: JSON.stringify([verifiedActionRoute({ readiness: '$0.02', evidence: '$0.02', 'evidence-bundle': '$0.02', 'fresh-check': '$0.02', 'standard-action': '$0.12' })]),
+    PRIORSEAL_X402_ROUTES_JSON: JSON.stringify([verifiedActionRoute({ readiness: '$0.02', evidence: '$0.02', 'evidence-bundle': '$0.02', 'standard-action': '$0.12' })]),
   });
   assert.ok(x402);
   const store = createMemoryStore();
@@ -564,7 +564,7 @@ test('x402 integration readiness is receipt-independent, exposes Bazaar query me
   assert.equal(report.workflow.stage, 'TARGET_INSPECTED');
   assert.ok(report.workflow.nextActions.some((action) => action.rel === 'prepare_controlled_execution'));
   assert.equal(report.activation.state, 'READY_FOR_CONTROLLED_ACTION');
-  assert.ok(report.activation.nextActions.some((action) => action.rel === 'open_first_verified_action'));
+  assert.ok(report.activation.nextActions.some((action) => action.rel === 'read_agent_integration_guide'));
   assert.equal(report.expiresAt, 1_300);
   assert.equal(verifyIntegrationReadiness(paid.json() as unknown as Record<string, unknown>, publicKeyPem), true);
   assert.deepEqual(calls, ['GET /supported', 'POST /verify', 'POST /settle']);
@@ -636,7 +636,7 @@ test('capability discovery advertises only rails supported by the current facili
     PRIORSEAL_X402_RESOURCE_ORIGIN: 'https://api.example.test',
     PRIORSEAL_X402_PAY_TO: `0x${'b'.repeat(40)}`,
     PRIORSEAL_X402_NETWORKS: 'eip155:8453,eip155:1',
-    PRIORSEAL_X402_ROUTES_JSON: JSON.stringify([verifiedActionRoute({ readiness: '$0.01', evidence: '$0.01', 'evidence-bundle': '$0.01', 'fresh-check': '$0.01', 'standard-action': '$0.12' })]),
+    PRIORSEAL_X402_ROUTES_JSON: JSON.stringify([verifiedActionRoute({ readiness: '$0.01', evidence: '$0.01', 'evidence-bundle': '$0.01', 'standard-action': '$0.12' })]),
   });
   assert.ok(x402);
   const server = createHttpServer({ x402 });
@@ -708,7 +708,7 @@ test('a paid receipt bundle includes issuer-signed x402 payment evidence', async
     PRIORSEAL_X402_FACILITATOR_URL: 'https://payment-evidence-facilitator.test',
     PRIORSEAL_X402_RESOURCE_ORIGIN: 'https://api.example.test',
     PRIORSEAL_X402_PAY_TO: `0x${'b'.repeat(40)}`,
-    PRIORSEAL_X402_ROUTES_JSON: JSON.stringify([verifiedActionRoute({ readiness: '$0.01', evidence: '$0.01', 'evidence-bundle': '$0.01', 'fresh-check': '$0.01', 'standard-action': '$0.12' })]),
+    PRIORSEAL_X402_ROUTES_JSON: JSON.stringify([verifiedActionRoute({ readiness: '$0.01', evidence: '$0.01', 'evidence-bundle': '$0.01', 'standard-action': '$0.12' })]),
   });
   assert.ok(x402);
   const txHash = `0x${'1'.repeat(64)}`;
@@ -718,7 +718,7 @@ test('a paid receipt bundle includes issuer-signed x402 payment evidence', async
   t.after(() => server.close());
   const capabilities = await request(server, '/v1/capabilities');
   assert.equal((capabilities.json() as unknown as { evidenceApi: { receiptPath: string } }).evidenceApi.receiptPath, '/v1/verified-action?operation=evidence&receiptId={receiptId}');
-  assert.deepEqual((capabilities.json() as unknown as { evidenceApi: { receiptPath: string; commerce: { x402: unknown } } }).evidenceApi.commerce.x402, { enabled: true, product: 'verified_action', resource: '/v1/verified-action', operationParam: 'operation', operations: [{ operation: 'evidence', price: '$0.01' }, { operation: 'evidence-bundle', price: '$0.01' }, { operation: 'fresh-check', price: '$0.01' }] });
+  assert.deepEqual((capabilities.json() as unknown as { evidenceApi: { receiptPath: string; commerce: { x402: unknown } } }).evidenceApi.commerce.x402, { enabled: true, product: 'verified_action', resource: '/v1/verified-action', operationParam: 'operation', operations: [{ operation: 'evidence', price: '$0.01' }, { operation: 'evidence-bundle', price: '$0.01' }] });
   await request(server, '/v1/intents', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(intent) });
   const observed = await request(server, '/v1/executions/observe', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ intentId: intent.intentId, chainId: 8453, txHash }) });
   const receiptId = observed.json().receipt.receiptId;
@@ -768,13 +768,6 @@ test('a paid receipt bundle includes issuer-signed x402 payment evidence', async
   assert.deepEqual(evidenceLedger.map(event => event.type), ['PAYMENT_AUTHORIZED', 'DELIVERED']);
   assert.equal(evidenceLedger.at(-1)?.paymentEvidenceId, evidence.bundle.paymentEvidence.paymentEvidenceId);
 
-  const freshPath = `/v1/verified-action?operation=fresh-check&receiptId=${receiptId}`;
-  const unpaidFresh = await request(server, freshPath);
-  assert.equal(unpaidFresh.status, 402);
-  const freshChallenge = paymentRequired(unpaidFresh) as unknown as { extensions: { bazaar: { info: { input: { queryParams: Record<string, string> }; output: { format: string } }; routeTemplate?: string } } };
-  assert.equal(freshChallenge.extensions.bazaar.info.output.format, 'priorseal.verified-action.v1');
-  assert.equal(freshChallenge.extensions.bazaar.info.input.queryParams.operation, 'fresh-check');
-  assert.equal(freshChallenge.extensions.bazaar.routeTemplate, undefined);
 });
 test('request deadline terminates stalled bodies and rejects slow route work', async (t) => {
   const store = { async health() { await new Promise(resolve => setTimeout(resolve, 80)); return 'ok'; } };
@@ -1006,14 +999,14 @@ test('signed authorization is accepted before execution and produces a v3 compli
   const fresh = await request(server, `/v1/evidence/receipts/${observed.json().receipt.receiptId}/check`);
   assert.equal(fresh.status, 410);
 });
-test('serves the production console and preserves API 404 responses', async (t) => {
+test('serves the public web application and preserves API 404 responses', async (t) => {
   const staticDir = await mkdtemp(join(tmpdir(), 'priorseal-static-'));
   await writeFile(join(staticDir, 'index.html'), '<!doctype html><title>PriorSeal console</title>');
   await writeFile(join(staticDir, 'app.js'), `globalThis.example = '${'evidence-'.repeat(600)}';`);
   await writeFile(join(staticDir, 'photo.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
   let rateLimitChecks = 0;
   const server = createHttpServer({ staticDir, rateLimiter: { allow() { rateLimitChecks += 1; return true; } } }); t.after(() => server.close());
-  const root = await request(server, '/'); const route = await request(server, '/app/receipts'); const missingApi = await request(server, '/v1/missing');
+  const root = await request(server, '/'); const route = await request(server, '/verify'); const missingApi = await request(server, '/v1/missing');
   assert.equal(root.status, 200); assert.match(root.headers['content-type'], /^text\/html/); assert.match(root.text(), /PriorSeal console/);
   assert.equal(route.status, 200); assert.equal(route.text(), root.text());
   const compressed = await request(server, '/app.js', { headers: { 'accept-encoding': 'br, gzip' } });

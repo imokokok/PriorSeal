@@ -2,14 +2,11 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { PriorSealMark } from '../brand'
 import { openStoragePreferences } from '../lib/storage'
-import { loadConsole } from '../route-loaders'
 import archive800 from '../assets/images/priorseal-archive-800.jpg'
 import archive1200 from '../assets/images/priorseal-archive-1200.jpg'
 import archive1600 from '../assets/images/priorseal-archive-1600.jpg'
 import { audiences, boundaries, proofSequence, receiptLines, sectionLinks } from './content'
 import './landing.css'
-
-const preloadConsole = () => { void loadConsole() }
 
 function InstitutionMark({ inverse = false }: { inverse?: boolean }) {
   return (
@@ -97,7 +94,7 @@ export function LandingPage() {
           <Link to="/capabilities" onClick={() => setMenuOpen(false)}>Capabilities</Link>
         </nav>
         <button className="museum-nav__menu" type="button" aria-controls="homepage-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}>{menuOpen ? 'Close' : 'Menu'} <span aria-hidden="true">{menuOpen ? '×' : '+'}</span></button>
-        <Link onPointerEnter={preloadConsole} onFocus={preloadConsole} className="museum-nav__entry" to="/app">Open console <span>↗</span></Link>
+        <Link className="museum-nav__entry" to="/developers">Agent developer guide <span>↗</span></Link>
       </header>
 
       <main id="main-content">
@@ -227,7 +224,7 @@ export function LandingPage() {
             <p className="museum-kicker">DESIGN PARTNERS / AGENT SYSTEMS</p>
             <h2>Prove one controlled<br />Agent action.</h2>
             <p className="museum-closing__statement">Start with one high-value path. Insight makes the decision evidence explicit; PriorSeal proves whether supported execution matched the signed boundary. Each product remains independently usable; together they form Trusted Agent Execution.</p>
-            <div className="museum-actions"><Link onPointerEnter={preloadConsole} onFocus={preloadConsole} className="museum-button museum-button--light" to="/app">Open console <span>→</span></Link><Link className="museum-text-link" to="/integrations/mcp">Connect MCP <span>↗</span></Link><a className="museum-text-link" href="https://github.com/imokokok/PriorSeal/issues/new?template=pilot.yml" target="_blank" rel="noreferrer">Propose a pilot <span>↗</span></a><Link className="museum-text-link" to="/capabilities">Review capabilities <span>↗</span></Link></div>
+            <div className="museum-actions"><Link className="museum-button museum-button--light" to="/developers">Build with PriorSeal <span>→</span></Link><Link className="museum-text-link" to="/integrations/mcp">Connect MCP <span>↗</span></Link><a className="museum-text-link" href="https://github.com/imokokok/PriorSeal/issues/new?template=pilot.yml" target="_blank" rel="noreferrer">Propose a pilot <span>↗</span></a><Link className="museum-text-link" to="/capabilities">Review capabilities <span>↗</span></Link></div>
           </div>
           <footer><InstitutionMark inverse /><span>Pre-authorized execution proof for Agent-driven actions.</span><span><Link className="museum-footer-link" to="/solutions">Solutions</Link> · <Link className="museum-footer-link" to="/capabilities">Capabilities</Link> · <a className="museum-footer-link" href="https://github.com/imokokok/PriorSeal" target="_blank" rel="noreferrer">Source</a> · <Link className="museum-footer-link" to="/terms">Terms &amp; risk</Link> · <Link className="museum-footer-link" to="/support">Contact</Link> · <button className="museum-footer-link" onClick={openStoragePreferences}>Privacy &amp; storage</button> · © {new Date().getFullYear()}</span></footer>
         </section>

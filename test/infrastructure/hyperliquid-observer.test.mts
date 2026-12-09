@@ -17,7 +17,7 @@ test('Hyperliquid observer verifies terminal IOC status against fills and exact 
     const body = requests.length === 1 ? status : [fill];
     return new Response(JSON.stringify(body), { status: 200 });
   };
-  const observed = await observeHyperliquidSpotIoc({ txHash: cloid, order, nonce, user: account, workflow: 'fresh_evidence_check', fetcher, metrics: { count: (_name, tags) => metricTags.push(tags), timing: (_name, _duration, tags) => metricTags.push(tags) }, now: () => 1_700_000_002_000 });
+  const observed = await observeHyperliquidSpotIoc({ txHash: cloid, order, nonce, user: account, workflow: 'execution_observation', fetcher, metrics: { count: (_name, tags) => metricTags.push(tags), timing: (_name, _duration, tags) => metricTags.push(tags) }, now: () => 1_700_000_002_000 });
   assert.equal(observed.status, 'CONFIRMED');
   assert.equal(observed.chainRef, 'hyperliquid:mainnet');
   assert.equal(observed.txHash, cloid);
@@ -25,7 +25,7 @@ test('Hyperliquid observer verifies terminal IOC status against fills and exact 
   assert.equal(observed.hyperliquidInfoObservation?.fillsComplete, true);
   assert.deepEqual(requests[0], { type: 'orderStatus', user: account, oid: cloid });
   assert.deepEqual(requests[1], { type: 'userFillsByTime', user: account, startTime: 1_699_999_940_000, endTime: 1_700_000_001_000, aggregateByTime: false });
-  assert.ok(metricTags.every(tags => tags.workflow === 'fresh_evidence_check'));
+  assert.ok(metricTags.every(tags => tags.workflow === 'execution_observation'));
 });
 
 test('Hyperliquid observer paginates fills and aggregates only complete, provenance-matched pages', async () => {

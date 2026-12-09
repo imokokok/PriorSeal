@@ -514,7 +514,7 @@ export type DeploymentCapabilities = {
     profiles: EvidenceProfile[]
     verification: string
     boundaries: string[]
-    commerce: { x402: { enabled: true; product: 'verified_action'; resource: '/v1/verified-action'; operationParam: 'operation'; operations: { operation: 'evidence' | 'evidence-bundle' | 'fresh-check'; price: string }[] } | { enabled: false } }
+    commerce: { x402: { enabled: true; product: 'verified_action'; resource: '/v1/verified-action'; operationParam: 'operation'; operations: { operation: 'evidence' | 'evidence-bundle'; price: string }[] } | { enabled: false } }
   }
   archive: { enabled: boolean; retention: string; scope: string }
   payments?: {

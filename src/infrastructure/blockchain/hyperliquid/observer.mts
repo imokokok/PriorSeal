@@ -19,7 +19,7 @@ const ORDER_TIMESTAMP_SKEW_MS = 60_000;
 
 /** Observes one cloid-bound HyperCore IOC order. It never signs, submits,
  * or reads an API-wallet credential. */
-export async function observeHyperliquidSpotIoc({ txHash, order: authorizedOrder, nonce, user, profile: requestedProfile, chainRef: requestedChainRef, workflow = 'execution_observation', infoUrl, fetcher = fetch, now = () => Date.now(), signal, metrics }: { txHash: string; order: HyperliquidIocOrder; nonce: string; user: string; profile?: string; chainRef?: string; workflow?: 'execution_observation' | 'fresh_evidence_check'; infoUrl?: string; fetcher?: Fetcher; now?: () => number; signal?: AbortSignal; metrics?: HyperliquidMetrics | null }) {
+export async function observeHyperliquidSpotIoc({ txHash, order: authorizedOrder, nonce, user, profile: requestedProfile, chainRef: requestedChainRef, workflow = 'execution_observation', infoUrl, fetcher = fetch, now = () => Date.now(), signal, metrics }: { txHash: string; order: HyperliquidIocOrder; nonce: string; user: string; profile?: string; chainRef?: string; workflow?: 'execution_observation'; infoUrl?: string; fetcher?: Fetcher; now?: () => number; signal?: AbortSignal; metrics?: HyperliquidMetrics | null }) {
   const profile = requestedProfile ?? ('marketKind' in authorizedOrder && authorizedOrder.marketKind === 'outcome' ? HYPERLIQUID_OUTCOME_IOC_PROFILE : 'marketKind' in authorizedOrder && authorizedOrder.marketKind === 'perp' ? HYPERLIQUID_PERP_IOC_PROFILE : HYPERLIQUID_SPOT_IOC_PROFILE);
   const expectedChainRef = profile === HYPERLIQUID_OUTCOME_IOC_PROFILE
     ? requestedChainRef ?? HYPERLIQUID_TESTNET_CHAIN_REF
@@ -81,7 +81,7 @@ export async function observeHyperliquidSpotIoc({ txHash, order: authorizedOrder
   return observation;
 }
 
-async function collectFills({ infoUrl, user, orderId, order, windowStart, windowEnd, fetcher, signal, metrics, workflow }: { infoUrl: string; user: string; orderId: string; order: HyperliquidIocOrder; windowStart: number; windowEnd: number; fetcher: Fetcher; signal?: AbortSignal; metrics?: HyperliquidMetrics | null; workflow: 'execution_observation' | 'fresh_evidence_check' }): Promise<FillCollection> {
+async function collectFills({ infoUrl, user, orderId, order, windowStart, windowEnd, fetcher, signal, metrics, workflow }: { infoUrl: string; user: string; orderId: string; order: HyperliquidIocOrder; windowStart: number; windowEnd: number; fetcher: Fetcher; signal?: AbortSignal; metrics?: HyperliquidMetrics | null; workflow: 'execution_observation' }): Promise<FillCollection> {
   let cursor = windowStart, responseCount = 0;
   const requestHashes: string[] = [], responseHashes: string[] = [];
   const fills = new Map<string, HyperliquidFill>();
@@ -126,7 +126,7 @@ function matchesAuthorizedOrder(rawOrder: Record<string, unknown>, order: Hyperl
     && orderTimestamp >= nonceMillis - ORDER_TIMESTAMP_SKEW_MS && orderTimestamp <= order.expiresAfter;
 }
 
-async function postInfo<T>(infoUrl: string, body: unknown, operation: string, fetcher: Fetcher, signal?: AbortSignal, metrics?: HyperliquidMetrics | null, workflow: 'execution_observation' | 'fresh_evidence_check' = 'execution_observation'): Promise<InfoResponse<T>> {
+async function postInfo<T>(infoUrl: string, body: unknown, operation: string, fetcher: Fetcher, signal?: AbortSignal, metrics?: HyperliquidMetrics | null, workflow: 'execution_observation' = 'execution_observation'): Promise<InfoResponse<T>> {
   const started = Date.now();
   try {
     const response = await fetcher(infoUrl, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(body), signal });

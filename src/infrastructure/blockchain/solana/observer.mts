@@ -17,7 +17,7 @@ type RpcMessage = {
 };
 
 export async function observeSolana({ chainId, txHash, rpcUrls, workflow = 'execution_observation', confirmations = 0, finalityRequirement, expectedTransaction, signal, fetcher = fetch, metrics = null }:
-  { chainId: number; txHash: string; rpcUrls: string[]; workflow?: 'execution_observation' | 'fresh_evidence_check'; confirmations?: number; finalityRequirement: 'CONFIRMATIONS' | 'RPC_FINALIZED'; expectedTransaction: SolanaTransactionMessage; signal?: AbortSignal; fetcher?: typeof fetch; metrics?: RpcMetrics | null }) {
+  { chainId: number; txHash: string; rpcUrls: string[]; workflow?: 'execution_observation'; confirmations?: number; finalityRequirement: 'CONFIRMATIONS' | 'RPC_FINALIZED'; expectedTransaction: SolanaTransactionMessage; signal?: AbortSignal; fetcher?: typeof fetch; metrics?: RpcMetrics | null }) {
   if (chainId !== 0 || expectedTransaction.network !== 'mainnet-beta' || expectedTransaction.feePayer === '') throw new PriorSealError('INVALID_SOLANA_OBSERVATION', 'Solana observer requires a mainnet-beta transaction intent');
   if (finalityRequirement === 'RPC_FINALIZED') return pending(chainId, txHash, 'RPC_FINALIZED is not enabled for this Solana profile');
   if (!Array.isArray(rpcUrls) || rpcUrls.length === 0) throw new PriorSealError('RPC_UNAVAILABLE', 'No Solana RPC endpoint is configured');

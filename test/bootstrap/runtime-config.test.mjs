@@ -236,7 +236,7 @@ test("production and staging Wrangler x402 route variables are valid single-reso
   const config = readFileSync(new URL("../../wrangler.jsonc", import.meta.url), "utf8");
   const routeLiterals = [...config.matchAll(/"PRIORSEAL_X402_ROUTES_JSON"\s*:\s*("(?:\\.|[^"\\])*")/g)];
   assert.equal(routeLiterals.length, 2);
-  const operations = ["evidence", "evidence-bundle", "fresh-check", "readiness", "standard-action"];
+  const operations = ["evidence", "evidence-bundle", "readiness", "standard-action"];
   for (const [, literal] of routeLiterals) {
     const routes = JSON.parse(JSON.parse(literal));
     assert.equal(routes.length, 1);

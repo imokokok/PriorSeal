@@ -6,13 +6,13 @@
 
 PriorSeal's primary product is **Verified Action**. It answers a narrow question: was this exact action authorized before execution, and did the observed result comply with the authorization's supported fields? The receipt preserves the signed permission, configured pre-execution evidence, execution state, and match result for the user or an independent reviewer to verify.
 
-Its product path is **Agent proposal → exact bounded intent → principal authorization → configured pre-execution proof → integrator-owned execution → observation and supported match → signed receipt → independent review**. The person controlling the wallet is the primary beneficiary and evidence consumer. A wallet or Agent application can be the integrating customer or buyer. PriorSeal does not take custody of funds or transaction-signing power.
+Its product path is **Agent proposal → exact bounded intent → principal authorization → configured pre-execution proof → integrator-owned execution → observation and supported match → signed receipt → independent review**. The Agent application or runtime is the primary integrating customer. The wallet-controlling principal authorizes the action and receives its evidence. PriorSeal does not take custody of funds or transaction-signing power.
 
 中文：**PriorSeal 将用户对 Agent 提议行动的明确、有界授权，与其后观察到的执行结果关联起来，并交付可供独立复核的便携凭证。**
 
 ## Agent-native commercial framing
 
-PriorSeal delivers **Verified Action**, the per-use authorization-and-execution proof for Agents and the people they serve. An Agent can prepare a bounded action, call PriorSeal to obtain authorization and observation evidence, and retrieve a portable receipt for its user, operator or reviewer. The principal—not PriorSeal and not the Agent's service-payment wallet—retains control of the onchain action through an explicit signed authorization.
+PriorSeal delivers **Verified Action**, the per-use authorization-and-execution proof for Agent applications and the people they serve. An Agent runtime can prepare a bounded action, call PriorSeal to obtain authorization and observation evidence, and retrieve a portable receipt for the principal, operator or reviewer. The principal—not PriorSeal and not the Agent's service-payment wallet—retains control of the onchain action through an explicit signed authorization.
 
 This deliberately separates three roles that can be held by different
 accounts:
@@ -27,12 +27,10 @@ accounts:
 Public x402 discovery exposes one Bazaar product and resource: **PriorSeal
 Verified Action** at `/v1/verified-action`. The `operation` input selects one
 service, and the server returns that operation's quote. Supported operations
-are `readiness`, `evidence`, `evidence-bundle`, `fresh-check`, and
-`standard-action`. Current production quotes are `$0.02` for each read-only
+are `readiness`, `evidence`, `evidence-bundle`, and `standard-action`. Current production quotes are `$0.02` for each read-only
 operation and `$0.12` for Standard Action, which grants 12 Agent Credits to an
 existing authenticated account. Agent Credits meter stateful authorization and
-observation work. Evidence and Fresh Evidence Check are operation choices
-within the same Verified Action resource, not separate x402 products. Every
+observation work. Evidence operations are choices within the same Verified Action resource, not separate x402 products. Every
 payment buys the selected PriorSeal service; the principal's signed
 authorization controls the subject-chain action.
 
@@ -56,13 +54,13 @@ authorization controls the subject-chain action.
 | Seal | Bounded principal authorization | Required input to a Verified Action |
 | Witness | Proof that approval preceded execution | Assurance selection for the agreed path |
 | Match | Observed execution against approved boundaries | Primary value customers evaluate |
-| Review | Portable verification and user-controlled evidence handling | Included delivery; local evidence is the default |
+| Review | Portable verification for the Agent, principal, and reviewer | Included delivery; integrations choose where their own records are retained |
 
-The product hierarchy is **Verified Action → Seal, Witness, Match, and Review stages → reviewed chain, venue, and action profiles**. Profiles describe supported configurations. REST, SDK, MCP, and wallet integrations are entry paths into the same workflow; x402 and Credits are service-billing methods. Evidence and Fresh Evidence Check are read-only Verified Action operations that support evidence review and reuse; they do not create additional products or x402 listings. An execution observation without its linked authorization remains an execution fact; it does not establish authorization compliance. The standard Verified Action profile is the default commercial promise; advanced profiles require explicit deployment and customer scope.
+The product hierarchy is **Verified Action → Seal, Witness, Match, and Review stages → reviewed chain, venue, and action profiles**. Profiles describe supported configurations. REST, SDK, MCP, and wallet integrations are entry paths into the same workflow; x402 and Credits are service-billing methods. Evidence retrieval supports review and reuse within Verified Action. An execution observation without its linked authorization remains an execution fact; it does not establish authorization compliance. The standard Verified Action profile is the default commercial promise; advanced profiles require explicit deployment and customer scope.
 
 ## Current product focus
 
-PriorSeal is optimizing for **one person, one wallet, one Agent-proposed consequential action, and one portable proof trail**. The wallet owner is the primary beneficiary and evidence consumer; the Agent or wallet application is the integration path and may be the commercial buyer. Product priorities are understandable proposal review, explicit confirmation, one-time execution recovery, and evidence the person or an independent reviewer can verify. A wallet, Agent application, or treasury operator may adopt the bounded workflow for a defined action path. The current roadmap stays focused on that path and does not expand into generic organization workflow software, SSO, RBAC, hosted team archives, approval chains, or enterprise retention without a new product decision.
+PriorSeal is optimizing for **an Agent runtime or Agent application integrating one consequential onchain action and its portable proof trail**. Agent developers and operators are the primary customers and integration users. The wallet owner remains the principal who explicitly authorizes the bounded action and can inspect the receipt. Product priorities are a clear Agent API, reliable execution observation, one-time recovery, and evidence an independent reviewer can verify. A treasury operator can adopt the same bounded workflow for a defined Agent action path. The current roadmap stays focused on that path and does not expand into generic organization workflow software, SSO, RBAC, hosted team archives, approval chains, or enterprise retention without a new product decision.
 
 ## Three independently selectable offers
 
