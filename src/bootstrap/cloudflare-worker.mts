@@ -3,8 +3,7 @@ import { createPriorSealRuntime, createPriorSealBackgroundRuntime } from './crea
 import { loadRuntimeConfig } from './runtime-config.mjs';
 import { retryDelaySeconds } from './cloudflare-retry.mjs';
 import { processObservationQueue } from './cloudflare-observations.mjs';
-import { cloudflareRuntimeEnvironment, createCloudflareRateLimiter, evidenceBucketBinding } from './cloudflare-bindings.mjs';
-import { reconcileEvidenceArchiveOutbox } from '../infrastructure/persistence/evidence-r2.mjs';
+import { cloudflareRuntimeEnvironment, createCloudflareRateLimiter } from './cloudflare-bindings.mjs';
 import { errorMessage } from '../shared/error-code.mjs';
 import { createSchemaCapabilityGuard } from './cloudflare-schema.mjs';
 import { corsHeaders } from '../interfaces/http/cors-headers.mjs';
@@ -27,7 +26,7 @@ const SECURITY_HEADERS = Object.freeze({
   'x-permitted-cross-domain-policies': 'none',
 });
 
-const TELEGRAM_MINI_APP_PATHS = new Set(['/app/lending', '/app/lending/']);
+const TELEGRAM_MINI_APP_PATHS = new Set(['/telegram/scenarios']);
 const TELEGRAM_MINI_APP_SECURITY_HEADERS = Object.freeze({
   'content-security-policy': "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; base-uri 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org; form-action 'self'",
 });
@@ -69,7 +68,6 @@ function httpsRedirect(request: Request) {
 async function withRuntime<T, R extends { server?: Runtime['server'] }>(environment: Env, context: ExecutionContext, createRuntime: (options: Parameters<typeof createPriorSealRuntime>[0]) => Promise<R>, operation: (runtime: R) => Promise<T>): Promise<T> {
   const runtimeEnvironment = cloudflareRuntimeEnvironment(environment);
   const config = loadRuntimeConfig(runtimeEnvironment);
-  const evidenceBucket = evidenceBucketBinding(environment);
   let runtime: R | undefined;
   try {
     await assertSchemaCapability(environment.DB);
@@ -77,7 +75,6 @@ async function withRuntime<T, R extends { server?: Runtime['server'] }>(environm
       config,
       environment: runtimeEnvironment,
       d1: environment.DB,
-      evidenceBucket,
       assertSchema: false,
       rateLimiter: createCloudflareRateLimiter(environment.HTTP_RATE_LIMITER),
       logger: {
@@ -257,14 +254,6 @@ export default {
   async scheduled(_controller: ScheduledController, environment: Env, context: ExecutionContext) {
     context.waitUntil(withRuntime(environment, context, createPriorSealBackgroundRuntime, async (runtime) => {
       const now = Date.now();
-      const bucket = evidenceBucketBinding(environment);
-      if (bucket) {
-        try {
-          await reconcileEvidenceArchiveOutbox({ database: environment.DB, bucket, now });
-        } catch (error) {
-          console.error(JSON.stringify({ level: 'error', event: 'evidence.reconcile_failed', message: errorMessage(error) }));
-        }
-      }
       try {
         await pruneExpiredIdempotencyRecords(environment.DB, now);
       } catch (error) {

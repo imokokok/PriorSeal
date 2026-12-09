@@ -184,21 +184,16 @@ if (runPendingFlow) {
     job = (await request(`/v1/observation-jobs/${encodeURIComponent(resumedPendingJobId)}`)).body;
   } else {
     const pendingSuffix = `${Date.now()}-${suffix}`;
-    const intent = {
-      intentId: `smoke-pending-${pendingSuffix}`,
-      chainId: 8453,
-      action: 'TRANSFER',
-      asset: 'eip155:8453/native',
-      amount: '1',
-      sender: `0x${'2'.repeat(40)}`,
-      recipient: `0x${'3'.repeat(40)}`,
-      validUntil: now + 3600,
-      nonce: '1',
-      constraints: { minConfirmations: 12 },
-    };
-    await post('/v1/intents', intent, `smoke-pending-intent-${pendingSuffix}`);
+    const pendingIntent = { ...draft.intent, intentId: `smoke-pending-${pendingSuffix}`, validUntil: now + 600 };
+    const pendingDraft = { ...draft, intent: pendingIntent, expiresAt: now + 600, authorizationNonce: `0x${randomHex()}` };
+    const pendingPrepared = (await post('/v1/authorizations/prepare', pendingDraft)).body;
+    const pendingTypedData = record(pendingPrepared.typedData, 'Prepared pending-flow EIP-712 typed data');
+    const pendingSignature = await account.signTypedData(pendingTypedData as Parameters<typeof account.signTypedData>[0]);
+    const pendingAuthorization = record(pendingPrepared.authorization, 'Prepared pending-flow authorization');
+    const pendingAccepted = (await post('/v1/authorizations', { ...pendingAuthorization, signature: pendingSignature }, `smoke-pending-auth-${pendingSuffix}`)).body;
+    const pendingAuthorizationId = string(record(pendingAccepted.authorization, 'Accepted pending-flow authorization').authorizationId, 'Pending-flow authorization id');
     const observed = (await post('/v1/executions/observe', {
-      intentId: intent.intentId,
+      authorizationId: pendingAuthorizationId,
       chainId: 8453,
       txHash: `0x${'f'.repeat(64)}`,
       confirmations: 12,

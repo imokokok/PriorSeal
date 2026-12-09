@@ -514,9 +514,8 @@ export type DeploymentCapabilities = {
     profiles: EvidenceProfile[]
     verification: string
     boundaries: string[]
-    commerce: { x402: { enabled: true; product: 'verified_action'; resource: '/v1/verified-action'; operationParam: 'operation'; operations: { operation: 'evidence' | 'evidence-bundle' | 'fresh-check'; price: string }[] } | { enabled: false } }
+    commerce: { x402: { enabled: true; product: 'verified_action'; resource: '/v1/verified-action'; operationParam: 'operation'; operations: { operation: 'evidence' | 'evidence-bundle'; price: string }[] } | { enabled: false } }
   }
-  archive: { enabled: boolean; retention: string; scope: string }
   payments?: {
     x402: { configured: boolean; networks: { family: string; network: string; chainId: number; name: string; asset: string; assetName: string }[]; routes: { method: string; path: string; description: string; price: string; operationParam?: string; discoveryOperation?: string; pricesByOperation?: Record<string, string> }[] }
     agentCredits: { configured: boolean; creditUnitUsd: string | null; credentialHeader: 'x-priorseal-agent-key' | null; accountStatusPath: '/v1/agent-accounts/self' | null; usagePath: '/v1/agent-accounts/self/usage' | null; routes: { routeId: string; method: 'GET' | 'POST'; path: string; credits: string; priceUsd: string }[] }

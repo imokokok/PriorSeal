@@ -416,7 +416,7 @@ export function summarizeWalletGuardedAction(
 			title: "Receipt verified",
 			detail: "The observed receipt passed the recorded verification step.",
 			nextStep:
-				"Archive or provide the receipt to the intended evidence consumer.",
+				"Store the receipt locally or provide it to the intended evidence consumer.",
 			terminal: true,
 			maySubmit: false,
 			mayObserve: false,

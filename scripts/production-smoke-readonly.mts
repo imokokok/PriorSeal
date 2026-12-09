@@ -1,4 +1,4 @@
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pathToFileURL } from 'node:url';
@@ -6,7 +6,7 @@ import { hashJson } from '../src/domain/hashing.mjs';
 
 type GetOptions = { token?: string; statuses?: number[]; text?: boolean };
 type SmokeOptions = { env?: NodeJS.ProcessEnv; fetcher?: typeof fetch; log?: (message: string) => void };
-type ArchiveCredential = { token: string; projectId: string; environment: string; role: string };
+
 type JsonObject = Record<string, unknown>;
 
 class InfrastructureFailure extends Error {}
@@ -29,15 +29,7 @@ function string(value: unknown, label: string): string {
   assert(typeof value === 'string', `${label} must be a string`);
   return value;
 }
-function credential(value: unknown): ArchiveCredential {
-  const item = record(value, 'Archive smoke credential');
-  const token = string(item.token, 'Archive smoke token');
-  const projectId = string(item.projectId, 'Archive smoke projectId');
-  const environment = string(item.environment, 'Archive smoke environment');
-  const role = string(item.role, 'Archive smoke role');
-  assert(/^[A-Za-z0-9._~-]{32,256}$/.test(token) && ['writer', 'reviewer'].includes(role), 'An archive smoke credential has an invalid token or expected scope');
-  return { token, projectId, environment, role };
-}
+
 const exactCallProfile = 'priorseal.execution-profile.exact-call.v1';
 
 /** Selects the built console entry: the first script with type="module" and a src attribute. */
@@ -61,7 +53,6 @@ export async function runReadOnlySmoke({ env = process.env, fetcher = fetch, log
   const expectedIssuer = env.PRIORSEAL_EXPECTED_ISSUER ?? 'priorseal.xyz';
   const requiredChains = (env.PRIORSEAL_EXPECTED_CHAINS ?? '1,8453,42161').split(',').filter(Boolean).map(Number);
   assert(requiredChains.length && requiredChains.every((chain) => Number.isSafeInteger(chain) && chain > 0), 'PRIORSEAL_EXPECTED_CHAINS must contain positive chain IDs');
-  const requireArchive = env.PRIORSEAL_REQUIRE_ARCHIVE === '1';
   const expectedProofMode = env.PRIORSEAL_EXPECTED_PROOF_MODE ?? 'rfc3161';
   let getCount = 0;
 
@@ -122,64 +113,23 @@ export async function runReadOnlySmoke({ env = process.env, fetcher = fetch, log
   const htmlPath = env.PRIORSEAL_EXPECTED_HTML_FILE ?? fileURLToPath(new URL('../web/dist/index.html', import.meta.url));
   const localHtml = await readFile(htmlPath, 'utf8');
   const entry = selectConsoleEntry(localHtml);
-  if (!entry || !/^\/assets\/[A-Za-z0-9._-]+\.js$/.test(entry)) throw new Error('Build the current console before checking its deployed asset identity');
-  const pagePaths = ['/', '/integrations/mcp', '/app', '/app/intents/exact-call', '/app/verify', '/app/archive', '/app/quickstart'];
+  if (!entry || !/^\/assets\/[A-Za-z0-9._-]+\.js$/.test(entry)) throw new Error('Build the public site before checking its deployed asset identity');
+  const pagePaths = ['/', '/integrations/mcp', '/verify', '/api', '/sdk', '/developers', '/keys'];
   for (const path of pagePaths) {
     const page = await get(path, { text: true });
     assert(typeof page.body === 'string' && /text\/html/i.test(page.response.headers.get('content-type') ?? '') && /PriorSeal/i.test(page.body) && page.body.includes(entry), `Static page ${path} does not reference the current build`);
   }
   const javascript = await get(entry, { text: true });
   assert(typeof javascript.body === 'string' && /(?:javascript|ecmascript)/i.test(javascript.response.headers.get('content-type') ?? '') && !/^\s*<!doctype/i.test(javascript.body), 'The current JavaScript asset is not being served correctly');
-  const routeAssets = (await readdir(join(dirname(htmlPath), 'assets'))).filter((name) => /^(?:App|McpPage|ExactCallPage|ArchivePage|VerifyPage|OnboardingPage)-[^/]+\.js$/.test(name));
-  assert(['App-', 'McpPage-', 'ExactCallPage-', 'ArchivePage-', 'VerifyPage-', 'OnboardingPage-'].every((prefix) => routeAssets.some((name) => name.startsWith(prefix))), 'The local release build is missing a required public or console route chunk');
+  const routeAssets = (await readdir(join(dirname(htmlPath), 'assets'))).filter((name) => /^(?:McpPage|VerifyPage|ApiReferencePage|SdkPage|DeveloperHubPage|KeysPage)-[^/]+\.js$/.test(name));
+  assert(['McpPage-', 'VerifyPage-', 'ApiReferencePage-', 'SdkPage-', 'DeveloperHubPage-', 'KeysPage-'].every((prefix) => routeAssets.some((name) => name.startsWith(prefix))), 'The local release build is missing a required public Agent route chunk');
   for (const name of routeAssets) {
     const asset = await get(`/assets/${name}`, { text: true });
     assert(typeof asset.body === 'string' && /(?:javascript|ecmascript)/i.test(asset.response.headers.get('content-type') ?? '') && asset.body === await readFile(join(dirname(htmlPath), 'assets', name), 'utf8'), `Deployed route asset ${name} does not match the current release build`);
   }
-  const archive = optionalRecord(capabilities.archive);
-  const unauthenticated = await get('/v1/archive?limit=1', { statuses: archive?.enabled === true ? [401] : [404] });
-  assert(/no-store/i.test(unauthenticated.response.headers.get('cache-control') ?? ''), 'Archive authentication responses must not be cached');
-  assert(!requireArchive || archive?.enabled === true, 'The private project archive has not been enabled');
 
-  const archiveChecks = [];
-  const scopedSamples = [];
-  if (env.PRIORSEAL_ARCHIVE_SMOKE_CREDENTIALS_FILE) {
-    const info = await stat(env.PRIORSEAL_ARCHIVE_SMOKE_CREDENTIALS_FILE);
-    assert(info.isFile() && !(info.mode & 0o077) && info.size <= 64 * 1024, 'Archive smoke credentials must be a private file of at most 64 KiB (mode 0600)');
-    const secret = record(JSON.parse(await readFile(env.PRIORSEAL_ARCHIVE_SMOKE_CREDENTIALS_FILE, 'utf8')) as unknown, 'Archive smoke credentials');
-    assert(Array.isArray(secret.credentials) && secret.credentials.length > 0 && secret.credentials.length <= 8, 'Archive smoke credentials must contain one to eight scoped credentials');
-    const credentials = secret.credentials.map(credential);
-    for (const credential of credentials) {
-      const listed = await get('/v1/archive?limit=1', { token: credential.token });
-      const exported = await get('/v1/archive/export?limit=1', { token: credential.token });
-      for (const checked of [listed, exported]) {
-        const page = record(checked.body, 'Archive page');
-        assert(page.schema === 'priorseal.archive-page.v1' && page.projectId === credential.projectId && page.environment === credential.environment && page.role === credential.role, 'Archive read did not match the credential scope');
-        assert(page.scope === 'uploaded_evidence' && page.retention === 'until_operator_deletion', 'Production archive must report durable uploaded-evidence scope');
-        assert(Array.isArray(page.items) && Number.isSafeInteger(page.snapshot), 'Archive page or stable snapshot is missing');
-        assert(/private/i.test(checked.response.headers.get('cache-control') ?? '') && /no-store/i.test(checked.response.headers.get('cache-control') ?? ''), 'Authenticated archive reads must be private and non-cacheable');
-      }
-      const exportPage = record(exported.body, 'Archive export');
-      assert(Array.isArray(exportPage.items), 'Archive export items are missing');
-      const sample = exportPage.items[0] === undefined ? null : record(exportPage.items[0], 'Archive artifact');
-      if (sample) {
-        assert(sample.artifact && sample.verification === 'NOT_VERIFIED_BY_ARCHIVE' && sample.artifactHash === hashJson(sample.artifact), 'Archive export artifact hash or verification boundary is inconsistent');
-        const id = string(sample.id, 'Archive artifact id');
-        const retrieved = record((await get(`/v1/archive/${encodeURIComponent(id)}`, { token: credential.token })).body, 'Archive artifact retrieval');
-        assert(retrieved.artifactHash === sample.artifactHash && hashJson(retrieved.artifact) === sample.artifactHash, 'Archive artifact retrieval does not match its exported hash');
-        scopedSamples.push({ credential, id });
-      }
-      archiveChecks.push({ projectId: credential.projectId, environment: credential.environment, role: credential.role, list: 'PASSED', export: 'PASSED', existingArtifactHash: sample ? 'PASSED' : 'NO_EXISTING_ARTIFACT', writePermissions: 'NOT_TESTED_READ_ONLY' });
-    }
-    for (const sample of scopedSamples) {
-      const other = credentials.find((credential) => credential.projectId !== sample.credential.projectId || credential.environment !== sample.credential.environment);
-      if (!other) continue;
-      await get(`/v1/archive/${encodeURIComponent(sample.id)}`, { token: other.token, statuses: [404] });
-      archiveChecks.push({ crossProjectExistingArtifactRead: 'DENIED' });
-    }
-  } else assert(!requireArchive, 'Archive is required but no private smoke credentials file was provided');
-
-  const result = { ok: true, mode: 'READ_ONLY_GET', baseUrl: baseUrl.origin, version: version.version, audience: capabilities.audience, policyHash: capabilities.policyHash, exactCall: true, configuredChains: requiredChains, proofMode: capabilities.proofMode, capabilityScope: 'CONFIGURATION_AND_STORAGE_ONLY_NOT_LIVE_RPC_OR_TSA_PROOF', staticPages: pagePaths, currentEntryAsset: entry, verifiedRouteAssets: routeAssets, archiveEnabled: archive?.enabled === true, archiveChecks, getRequests: getCount, writesPerformed: 0, walletOrTransactionSignatures: 0 };
+  const archiveRoute = await get('/v1/archive?limit=1', { statuses: [404] });
+  const result = { ok: true, mode: 'READ_ONLY_GET', baseUrl: baseUrl.origin, version: version.version, audience: capabilities.audience, policyHash: capabilities.policyHash, exactCall: true, configuredChains: requiredChains, proofMode: capabilities.proofMode, capabilityScope: 'CONFIGURATION_AND_STORAGE_ONLY_NOT_LIVE_RPC_OR_TSA_PROOF', staticPages: pagePaths, currentEntryAsset: entry, verifiedRouteAssets: routeAssets, retiredArchiveStatus: archiveRoute.response.status, getRequests: getCount, writesPerformed: 0, walletOrTransactionSignatures: 0 };
   log(JSON.stringify(result, null, 2));
   return result;
 }

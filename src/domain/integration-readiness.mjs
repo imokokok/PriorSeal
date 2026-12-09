@@ -72,8 +72,7 @@ function activation({ subjectAddress, keyRegistryUrl }) {
     goal: smoke ? "Replace the smoke-test address with the public EOA or contract that your Agent will actually integrate before selecting an execution workflow." : "Use this real-target report as the discovery step before a bounded principal authorization, separate execution, and independent evidence verification.",
     nextActions: smoke ? [{ rel: "inspect_real_target", method: "GET", href: `${origin}${VERIFIED_ACTION_READINESS_PATH}&chainId={chainId}&subjectAddress={publicEvmAddress}` }] : [
       { rel: "read_agent_integration", method: "GET", href: `${origin}/.well-known/priorseal-agent.json` },
-      { rel: "open_first_verified_action", method: "GET", href: `${origin}/app/onboarding?start=verified-action` },
-      { rel: "open_agent_credit_onboarding", method: "GET", href: `${origin}/app/onboarding?start=agent-credits` },
+      { rel: "read_agent_integration_guide", method: "GET", href: `${origin}/developers` },
       { rel: "read_live_credit_options", method: "GET", href: `${origin}/v1/capabilities` }
     ],
     boundaries: [

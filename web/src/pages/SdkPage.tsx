@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AppShell, CopyButton, Notice, PageHeader, Status } from '../components'
+import { PublicToolShell, CopyButton, Notice, PageHeader, Status } from '../components'
 import { api } from '../lib/api'
-import '../console-sdk.css'
+import '../sdk.css'
 
 const install = `npm install priorseal-sdk@${__PRIORSEAL_SDK_VERSION__}`
 
@@ -86,8 +86,8 @@ export function SdkPage() {
     return () => { active = false }
   }, [])
 
-  return <AppShell>
-    <PageHeader eyebrow="BUILD / TYPESCRIPT SDK" title="Add evidence to the path you own." actions={<><Link className="button secondary" to="/app/develop">Developer hub</Link><CopyButton value={install} label="Copy install command" /></>}>One typed client prepares bounded authorization, collects a wallet signature, records configured ordering evidence, matches EVM execution and retrieves portable proof. It never evaluates risk, submits a transaction or receives a transaction-signing key.</PageHeader>
+  return <PublicToolShell>
+    <PageHeader eyebrow="BUILD / TYPESCRIPT SDK" title="Add evidence to the path you own." actions={<><Link className="button secondary" to="/developers">Developer guide</Link><CopyButton value={install} label="Copy install command" /></>}>One typed client prepares bounded authorization, collects a wallet signature, records configured ordering evidence, matches EVM execution and retrieves portable proof. It never evaluates risk, submits a transaction or receives a transaction-signing key.</PageHeader>
 
     <div className="sdk-path" aria-label="Controlled action integration path"><div><span>01 / INPUT</span><strong>Verify decision evidence</strong></div><div><span>02 / AUTHORITY</span><strong>Prepare bounded approval</strong></div><div><span>03 / EXECUTION</span><strong>Observe your submission</strong></div><div><span>04 / REVIEW</span><strong>Check evidence locally</strong></div></div>
 
@@ -126,7 +126,7 @@ export function SdkPage() {
     </section>
 
     <section className="sdk-methods panel">
-      <div className="panel-head"><div><span className="sdk-section-index">METHOD DIRECTORY / 11</span><h2>Typed surface</h2><p>Explicit methods mirror the stable `/v1` API without exposing transport details.</p></div><Link className="text-link" to="/app/api">Compare raw API →</Link></div>
+      <div className="panel-head"><div><span className="sdk-section-index">METHOD DIRECTORY / 11</span><h2>Typed surface</h2><p>Explicit methods mirror the stable `/v1` API without exposing transport details.</p></div><Link className="text-link" to="/api">Compare raw API →</Link></div>
       <div className="sdk-method-grid">
         {[
           ['prepareAuthorization', 'Build authorization v2 typed data'],
@@ -145,10 +145,10 @@ export function SdkPage() {
     </section>
 
     <section className="sdk-verify panel">
-      <div><p className="eyebrow">VERIFICATION</p><h2>Keep independent verification explicit.</h2><p>The SDK verifier recomputes hashes, policy, binding, timestamps and signatures locally. Pin the issuer key through a separate trusted channel; the issuer API registry is discovery metadata only.</p><div className="sdk-links"><Link className="button primary" to="/app/verify">Open local verifier</Link><Link className="button secondary" to="/app/quickstart">Run quickstart</Link></div></div>
+      <div><p className="eyebrow">VERIFICATION</p><h2>Keep independent verification explicit.</h2><p>The SDK verifier recomputes hashes, policy, binding, timestamps and signatures locally. Pin the issuer key through a separate trusted channel; the issuer API registry is discovery metadata only.</p><div className="sdk-links"><Link className="button primary" to="/verify">Open receipt verifier</Link><Link className="button secondary" to="/developers">Read the Agent integration guide</Link></div></div>
       <div><div className="sdk-code-head"><span>verification.ts</span><CopyButton value={verificationExample} /></div><pre>{verificationExample}</pre></div>
     </section>
 
     <Notice tone="info" title="Boundary preserved">The SDK reduces integration work. PriorSeal still observes and verifies evidence only; transaction construction, signing and submission remain with your Agent or wallet infrastructure.</Notice>
-  </AppShell>
+  </PublicToolShell>
 }

@@ -1,6 +1,6 @@
 import { CodeValue, Notice, Status } from './components'
 import type { Receipt } from './types'
-import './console-relationship.css'
+import './evidence-relationship.css'
 
 type VerificationSummary = { valid: boolean; code: string }
 type RelationshipValue = boolean | null

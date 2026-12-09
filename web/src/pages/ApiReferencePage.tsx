@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
-import { AppShell, Notice, PageHeader } from '../components'
-import '../console-api.css'
+import { PublicToolShell, Notice, PageHeader } from '../components'
+import '../api-reference.css'
 
 export function ApiReferencePage() {
  const endpoints = [
@@ -8,15 +8,15 @@ export function ApiReferencePage() {
   { stage: 'AUTHORITY', method: 'POST', path: '/v1/authorizations', title: 'Accept signed authority', fields: 'The prepared authorization plus its EIP-712 or ERC-1271 signature.', example: '{ \"authorizationId\": \"auth_…\", \"signature\": \"0x…\" }' },
   { stage: 'EXECUTION', method: 'POST', path: '/v1/executions/observe', title: 'Observe authorized execution', fields: 'authorizationId, chainId, txHash, confirmations.', example: '{ \"authorizationId\": \"auth_…\", \"chainId\": 8453, \"txHash\": \"0x…\", \"confirmations\": 12 }' },
   { stage: 'EVIDENCE', method: 'GET', path: '/v1/receipts/:receiptId', title: 'Get receipt', fields: 'Path parameter: receiptId.', example: 'GET /v1/receipts/psr_…' },
-  { stage: 'VERIFIED ACTION', method: 'GET', path: '/v1/verified-action?operation={operation}', title: 'Choose and buy a Verified Action operation', fields: 'One x402/Bazaar resource with an operation-specific quote for readiness, evidence, evidence-bundle, fresh-check, or Standard Action service Credits. Payment buys the selected service response; the principal’s signed authorization controls the subject-chain action.', example: 'GET /v1/verified-action?operation=evidence-bundle&receiptId=psr_…' },
+  { stage: 'VERIFIED ACTION', method: 'GET', path: '/v1/verified-action?operation={operation}', title: 'Discover a Verified Action operation', fields: 'One x402/Bazaar resource with operation-specific quotes for readiness, evidence, evidence-bundle, or Standard Action service Credits. Payment buys the selected service response; the principal’s signed authorization controls the subject-chain action.', example: 'GET /v1/verified-action?operation=evidence-bundle&receiptId=psr_…' },
   { stage: 'EVIDENCE', method: 'GET', path: '/v1/authorizations/:authorizationId/transparency', title: 'Get transparency proof', fields: 'Signed hash-chain checkpoint and a verified external anchor when one covers this authorization.', example: 'GET /v1/authorizations/auth_…/transparency' },
   { stage: 'EVIDENCE', method: 'POST', path: '/v1/receipts/verify', title: 'Convenience verification', fields: 'receipt: complete signed receipt object.', example: '{ \"receipt\": { \"receiptId\": \"psr_…\", \"signature\": \"…\" } }' },
   { stage: 'TRUST', method: 'GET', path: '/.well-known/priorseal-keys.json', title: 'Published key registry', fields: 'No request body.', example: 'GET /.well-known/priorseal-keys.json' },
  ];
- return <AppShell>
-  <PageHeader eyebrow="BUILD / API SURFACE" title="Use the API at a clear boundary." actions={<><Link className="button secondary" to="/app/develop">Developer hub</Link><a className="button secondary" href="/openapi/v1.json" target="_blank" rel="noreferrer">OpenAPI index ↗</a></>}>The API records a bounded authorization and its observed execution. Evaluate any Insight assessment and enforce the required submission gate in your own system before invoking the action path below.</PageHeader>
+ return <PublicToolShell>
+  <PageHeader eyebrow="BUILD / API SURFACE" title="Use the API at a clear boundary." actions={<><Link className="button secondary" to="/developers">Developer guide</Link><a className="button secondary" href="/openapi/v1.json" target="_blank" rel="noreferrer">OpenAPI index ↗</a></>}>The API records a bounded authorization and its observed execution. Evaluate any Insight assessment and enforce the required submission gate in your own system before invoking the action path below.</PageHeader>
   <div className="reference-path" aria-label="Controlled action API workflow"><div><span>01 / INPUT</span><strong>Evaluate decision evidence</strong></div><div><span>02 / AUTHORITY</span><strong>Prepare and accept</strong></div><div><span>03 / EXECUTION</span><strong>Observe your submission</strong></div><div><span>04 / REVIEW</span><strong>Retrieve and verify</strong></div></div>
-  <Notice tone="warning" title="Verification endpoint is convenient, not authoritative">Validate signed receipt JSON locally whenever independent assurance matters. A fresh evidence check is a newly signed read-only observation, not a transaction authorization or a substitute for the reviewer’s own RPC trust decision.</Notice>
+  <Notice tone="warning" title="Verification endpoint is convenient, not authoritative">Validate signed receipt JSON locally whenever independent assurance matters. The verifier does not submit a transaction or replace the reviewer’s own trust decision.</Notice>
   <div className="reference-heading"><div><span>ENDPOINT DIRECTORY / V1</span><h2>Follow the evidence path.</h2></div><p>Each card shows the request shape or identifier needed at that step. Use the SDK for a typed integration.</p></div>
   <div className="endpoint-list">{endpoints.map((endpoint, index) => <article className="panel endpoint" key={endpoint.path}>
    <div className="endpoint-index"><span>{String(index + 1).padStart(2, '0')} / {endpoint.stage}</span><span>V1 / JSON</span></div>
@@ -25,5 +25,5 @@ export function ApiReferencePage() {
    <div className="endpoint-example"><span>REQUEST / EXAMPLE</span><pre>{endpoint.example}</pre></div>
   </article>)}</div>
   <p className="reference-errors"><strong>Typical API errors</strong> INVALID_JSON · INVALID_AUTHORIZATION · AUTHORIZATION_EXPIRED · AUTHORIZATION_ALREADY_USED · POLICY_REJECTED · RPC_FAILURE · REQUEST_TIMEOUT</p>
- </AppShell>
+ </PublicToolShell>
 }

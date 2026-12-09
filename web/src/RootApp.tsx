@@ -1,7 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ComponentType } from 'react'
 import { BrowserRouter, Route, Routes, useLocation, useNavigationType } from 'react-router-dom'
 import { PrivacyPreferences } from './PrivacyPreferences'
-import { loadConsole } from './route-loaders'
 import { LandingPage } from './landing/LandingPage'
 
 function lazyPage<K extends string>(load: () => Promise<Record<K, ComponentType>>, key: K) {
@@ -15,7 +14,11 @@ const McpPage = lazyPage(() => import('./pages/McpPage'), 'McpPage')
 const CapabilitiesPage = lazyPage(() => import('./pages/CapabilitiesPage'), 'CapabilitiesPage')
 const SolutionsPage = lazyPage(() => import('./pages/SolutionsPage'), 'SolutionsPage')
 const PublicNotFoundPage = lazyPage(() => import('./pages/OutcomePages'), 'PublicNotFoundPage')
-const Console = lazy(loadConsole)
+const ReceiptVerifierPage = lazyPage(() => import('./pages/VerifyPage'), 'VerifyPage')
+const ApiReferencePage = lazyPage(() => import('./pages/ApiReferencePage'), 'ApiReferencePage')
+const SdkPage = lazyPage(() => import('./pages/SdkPage'), 'SdkPage')
+const DeveloperHubPage = lazyPage(() => import('./pages/DeveloperHubPage'), 'DeveloperHubPage')
+const KeysPage = lazyPage(() => import('./pages/KeysPage'), 'KeysPage')
 
 type ScrollPosition = { left: number; top: number }
 
@@ -98,5 +101,5 @@ function RouteFallback() {
 }
 
 export default function RootApp() {
-  return <BrowserRouter><a className="skip-link" href="#main-content">Skip to main content</a><ScrollManager /><RouteAccessibility /><Suspense fallback={<RouteFallback />}><Routes><Route path="/" element={<LandingPage />} /><Route path="/solutions" element={<SolutionsPage />} /><Route path="/capabilities" element={<CapabilitiesPage />} /><Route path="/integrations/mcp" element={<McpPage />} /><Route path="/privacy" element={<PrivacyPage />} /><Route path="/terms" element={<PublicTermsPage />} /><Route path="/support" element={<SupportPage />} /><Route path="/app/*" element={<Console />} /><Route path="*" element={<PublicNotFoundPage />} /></Routes></Suspense><PrivacyPreferences /></BrowserRouter>
+  return <BrowserRouter><a className="skip-link" href="#main-content">Skip to main content</a><ScrollManager /><RouteAccessibility /><Suspense fallback={<RouteFallback />}><Routes><Route path="/" element={<LandingPage />} /><Route path="/solutions" element={<SolutionsPage />} /><Route path="/capabilities" element={<CapabilitiesPage />} /><Route path="/integrations/mcp" element={<McpPage />} /><Route path="/privacy" element={<PrivacyPage />} /><Route path="/terms" element={<PublicTermsPage />} /><Route path="/support" element={<SupportPage />} /><Route path="/verify" element={<ReceiptVerifierPage />} /><Route path="/api" element={<ApiReferencePage />} /><Route path="/sdk" element={<SdkPage />} /><Route path="/developers" element={<DeveloperHubPage />} /><Route path="/keys" element={<KeysPage />} /><Route path="*" element={<PublicNotFoundPage />} /></Routes></Suspense><PrivacyPreferences /></BrowserRouter>
 }

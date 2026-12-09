@@ -1,5 +1,4 @@
 import { hashJson } from '../../domain/hashing.mjs';
-import { archiveEntry, archivePage, type ArchiveAccess, type ArchiveQuery } from '../../application/archive/evidence-archive.mjs';
 import { createMerkleProof, merkleAppendNodes, merkleNodeKey } from '../../domain/merkle-log.mjs';
 import { assertReceiptIdentity } from './receipt-identity.mjs';
 import { assertX402PaymentLedgerEvent, type X402PaymentLedgerEvent } from '../../domain/x402-payment-ledger.mjs';
@@ -12,7 +11,6 @@ import type { buildIntent } from '../../domain/intent.mjs';
 type Intent = ReturnType<typeof buildIntent>;
 type LogEntry = { sequence: number; authorizationHash: string; acceptedAt: number; previousEntryHash: string | null; entryHash: string };
 type AuthorizationRecord = { authorization: Authorization; acceptance: AuthorizationAcceptance; policy?: unknown; policyEvidence?: { schema: string; policyHash: string; result: unknown; document: Record<string, unknown> | null }; timestampEvidence?: unknown; witnessEvidence?: unknown; status: string; boundTxHash: string | null; uses: number };
-type ArchiveEntry = ReturnType<typeof archiveEntry> & { sequence: number };
 type Observation = WorkerObservation & { chainId: number | string };
 type Receipt = Record<string, unknown> & { receiptId: string };
 type IdempotencyRecord = { requestHash: string; response: unknown; expiresAt: number };
@@ -21,8 +19,8 @@ type MerkleAcceptance = Pick<AuthorizationAcceptance, 'sequence' | 'entryHash'>;
 function paymentLedgerEventOrder(type: X402PaymentLedgerEvent['type']) { return type === 'PAYMENT_AUTHORIZED' ? 0 : type === 'REFUND_RECORDED' ? 2 : 1; }
 
 export function createMemoryStore({ clock = () => Date.now() } = {}) {
-  const intents = new Map<string, Intent>(), receipts = new Map<string, Receipt>(), observations = new Map<string, Observation[]>(), idempotency = new Map<string, IdempotencyRecord>(), jobs = new Map<string, ObservationJob>(), authorizations = new Map<string, AuthorizationRecord>(), archive = new Map<string, ArchiveEntry>();
-  const archiveEntries: ArchiveEntry[] = [], authorizationLog: LogEntry[] = [];
+  const intents = new Map<string, Intent>(), receipts = new Map<string, Receipt>(), observations = new Map<string, Observation[]>(), idempotency = new Map<string, IdempotencyRecord>(), jobs = new Map<string, ObservationJob>(), authorizations = new Map<string, AuthorizationRecord>();
+  const authorizationLog: LogEntry[] = [];
   const logByAuthorizationHash = new Map<string, LogEntry>(), merkleNodes = new Map<string, string>(), usedAuthorizationNonces = new Set<string>(), hyperliquidCloids = new Map<string, string>();
   const x402PaymentLedger = new Map<string, Map<string, X402PaymentLedgerEvent>>();
   const agentMeterAccounts = new Map<string, { credentialHash: string; provisionedCredits: bigint; remainingCredits: bigint; status: AgentMeterAccount['status'] }>();
@@ -39,7 +37,6 @@ export function createMemoryStore({ clock = () => Date.now() } = {}) {
   }
 
   return {
-  archiveRetention: 'process_lifetime',
   async health() { return 'memory'; },
   async appendX402PaymentLedgerEvent(value: X402PaymentLedgerEvent) {
     const event = assertX402PaymentLedgerEvent(value);
@@ -156,33 +153,6 @@ export function createMemoryStore({ clock = () => Date.now() } = {}) {
     const settled = { ...reservation, state: outcome } as AgentUsageReservation;
     agentMeterUsage.set(key, settled);
     return structuredClone(settled);
-  },
-  async saveArchiveEntry(entry: ReturnType<typeof archiveEntry>) {
-    const key = JSON.stringify([entry.projectId, entry.environment, entry.id]);
-    const existing = archive.get(key);
-    if (existing) { if (existing.supersedesId !== entry.supersedesId) { const error: Error & { code?: string } = new Error('Archive entry already has a different supersession relationship'); error.code = 'ARCHIVE_CONFLICT'; throw error; } return structuredClone(existing); }
-    if (entry.supersedesId && !archive.has(JSON.stringify([entry.projectId, entry.environment, entry.supersedesId]))) { const error: Error & { code?: string } = new Error('Superseded entry is not in this project'); error.code = 'NOT_FOUND'; throw error; }
-    const saved = { ...structuredClone(entry), sequence: archiveEntries.length + 1 };
-    archive.set(key, saved); archiveEntries.push(saved); return structuredClone(saved);
-  },
-  async getArchiveEntry(access: Pick<ArchiveAccess, 'projectId' | 'environment'>, id: string) { const entry = archive.get(JSON.stringify([access.projectId, access.environment, id])); return entry && structuredClone(entry); },
-  async listArchiveEntries(query: ArchiveQuery) {
-    const snapshot = query.cursor?.snapshot ?? archiveEntries.length;
-    const highestSequence = Math.min(archiveEntries.length, snapshot, query.cursor ? query.cursor.after - 1 : snapshot);
-    const rows: ArchiveEntry[] = [];
-    // Sequence follows insertion order, so scan newest first and stop after the extra pagination row.
-    for (let index = highestSequence - 1; index >= 0 && rows.length <= query.limit; index--) {
-      const entry = archiveEntries[index];
-      if (entry.projectId !== query.projectId || entry.environment !== query.environment ||
-          (query.filters.txHash && entry.txHash !== query.filters.txHash) ||
-          (query.filters.authorizationId && entry.authorizationId !== query.filters.authorizationId) ||
-          (query.filters.status && entry.status !== query.filters.status) ||
-          (query.filters.from !== null && entry.createdAt < query.filters.from) ||
-          (query.filters.to !== null && entry.createdAt > query.filters.to)) continue;
-      rows.push(entry);
-    }
-
-    return { ...archivePage(rows, query, snapshot), retention: 'process_lifetime' };
   },
   async saveIntent(intent: Intent) { const existing = intents.get(intent.intentId); if (existing && existing.intentHash !== intent.intentHash) throw new Error('DUPLICATE_INTENT'); intents.set(intent.intentId, intent); return intent; },
   async getIntent(id: string) { return intents.get(id); }, async saveObservation(value: Observation) { const compound = `${value.chainId}:${value.txHash}`; const versions = observations.get(compound) ?? []; versions.push(value); observations.set(compound, versions); return value; },

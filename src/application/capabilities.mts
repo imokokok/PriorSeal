@@ -10,8 +10,8 @@ import type { X402CreditPacks } from './commerce/x402-credit-packs.mjs';
 import { VERIFIED_ACTION_READINESS_PATH } from '../domain/integration-readiness.mjs';
 
 type CapabilityPolicy = { allowedChainIds?: (number | string)[]; allowedActions?: unknown; allowedAssets?: string[]; allowedRecipients?: string[]; maxAmount?: string; minConfirmations?: number; maxToleratedReorgDepth?: number; finalityRequirement?: 'CONFIRMATIONS' | 'RPC_FINALIZED' };
-type CapabilityStore = { health?: () => Promise<unknown> | unknown; archiveRetention?: string };
-export async function deploymentCapabilities({ issuer, audience, keyConfigured, policy, proofMode, timestampConfigured, witnessConfigured, anchorConfigured, rpcChainIds, erc4337EntryPoints = [], safe4337Trust = [], eip7702Delegates = [], hyperliquidSpotIocConfigured = false, store, archiveEnabled, contractSignatureConfigured = false, publicPaidCommerceEnabled = true, x402, x402AvailableNetworks, agentMeter = null, selfserveClaim = null, x402CreditPacks, now }: { issuer: string; audience: string; keyConfigured: boolean; policy?: CapabilityPolicy | null; proofMode: string; timestampConfigured: boolean; witnessConfigured: boolean; anchorConfigured: boolean; rpcChainIds?: number[]; erc4337EntryPoints?: { chainId: number; version: '0.6' | '0.7' | '0.8' | '0.9'; address: string; codeHash: string }[]; safe4337Trust?: { chainId: number; version: '0.6' | '0.7' | '0.8' | '0.9'; entryPointAddress: string; moduleAddress: string; moduleCodeHash: string; safeProxyCodeHash: string; safeSingletonCodeHash: string }[]; eip7702Delegates?: { chainId: number; address: string; codeHash: string }[]; hyperliquidSpotIocConfigured?: boolean; store: CapabilityStore; archiveEnabled: boolean; contractSignatureConfigured?: boolean; publicPaidCommerceEnabled?: boolean; x402?: X402Config; x402AvailableNetworks?: X402NetworkDescriptor[]; agentMeter?: AgentMeter | null; selfserveClaim?: SelfserveClaim | null; x402CreditPacks?: X402CreditPacks; now: number }) {
+type CapabilityStore = { health?: () => Promise<unknown> | unknown };
+export async function deploymentCapabilities({ issuer, audience, keyConfigured, policy, proofMode, timestampConfigured, witnessConfigured, anchorConfigured, rpcChainIds, erc4337EntryPoints = [], safe4337Trust = [], eip7702Delegates = [], hyperliquidSpotIocConfigured = false, store, contractSignatureConfigured = false, publicPaidCommerceEnabled = true, x402, x402AvailableNetworks, agentMeter = null, selfserveClaim = null, x402CreditPacks, now }: { issuer: string; audience: string; keyConfigured: boolean; policy?: CapabilityPolicy | null; proofMode: string; timestampConfigured: boolean; witnessConfigured: boolean; anchorConfigured: boolean; rpcChainIds?: number[]; erc4337EntryPoints?: { chainId: number; version: '0.6' | '0.7' | '0.8' | '0.9'; address: string; codeHash: string }[]; safe4337Trust?: { chainId: number; version: '0.6' | '0.7' | '0.8' | '0.9'; entryPointAddress: string; moduleAddress: string; moduleCodeHash: string; safeProxyCodeHash: string; safeSingletonCodeHash: string }[]; eip7702Delegates?: { chainId: number; address: string; codeHash: string }[]; hyperliquidSpotIocConfigured?: boolean; store: CapabilityStore; contractSignatureConfigured?: boolean; publicPaidCommerceEnabled?: boolean; x402?: X402Config; x402AvailableNetworks?: X402NetworkDescriptor[]; agentMeter?: AgentMeter | null; selfserveClaim?: SelfserveClaim | null; x402CreditPacks?: X402CreditPacks; now: number }) {
   let storage = 'available';
   try { if (store.health) await store.health(); } catch { storage = 'unavailable'; }
   // Non-EVM profiles use explicit network references rather than a numeric
@@ -135,7 +135,7 @@ export async function deploymentCapabilities({ issuer, audience, keyConfigured, 
       ],
       verification: 'The response embeds a portable verification bundle. Pin issuer-key trust independently and verify locally before relying on claims.',
       boundaries: ['Does not submit transactions or custody keys.', 'Does not turn a service payment into execution authority.', 'Only receipts already issued by PriorSeal are addressable.'],
-      commerce: { x402: evidenceBundleRoute ? { enabled: true, product: 'verified_action', resource: '/v1/verified-action', operationParam: 'operation', operations: ['evidence', 'evidence-bundle', 'fresh-check'].map(operation => ({ operation, price: evidenceBundleRoute.pricesByOperation?.[operation] ?? null })) } : { enabled: false } },
+      commerce: { x402: evidenceBundleRoute ? { enabled: true, product: 'verified_action', resource: '/v1/verified-action', operationParam: 'operation', operations: ['evidence', 'evidence-bundle'].map(operation => ({ operation, price: evidenceBundleRoute.pricesByOperation?.[operation] ?? null })) } : { enabled: false } },
     },
     integrationReadiness: integrationReadinessRoute ? {
       enabled: true,
@@ -150,7 +150,6 @@ export async function deploymentCapabilities({ issuer, audience, keyConfigured, 
       activation: { product: 'agent_trust_activation', next: 'Run a real-target readiness report, then use the published Agent integration and live Credit options to complete one bounded, independently verifiable action.' },
       boundary: 'Read-only point-in-time EVM RPC configuration and bytecode presence check. It never proves ownership, contract safety, execution authority, or a right to transact.',
     } : { enabled: false },
-    archive: { enabled: archiveEnabled, retention: store.archiveRetention ?? 'operator_defined', scope: 'project_uploaded_evidence' },
   };
 }
 

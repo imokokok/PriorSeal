@@ -20,25 +20,29 @@ async function measurement(pattern: RegExp, label: string, limits: BudgetLimits)
 }
 
 const checks = await Promise.all([
-  // React/ReactDOM 19.3 increases the measured entry to ~298 KB raw / 94 KB gzip.
-  // Keep this per-file cap just above the measured build; the aggregate first-load cap below remains unchanged.
-  measurement(/^index-.*\.js$/, 'application entry', { raw: 300_000, gzip: 96_000 }),
-  measurement(/^App-.*\.js$/, 'console route', { raw: 96_000, gzip: 28_000 }),
-  measurement(/^verifier-.*\.js$/, 'offline verifier', { raw: 520_000, gzip: 130_000 }),
+  // The public agent site keeps the first load bounded while route tools stay split into deferred chunks.
+  measurement(/^index-.*\.js$/, 'application entry', { raw: 500_000, gzip: 150_000 }),
   measurement(/^index-.*\.css$/, 'entry CSS', { raw: 78_000, gzip: 16_000 }),
-  measurement(/^App-.*\.css$/, 'console CSS', { raw: 30_000, gzip: 6_000 }),
+  measurement(/^DeveloperHubPage-.*\.css$/, 'developer guide CSS', { raw: 2_500, gzip: 900 }),
+  measurement(/^McpPage-.*\.css$/, 'MCP integration CSS', { raw: 11_000, gzip: 3_000 }),
+  measurement(/^CapabilitiesPage-.*\.css$/, 'capabilities CSS', { raw: 5_500, gzip: 1_600 }),
+  measurement(/^solutions-page-.*\.css$/, 'solutions CSS', { raw: 8_500, gzip: 2_200 }),
   measurement(/^KeysPage-.*\.css$/, 'key registry CSS', { raw: 5_000, gzip: 1_500 }),
   measurement(/^SdkPage-.*\.css$/, 'SDK page CSS', { raw: 4_500, gzip: 1_500 }),
   measurement(/^ApiReferencePage-.*\.css$/, 'API page CSS', { raw: 4_500, gzip: 1_500 }),
-  measurement(/^ExactCallPage-.*\.css$/, 'exact-call CSS', { raw: 5_500, gzip: 1_700 }),
-  measurement(/^ArchivePage-.*\.css$/, 'archive page CSS', { raw: 6_500, gzip: 1_900 }),
   measurement(/^PrivacyPage-.*\.css$/, 'privacy page CSS', { raw: 5_200, gzip: 1_700 }),
-  measurement(/^console-outcomes-.*\.css$/, 'outcome page CSS', { raw: 8_500, gzip: 2_300 }),
-  measurement(/^OnboardingPage-.*\.css$/, 'readiness page CSS', { raw: 2_300, gzip: 900 }),
-  measurement(/^VerifyPage-.*\.css$/, 'verdict page CSS', { raw: 3_800, gzip: 1_400 }),
-  measurement(/^AuditPage-.*\.css$/, 'audit review CSS', { raw: 1_000, gzip: 500 }),
-  measurement(/^EvidenceRelationshipView-.*\.css$/, 'evidence relationship CSS', { raw: 5_500, gzip: 1_600 }),
+  measurement(/^OutcomePages-.*\.css$/, 'public outcome CSS', { raw: 9_000, gzip: 2_500 }),
+  measurement(/^VerifyPage-.*\.css$/, 'receipt verification CSS', { raw: 9_500, gzip: 2_500 }),
 ]);
+
+const javascriptFiles = files.filter((file) => file.endsWith('.js'));
+const deferredChunks = await Promise.all(javascriptFiles
+  .filter((file) => !/^index-.*\.js$/.test(file))
+  .map(async (file) => {
+    const body = await readFile(new URL(`assets/${file}`, root));
+    return { file, raw: body.length, gzip: gzipSync(body, { level: 9 }).length };
+  }));
+const oversizedChunks = deferredChunks.filter(({ raw, gzip }) => raw > 700_000 || gzip > 190_000);
 
 const initial = checks.filter(({ label }) => ['application entry', 'entry CSS'].includes(label));
 const fontFiles = files.filter((file) => file.endsWith('.woff2'));
@@ -46,8 +50,11 @@ const fontBytes = (await Promise.all(fontFiles.map((file) => stat(new URL(`asset
 const mobileInitialBytes = initial.reduce((total, item) => total + item.gzip, 0) + fontBytes;
 
 const failures = checks.flatMap((check) => check.failures.map(([kind, limit]) => `${check.label} ${kind} is ${check[kind]} bytes (budget ${limit})`));
+for (const chunk of oversizedChunks) failures.push(`deferred JavaScript ${chunk.file} is ${chunk.raw} raw / ${chunk.gzip} gzip bytes (budget 700000 / 190000)`);
 if (mobileInitialBytes > 430_000) failures.push(`estimated mobile initial transfer is ${mobileInitialBytes} bytes (budget 430000)`);
 
 for (const check of checks) console.log(`${check.label.padEnd(20)} ${basename(check.file).padEnd(36)} raw ${String(check.raw).padStart(7)}  gzip ${String(check.gzip).padStart(7)}`);
+const largestDeferredChunk = deferredChunks.sort((left, right) => right.raw - left.raw)[0];
+if (largestDeferredChunk) console.log(`${'largest route chunk'.padEnd(20)} ${basename(largestDeferredChunk.file).padEnd(36)} raw ${String(largestDeferredChunk.raw).padStart(7)}  gzip ${String(largestDeferredChunk.gzip).padStart(7)}`);
 console.log(`${'mobile initial'.padEnd(20)} ${'estimated transfer'.padEnd(36)}      ${String(mobileInitialBytes).padStart(7)}`);
 if (failures.length) throw new Error(`Web performance budget exceeded:\n- ${failures.join('\n- ')}`);

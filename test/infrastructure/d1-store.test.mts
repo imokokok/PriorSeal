@@ -2,11 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createD1Store, pruneExpiredIdempotencyRecords } from '../../src/infrastructure/persistence/d1-store.mjs';
 import { createMemoryStore } from '../../src/infrastructure/persistence/memory-store.mjs';
-import { archiveEntry, archiveQuery, type ArchiveAccess } from '../../src/application/archive/evidence-archive.mjs';
 import type { ObservationJob } from '../../src/application/observations/observation-worker.mjs';
 import { buildX402PaymentLedgerEvent } from '../../src/domain/x402-payment-ledger.mjs';
 import { testD1 } from '../support/d1.mjs';
-import { testR2 } from '../support/r2.mjs';
 
 const txHash = `0x${'a'.repeat(64)}`;
 const x402LedgerContext = {
@@ -95,73 +93,6 @@ test('D1 preserves receipt identity across direct and atomic observation writes'
       receipt: conflict,
     }), { code: 'RECEIPT_ID_CONFLICT' });
     assert.equal(fixture.sqlite.prepare('SELECT COUNT(*) AS total FROM execution_observations').get()?.total, 0);
-  } finally { fixture.sqlite.close(); }
-});
-
-test('D1 archive filters use existing indexes and retain snapshot, tenancy and export semantics', async () => {
-  const fixture = testD1();
-  try {
-    const r2 = testR2();
-    const store = createD1Store(fixture.database, { evidenceBucket: r2.bucket });
-    const access: ArchiveAccess = { projectId: 'project', environment: 'test', role: 'reviewer' };
-    const entries: Parameters<typeof store.saveArchiveEntry>[0][] = [];
-    for (let index = 0; index < 90; index++) {
-      const entry = archiveEntry({
-        authorization: { schema: 'priorseal.authorization.v2', authorizationId: index % 2 === 0 ? 'auth-1' : `auth-${index}` },
-        acceptance: { accepted: true },
-        status: index % 4 === 0 ? 'BOUND' : 'ACCEPTED',
-        value: index,
-        ...(index % 3 === 0 ? { boundTxHash: txHash } : {}),
-      }, { projectId: index % 7 === 0 ? 'other-project' : access.projectId, environment: index % 11 === 0 ? 'other-environment' : access.environment, role: 'reviewer' }, { now: index * 1000 });
-      await store.saveArchiveEntry(entry);
-      entries.push(entry);
-    }
-    const cases = ['', `txHash=${txHash}`, 'authorizationId=auth-1', 'status=BOUND', 'from=0&to=40', `txHash=${txHash}&authorizationId=auth-1&status=BOUND&from=20&to=80`];
-    for (const includeArtifacts of [false, true]) {
-      for (const filters of cases) {
-        const query = archiveQuery(new URL(`https://example.test/v1/archive?limit=3&${filters}`), access);
-        query.includeArtifacts = includeArtifacts;
-        const expected = entries.filter((entry) => entry.projectId === access.projectId && entry.environment === access.environment
-          && (query.filters.txHash === null || entry.txHash === query.filters.txHash)
-          && (query.filters.authorizationId === null || entry.authorizationId === query.filters.authorizationId)
-          && (query.filters.status === null || entry.status === query.filters.status)
-          && (query.filters.from === null || entry.createdAt >= query.filters.from)
-          && (query.filters.to === null || entry.createdAt <= query.filters.to)).reverse();
-        const actual = [];
-        let cursor: string | null = null;
-        let snapshot: number | undefined;
-        do {
-          const url = new URL(`https://example.test/v1/archive?limit=3&${filters}`);
-          if (cursor) url.searchParams.set('cursor', cursor);
-          const page = await store.listArchiveEntries({ ...archiveQuery(url, access), includeArtifacts });
-          snapshot ??= page.snapshot;
-          assert.equal(page.snapshot, snapshot);
-          assert.equal(page.role, 'reviewer');
-          assert.equal(page.retention, 'until_operator_deletion');
-          actual.push(...page.items);
-          cursor = page.nextCursor;
-        } while (cursor);
-        assert.deepEqual(actual.map((entry) => entry.id), expected.map((entry) => entry.id));
-        assert.deepEqual(actual.map((entry) => entry.artifact), expected.map((entry) => includeArtifacts ? entry.artifact : undefined));
-      }
-    }
-    for (const [filter, index] of [[`txHash=${txHash}`, 'project_archive_tx_idx'], ['authorizationId=auth-1', 'project_archive_authorization_idx']]) {
-      await store.listArchiveEntries(archiveQuery(new URL(`https://example.test/v1/archive?${filter}`), access));
-      const call = fixture.calls.at(-1)!;
-      const plan = fixture.sqlite.prepare(`EXPLAIN QUERY PLAN ${call.sql}`).all(...call.values);
-      assert.match(JSON.stringify(plan), new RegExp(index));
-    }
-    const first = await store.listArchiveEntries(archiveQuery(new URL('https://example.test/v1/archive?limit=3'), access));
-    assert.ok(first.nextCursor);
-    const newest = archiveEntry({ authorization: { schema: 'priorseal.authorization.v2', authorizationId: 'auth-newest' }, acceptance: { accepted: true }, status: 'ACCEPTED', value: 'newest' }, access, { now: 100_000 });
-    await store.saveArchiveEntry(newest);
-    const next = archiveQuery(new URL(`https://example.test/v1/archive?limit=3&cursor=${first.nextCursor}`), access);
-    const remainder = await store.listArchiveEntries(next);
-    assert.equal(remainder.snapshot, first.snapshot);
-    assert.equal(remainder.items.some((item) => item.id === newest.id), false);
-    // Bound values cannot turn a filter into SQL or cross tenant boundaries.
-    const malicious = { ...next, cursor: null, filters: { ...next.filters, authorizationId: "auth-1' OR 1=1 --" } };
-    assert.deepEqual((await store.listArchiveEntries(malicious)).items, []);
   } finally { fixture.sqlite.close(); }
 });
 

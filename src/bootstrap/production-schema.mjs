@@ -6,20 +6,18 @@ const REQUIRED_AGENT_METER_CREDIT_OPERATIONS_MIGRATION = "014_agent_meter_credit
 const REQUIRED_X402_CREDIT_PURCHASES_MIGRATION = "019_x402_credit_purchases.sql";
 const REQUIRED_OBSERVATION_JOB_COALESCING_MIGRATION = "017_observation_job_coalescing.sql";
 const REQUIRED_WITNESS_MIGRATION = "005_witness_quorum.sql";
-async function assertProductionSchema(pool, { preExecutionProofMode, archiveEnabled = false, x402Enabled = false, agentMeterEnabled = false, x402CreditPacksEnabled = false }) {
+async function assertProductionSchema(pool, { preExecutionProofMode, x402Enabled = false, agentMeterEnabled = false, x402CreditPacksEnabled = false }) {
   if (!pool) throw new TypeError("Production schema requires a PostgreSQL pool");
   const migrations = await pool.query("SELECT name FROM schema_migrations ORDER BY name");
   if (!migrations.rows.some((row) => row.name === REQUIRED_PRODUCTION_MIGRATION)) {
     throw new TypeError(`${REQUIRED_PRODUCTION_MIGRATION} is not applied`);
   }
   if (!migrations.rows.some((row) => row.name === REQUIRED_OBSERVATION_JOB_COALESCING_MIGRATION)) throw new TypeError(`${REQUIRED_OBSERVATION_JOB_COALESCING_MIGRATION} is not applied`);
-  if (archiveEnabled && !migrations.rows.some((row) => row.name === "009_project_evidence_archive.sql")) throw new TypeError("009_project_evidence_archive.sql is not applied");
   if (x402Enabled && !migrations.rows.some((row) => row.name === REQUIRED_X402_PAYMENT_LEDGER_MIGRATION)) throw new TypeError(`${REQUIRED_X402_PAYMENT_LEDGER_MIGRATION} is not applied`);
   if (agentMeterEnabled && !migrations.rows.some((row) => row.name === REQUIRED_AGENT_METER_MIGRATION)) throw new TypeError(`${REQUIRED_AGENT_METER_MIGRATION} is not applied`);
   if (agentMeterEnabled && !migrations.rows.some((row) => row.name === REQUIRED_AGENT_METER_CREDIT_OPERATIONS_MIGRATION)) throw new TypeError(`${REQUIRED_AGENT_METER_CREDIT_OPERATIONS_MIGRATION} is not applied`);
   if (x402CreditPacksEnabled && !migrations.rows.some((row) => row.name === REQUIRED_X402_CREDIT_PURCHASES_MIGRATION)) throw new TypeError(`${REQUIRED_X402_CREDIT_PURCHASES_MIGRATION} is not applied`);
   const requiredTables = ["authorization_log", "authorization_log_merkle_nodes", "authorizations", "observation_jobs"];
-  if (archiveEnabled) requiredTables.push("project_evidence_archive");
   if (x402Enabled) requiredTables.push("x402_payment_ledger_events");
   if (agentMeterEnabled) requiredTables.push("agent_meter_accounts", "agent_meter_usage", "agent_meter_credit_operations");
   if (x402CreditPacksEnabled) requiredTables.push("x402_credit_purchases");

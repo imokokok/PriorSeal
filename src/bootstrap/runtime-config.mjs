@@ -1,5 +1,4 @@
 // Generated from runtime-config.mts by npm run core:build. Do not edit directly.
-import { createArchiveAccess } from "../application/archive/evidence-archive.mjs";
 import { parseX402Config } from "../infrastructure/payments/x402-exact-evm.mjs";
 import { parseAgentMeterConfig } from "../application/commerce/agent-meter.mjs";
 import { parseX402CreditPacks } from "../application/commerce/x402-credit-packs.mjs";
@@ -25,7 +24,6 @@ function loadRuntimeConfig(environment = process.env) {
   const transparencyAnchorJson = optionalJson(environment.PRIORSEAL_TRANSPARENCY_ANCHOR_JSON, "PRIORSEAL_TRANSPARENCY_ANCHOR_JSON");
   const witnessEndpointsFile = optionalValue(environment.PRIORSEAL_WITNESS_ENDPOINTS_FILE);
   const witnessEndpointsJson = optionalJson(environment.PRIORSEAL_WITNESS_ENDPOINTS_JSON, "PRIORSEAL_WITNESS_ENDPOINTS_JSON");
-  const archiveCredentials = optionalJson(environment.PRIORSEAL_ARCHIVE_CREDENTIALS_JSON, "PRIORSEAL_ARCHIVE_CREDENTIALS_JSON");
   const agentMeter = withoutRetiredAgentMeterRoutes(parseAgentMeterConfig(optionalJson(environment.PRIORSEAL_AGENT_METER_JSON, "PRIORSEAL_AGENT_METER_JSON")));
   const erc4337EntryPoints = parseErc4337EntryPoints(optionalJson(environment.PRIORSEAL_ERC4337_ENTRY_POINTS_JSON, "PRIORSEAL_ERC4337_ENTRY_POINTS_JSON"));
   const eip7702Delegates = parseEip7702DelegateTrust(optionalJson(environment.PRIORSEAL_EIP7702_DELEGATE_TRUST_JSON, "PRIORSEAL_EIP7702_DELEGATE_TRUST_JSON"));
@@ -41,7 +39,6 @@ function loadRuntimeConfig(environment = process.env) {
   for (const profile of safe4337Trust) {
     if (!erc4337EntryPoints.some((entry) => entry.chainId === profile.chainId && entry.version === profile.version && entry.address === profile.entryPointAddress)) throw new TypeError(`Safe ERC-4337 trust entry ${profile.chainId}:${profile.version} requires a matching configured EntryPoint address`);
   }
-  createArchiveAccess(archiveCredentials);
   const anchorConfirmations = confirmationValue(environment.PRIORSEAL_ANCHOR_CONFIRMATIONS);
   if (Boolean(privateKeyFile) !== Boolean(publicKeyFile)) {
     throw new TypeError("PRIORSEAL_PRIVATE_KEY_FILE and PRIORSEAL_PUBLIC_KEY_FILE must be configured together");
@@ -58,7 +55,6 @@ function loadRuntimeConfig(environment = process.env) {
   const allowSelfAssertedPrincipals = booleanValue(environment.PRIORSEAL_ALLOW_SELF_ASSERTED_PRINCIPALS, "PRIORSEAL_ALLOW_SELF_ASSERTED_PRINCIPALS", false);
   const config = {
     environment: runtimeEnvironment,
-    ...archiveCredentials ? { archiveCredentials } : {},
     ...agentMeter ? { agentMeter } : {},
     erc4337EntryPoints,
     eip7702Delegates,

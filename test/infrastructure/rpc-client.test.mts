@@ -27,13 +27,13 @@ test('RPC client emits latency and error telemetry without a duplicate request-c
     },
     fetchImpl: async () => new Response(JSON.stringify(calls++ === 0 ? { jsonrpc: '2.0', id: 1, error: { code: -1, message: 'retry' } } : { jsonrpc: '2.0', id: 1, result: '0x8f' })),
   });
-  await client.call('https://rpc.example.invalid/secret', 'eth_chainId', [], undefined, { chain: 'eip155:143', operation: 'execution_observation', workflow: 'fresh_evidence_check', endpoint: '1', ...({ ignored: 'https://rpc.example.invalid/secret' } as Record<string, string>) });
+  await client.call('https://rpc.example.invalid/secret', 'eth_chainId', [], undefined, { chain: 'eip155:143', operation: 'execution_observation', workflow: 'execution_observation', endpoint: '1', ...({ ignored: 'https://rpc.example.invalid/secret' } as Record<string, string>) });
   assert.equal(requestCounts, 0);
   assert.deepEqual(timings, [
-    { metric: 'priorseal_rpc_latency_ms', tags: { method: 'eth_chainId', outcome: 'ok', attempt: '2', chain: 'eip155:143', operation: 'execution_observation', workflow: 'fresh_evidence_check', endpoint: '1' } },
+    { metric: 'priorseal_rpc_latency_ms', tags: { method: 'eth_chainId', outcome: 'ok', attempt: '2', chain: 'eip155:143', operation: 'execution_observation', workflow: 'execution_observation', endpoint: '1' } },
   ]);
   assert.deepEqual(errors, [
-    { metric: 'priorseal_rpc_errors_total', tags: { method: 'eth_chainId', code: 'RPC_REMOTE_ERROR', attempt: '1', chain: 'eip155:143', operation: 'execution_observation', workflow: 'fresh_evidence_check', endpoint: '1' } },
+    { metric: 'priorseal_rpc_errors_total', tags: { method: 'eth_chainId', code: 'RPC_REMOTE_ERROR', attempt: '1', chain: 'eip155:143', operation: 'execution_observation', workflow: 'execution_observation', endpoint: '1' } },
   ]);
 });
 

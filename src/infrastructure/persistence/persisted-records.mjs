@@ -67,12 +67,6 @@ function persistedReceipt(value) {
   string(execution.txHash, "receipt.execution.txHash");
   return item;
 }
-function persistedArchiveEntry(value) {
-  const item = record(persistedJson(value, "archive entry"), "archive entry");
-  for (const field of ["id", "projectId", "environment", "kind", "artifactHash", "status"]) string(item[field], `archive entry.${field}`);
-  integer(item.createdAt, "archive entry.createdAt");
-  return item;
-}
 function persistedJobInput(value) {
   const item = record(persistedJson(value, "job input"), "job input");
   if (item.chainId !== void 0 && (typeof item.chainId !== "number" && typeof item.chainId !== "string" || !Number.isSafeInteger(Number(item.chainId)) || Number(item.chainId) < 0)) throw new TypeError("Invalid persisted job input.chainId");
@@ -140,7 +134,6 @@ function persistedTimestamp(value, label) {
 export {
   compactJobResult,
   persistedAcceptance,
-  persistedArchiveEntry,
   persistedAuthorization,
   persistedCount,
   persistedIntent,

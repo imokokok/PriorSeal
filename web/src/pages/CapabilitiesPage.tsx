@@ -33,7 +33,7 @@ export function CapabilitiesPage() {
       <PublicMark />
       <nav className={menuOpen ? 'is-open' : ''} aria-label="Capabilities navigation" id="capabilities-navigation"><Link to="/" onClick={() => setMenuOpen(false)}>Product</Link><Link to="/solutions" onClick={() => setMenuOpen(false)}>Solutions</Link><Link to="/integrations/mcp" onClick={() => setMenuOpen(false)}>MCP integration</Link><Link to="/support" onClick={() => setMenuOpen(false)}>Support</Link></nav>
       <button className="museum-nav__menu" type="button" aria-controls="capabilities-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}>{menuOpen ? 'Close' : 'Menu'} <span aria-hidden="true">{menuOpen ? '×' : '+'}</span></button>
-      <Link className="museum-nav__entry" to="/app">Open console <span>↗</span></Link>
+      <Link className="museum-nav__entry" to="/api">Explore Agent API <span>↗</span></Link>
     </header>
     <main id="main-content">
       <section className="capabilities-hero">

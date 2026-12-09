@@ -6,10 +6,10 @@ import { assertProductionSchema, assertWitnessSchema, REQUIRED_AGENT_METER_CREDI
 type ProductionDatabase = Parameters<typeof assertProductionSchema>[0];
 type WitnessDatabase = Parameters<typeof assertWitnessSchema>[0];
 
-function database({ migration = true, coalescingMigration = true, resultColumn = true, leaseColumns = true, coalesceColumn = true, archive = false, ledger = false, agentMeter = false, agentCreditOperations = false, creditPacks = false } = {}): ProductionDatabase {
+function database({ migration = true, coalescingMigration = true, resultColumn = true, leaseColumns = true, coalesceColumn = true, ledger = false, agentMeter = false, agentCreditOperations = false, creditPacks = false } = {}): ProductionDatabase {
   return {
     async query(sql: string, parameters: unknown[]) {
-      if (sql.startsWith('SELECT name FROM schema_migrations')) return { rows: migration ? [{ name: REQUIRED_PRODUCTION_MIGRATION }, ...(coalescingMigration ? [{ name: REQUIRED_OBSERVATION_JOB_COALESCING_MIGRATION }] : []), ...(archive ? [{ name: '009_project_evidence_archive.sql' }] : []), ...(ledger ? [{ name: REQUIRED_X402_PAYMENT_LEDGER_MIGRATION }] : []), ...(agentMeter ? [{ name: REQUIRED_AGENT_METER_MIGRATION }] : []), ...(agentCreditOperations ? [{ name: REQUIRED_AGENT_METER_CREDIT_OPERATIONS_MIGRATION }] : []), ...(creditPacks ? [{ name: REQUIRED_X402_CREDIT_PURCHASES_MIGRATION }] : [])] : [{ name: '006_rfc3161_timestamp.sql' }] };
+      if (sql.startsWith('SELECT name FROM schema_migrations')) return { rows: migration ? [{ name: REQUIRED_PRODUCTION_MIGRATION }, ...(coalescingMigration ? [{ name: REQUIRED_OBSERVATION_JOB_COALESCING_MIGRATION }] : []), ...(ledger ? [{ name: REQUIRED_X402_PAYMENT_LEDGER_MIGRATION }] : []), ...(agentMeter ? [{ name: REQUIRED_AGENT_METER_MIGRATION }] : []), ...(agentCreditOperations ? [{ name: REQUIRED_AGENT_METER_CREDIT_OPERATIONS_MIGRATION }] : []), ...(creditPacks ? [{ name: REQUIRED_X402_CREDIT_PURCHASES_MIGRATION }] : [])] : [{ name: '006_rfc3161_timestamp.sql' }] };
       if (sql.includes('information_schema.tables')) {
         const tables = parameters[0] as string[];
         return { rowCount: tables.length, rows: tables.map((table_name) => ({ table_name })) };
@@ -29,12 +29,6 @@ test('production schema requires Hyperliquid cloid reservation and durable obser
   const ready = await assertProductionSchema(database(), { preExecutionProofMode: 'rfc3161' });
   assert.equal(ready.migration, REQUIRED_PRODUCTION_MIGRATION);
   assert.deepEqual(ready.requiredTables, ['authorization_log', 'authorization_log_merkle_nodes', 'authorizations', 'observation_jobs']);
-});
-
-test('enabling the project archive requires its recorded migration and scoped table', async () => {
-  await assert.rejects(assertProductionSchema(database(), { preExecutionProofMode: 'rfc3161', archiveEnabled: true }), /009_project_evidence_archive/);
-  const ready = await assertProductionSchema(database({ archive: true }), { preExecutionProofMode: 'rfc3161', archiveEnabled: true });
-  assert.equal(ready.requiredTables.at(-1), 'project_evidence_archive');
 });
 
 test('enabling x402 requires its durable payment ledger migration and table', async () => {

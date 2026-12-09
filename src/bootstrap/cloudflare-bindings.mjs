@@ -18,10 +18,6 @@ function cloudflareRuntimeEnvironment(environment) {
     PRIORSEAL_BUILD_VERSION: version
   };
 }
-function evidenceBucketBinding(environment) {
-  const binding = environment.EVIDENCE_BUCKET;
-  return binding && typeof binding.put === "function" && typeof binding.head === "function" && typeof binding.get === "function" ? binding : null;
-}
 function createCloudflareRateLimiter(binding) {
   if (!binding?.limit) throw new TypeError("A Cloudflare Rate Limiting binding is required");
   return {
@@ -38,6 +34,5 @@ function createCloudflareRateLimiter(binding) {
 export {
   assertCloudflareBindings,
   cloudflareRuntimeEnvironment,
-  createCloudflareRateLimiter,
-  evidenceBucketBinding
+  createCloudflareRateLimiter
 };

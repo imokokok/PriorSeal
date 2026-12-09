@@ -91,7 +91,6 @@ test('SDK rejects malformed capability claims instead of exposing them as typed 
     dependencies: { issuer: 'configured', timestamp: 'not_required', rpc: 'configured', storage: 'available' },
     workflowReady: true, chainReadiness: [{ chainId: 8453, rpc: 'configured' }],
     readinessScope: 'Configuration only', checkedAt: 1_800_000_000,
-    archive: { enabled: false, retention: 'operator_defined', scope: 'project_uploaded_evidence' },
   };
   const client = createPriorSealClient({ fetch: async () => response(valid) });
   assert.deepEqual(await client.capabilities(), valid);

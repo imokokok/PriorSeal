@@ -20,7 +20,6 @@ export { createDigiCertTimestampProvider } from './infrastructure/timestamp/digi
 export { buildVerificationBundle, VERIFICATION_BUNDLE_SCHEMA, VERIFICATION_BUNDLE_TRUST } from './domain/verification-bundle.mjs';
 export { buildEvidenceEnvelope, evidenceProfilesForChains, evidenceProfileForExecution, EVIDENCE_API_SCHEMA, EVIDENCE_PROFILE_SCHEMA } from './domain/evidence-api.mjs';
 export type { EvidenceEnvelope, EvidenceProfile } from './domain/evidence-api.mjs';
-export { buildFreshEvidenceCheck, signFreshEvidenceCheck, verifyFreshEvidenceCheck, FRESH_EVIDENCE_CHECK_SCHEMA, FRESH_EVIDENCE_CHECK_DOMAIN } from './domain/fresh-evidence-check.mjs';
 export { buildIntegrationReadiness, signIntegrationReadiness, verifyIntegrationReadiness, INTEGRATION_READINESS_SCHEMA, INTEGRATION_READINESS_DOMAIN } from './domain/integration-readiness.mjs';
 export type { IntegrationReadinessInspection } from './domain/integration-readiness.mjs';
 export { buildX402PaymentEvidence, signX402PaymentEvidence, verifyX402PaymentEvidence, X402_PAYMENT_EVIDENCE_SCHEMA, X402_PAYMENT_EVIDENCE_DOMAIN } from './domain/x402-payment-evidence.mjs';

@@ -4,9 +4,9 @@
 
 [![CI](https://github.com/imokokok/PriorSeal/actions/workflows/ci.yml/badge.svg)](https://github.com/imokokok/PriorSeal/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/priorseal-sdk)](https://www.npmjs.com/package/priorseal-sdk) [![MIT License](https://img.shields.io/badge/license-MIT-151513.svg)](LICENSE)
 
-[Live console](https://priorseal.xyz/app) · [Public verifier](https://priorseal.xyz/verify) · [MCP adoption guide](https://priorseal.xyz/integrations/mcp) · [TypeScript SDK](https://www.npmjs.com/package/priorseal-sdk) · [API specification](https://priorseal.xyz/openapi/v1.json) · [Pilot collaboration](COLLABORATING.md)
+[Public verifier](https://priorseal.xyz/verify) · [Agent developer guide](https://priorseal.xyz/developers) · [MCP adoption guide](https://priorseal.xyz/integrations/mcp) · [TypeScript SDK](https://www.npmjs.com/package/priorseal-sdk) · [API specification](https://priorseal.xyz/openapi/v1.json) · [Pilot collaboration](COLLABORATING.md)
 
-PriorSeal's primary product is **Verified Action**. It links a person's bounded, time-limited, single-use authorization for an Agent-proposed onchain action to the execution PriorSeal observes, then delivers a portable receipt for independent review. The person keeps control of the wallet; the integrator's executor constructs, signs, and submits the subject transaction.
+PriorSeal's primary product is **Verified Action** for onchain Agents. It links a principal's bounded, time-limited, single-use authorization for an Agent-proposed action to the execution PriorSeal observes, then delivers a portable receipt for independent review. The principal keeps control of the wallet; the Agent integrator constructs, signs, and submits the subject transaction through its own execution path.
 
 ```text
 Agent proposal → Exact bounded intent → Principal authorization → Configured pre-execution proof
@@ -14,13 +14,13 @@ Agent proposal → Exact bounded intent → Principal authorization → Configur
 Independent review ← Portable receipt ← Observed execution ← Integrator-owned submission
 ```
 
-The wallet owner is the primary beneficiary and evidence consumer; the wallet or Agent application may be the integrating customer and buyer. PriorSeal does not custody funds or transaction-signing keys, submit the subject transaction, or turn one authorization into an open-ended mandate. A service payment pays for PriorSeal's service; only the principal's signed authorization defines the action boundary.
+The Agent application or runtime is the primary customer and integration target. The wallet owner remains the principal who authorizes the exact action and can inspect its receipt. PriorSeal does not custody funds or transaction-signing keys, submit the subject transaction, or turn one authorization into an open-ended mandate. A service payment pays for PriorSeal's service; only the principal's signed authorization defines the action boundary.
 
 ## Start here
 
 | Goal | Where to go |
 | --- | --- |
-| Explore the user flow | [Hosted console](https://priorseal.xyz/app) |
+| Integrate an Agent workflow | [Developer guide](https://priorseal.xyz/developers), [MCP guide](https://priorseal.xyz/integrations/mcp), and [SDK guide](sdk/README.md) |
 | Inspect or verify a receipt | [Public verifier](https://priorseal.xyz/verify); see the [offline example](#try-and-verify) to verify locally. |
 | Integrate a bounded action from TypeScript | [SDK guide](sdk/README.md) and [published SDK](https://www.npmjs.com/package/priorseal-sdk) |
 | Let an Agent discover PriorSeal or hand off to purchase | [MCP adoption guide](https://priorseal.xyz/integrations/mcp) |
@@ -29,9 +29,9 @@ The wallet owner is the primary beneficiary and evidence consumer; the wallet or
 
 ## Try and verify
 
-### Hosted console
+### Agent integration
 
-Open the [PriorSeal console](https://priorseal.xyz/app). Its quickstart checks the deployment's configured capabilities before wallet signing. You can prepare an authorization, observe an execution, export a receipt, and inspect it in the [public verifier](https://priorseal.xyz/verify). The console's activity list is browser-local; it is not a complete server-side history.
+Use the [TypeScript SDK](sdk/README.md) or [MCP integration guide](https://priorseal.xyz/integrations/mcp) to connect an Agent to bounded authorization, execution observation and portable receipt verification. The Agent's wallet integration still obtains the principal's explicit signature before execution.
 
 ### Offline example
 
@@ -91,9 +91,9 @@ An Insight assessment alone does not authorize an action. A PriorSeal compliance
 
 ## Public service and payment
 
-Public x402 discovery exposes one PriorSeal Verified Action resource at `GET /v1/verified-action`. Its `operation` selects a service: `readiness`, `evidence`, `evidence-bundle`, `fresh-check`, or `standard-action`. The server returns the quote for the selected operation; query `GET /v1/capabilities` and the live endpoint for current configuration and availability.
+Public x402 discovery exposes one PriorSeal Verified Action resource at `GET /v1/verified-action`. Its `operation` selects a service: `readiness`, `evidence`, `evidence-bundle`, or `standard-action`. The server returns the quote for the selected operation; query `GET /v1/capabilities` and the live endpoint for current configuration and availability.
 
-Payment buys only the selected PriorSeal service. `standard-action` purchases Agent Credits for an existing authenticated account; credits meter stateful authorization and observation work. A Fresh Evidence Check re-observes the transaction named in an authorization-bound receipt; it does not submit an action or predict future safety. The free MCP surface supports discovery and purchase handoff only. No PriorSeal service payment authorizes the subject-chain transaction.
+Payment buys only the selected PriorSeal service. `standard-action` purchases Agent Credits for an existing authenticated account; credits meter stateful authorization and observation work. The free MCP surface supports discovery and purchase handoff only. No PriorSeal service payment authorizes the subject-chain transaction.
 
 ## Integrate with TypeScript
 

@@ -1,6 +1,5 @@
 // Generated from memory-store.mts by npm run core:build. Do not edit directly.
 import { hashJson } from "../../domain/hashing.mjs";
-import { archivePage } from "../../application/archive/evidence-archive.mjs";
 import { createMerkleProof, merkleAppendNodes, merkleNodeKey } from "../../domain/merkle-log.mjs";
 import { assertReceiptIdentity } from "./receipt-identity.mjs";
 import { assertX402PaymentLedgerEvent } from "../../domain/x402-payment-ledger.mjs";
@@ -9,8 +8,8 @@ function paymentLedgerEventOrder(type) {
   return type === "PAYMENT_AUTHORIZED" ? 0 : type === "REFUND_RECORDED" ? 2 : 1;
 }
 function createMemoryStore({ clock = () => Date.now() } = {}) {
-  const intents = /* @__PURE__ */ new Map(), receipts = /* @__PURE__ */ new Map(), observations = /* @__PURE__ */ new Map(), idempotency = /* @__PURE__ */ new Map(), jobs = /* @__PURE__ */ new Map(), authorizations = /* @__PURE__ */ new Map(), archive = /* @__PURE__ */ new Map();
-  const archiveEntries = [], authorizationLog = [];
+  const intents = /* @__PURE__ */ new Map(), receipts = /* @__PURE__ */ new Map(), observations = /* @__PURE__ */ new Map(), idempotency = /* @__PURE__ */ new Map(), jobs = /* @__PURE__ */ new Map(), authorizations = /* @__PURE__ */ new Map();
+  const authorizationLog = [];
   const logByAuthorizationHash = /* @__PURE__ */ new Map(), merkleNodes = /* @__PURE__ */ new Map(), usedAuthorizationNonces = /* @__PURE__ */ new Set(), hyperliquidCloids = /* @__PURE__ */ new Map();
   const x402PaymentLedger = /* @__PURE__ */ new Map();
   const agentMeterAccounts = /* @__PURE__ */ new Map();
@@ -25,7 +24,6 @@ function createMemoryStore({ clock = () => Date.now() } = {}) {
     for (const node of nodes) merkleNodes.set(merkleNodeKey(node.start, node.level), node.hash);
   }
   return {
-    archiveRetention: "process_lifetime",
     async health() {
       return "memory";
     },
@@ -159,42 +157,6 @@ function createMemoryStore({ clock = () => Date.now() } = {}) {
       const settled = { ...reservation, state: outcome };
       agentMeterUsage.set(key, settled);
       return structuredClone(settled);
-    },
-    async saveArchiveEntry(entry) {
-      const key = JSON.stringify([entry.projectId, entry.environment, entry.id]);
-      const existing = archive.get(key);
-      if (existing) {
-        if (existing.supersedesId !== entry.supersedesId) {
-          const error = new Error("Archive entry already has a different supersession relationship");
-          error.code = "ARCHIVE_CONFLICT";
-          throw error;
-        }
-        return structuredClone(existing);
-      }
-      if (entry.supersedesId && !archive.has(JSON.stringify([entry.projectId, entry.environment, entry.supersedesId]))) {
-        const error = new Error("Superseded entry is not in this project");
-        error.code = "NOT_FOUND";
-        throw error;
-      }
-      const saved = { ...structuredClone(entry), sequence: archiveEntries.length + 1 };
-      archive.set(key, saved);
-      archiveEntries.push(saved);
-      return structuredClone(saved);
-    },
-    async getArchiveEntry(access, id) {
-      const entry = archive.get(JSON.stringify([access.projectId, access.environment, id]));
-      return entry && structuredClone(entry);
-    },
-    async listArchiveEntries(query) {
-      const snapshot = query.cursor?.snapshot ?? archiveEntries.length;
-      const highestSequence = Math.min(archiveEntries.length, snapshot, query.cursor ? query.cursor.after - 1 : snapshot);
-      const rows = [];
-      for (let index = highestSequence - 1; index >= 0 && rows.length <= query.limit; index--) {
-        const entry = archiveEntries[index];
-        if (entry.projectId !== query.projectId || entry.environment !== query.environment || query.filters.txHash && entry.txHash !== query.filters.txHash || query.filters.authorizationId && entry.authorizationId !== query.filters.authorizationId || query.filters.status && entry.status !== query.filters.status || query.filters.from !== null && entry.createdAt < query.filters.from || query.filters.to !== null && entry.createdAt > query.filters.to) continue;
-        rows.push(entry);
-      }
-      return { ...archivePage(rows, query, snapshot), retention: "process_lifetime" };
     },
     async saveIntent(intent) {
       const existing = intents.get(intent.intentId);

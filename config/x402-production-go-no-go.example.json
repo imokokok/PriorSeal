@@ -7,14 +7,13 @@
     "route": {
       "method": "GET",
       "path": "/v1/verified-action",
-      "description": "PriorSeal Verified Action: one Bazaar resource with server-priced readiness, evidence, fresh-check, and Standard Action service-credit operations. Payment never authorizes or executes the subject-chain transaction.",
+      "description": "PriorSeal Verified Action: one Bazaar resource with server-priced readiness, evidence and Standard Action service-credit operations. Payment never authorizes or executes the subject-chain transaction.",
       "operationParam": "operation",
       "discoveryOperation": "standard-action",
       "pricesByOperation": {
         "readiness": "$0.02",
         "evidence": "$0.02",
         "evidence-bundle": "$0.02",
-        "fresh-check": "$0.02",
         "standard-action": "$0.12"
       }
     }
