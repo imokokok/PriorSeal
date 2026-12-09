@@ -24,16 +24,14 @@ const checks = await Promise.all([
   measurement(/^index-.*\.js$/, 'application entry', { raw: 500_000, gzip: 150_000 }),
   measurement(/^VerifyPage-.*\.js$/, 'receipt verification route', { raw: 32_000, gzip: 10_000 }),
   measurement(/^index-.*\.css$/, 'entry CSS', { raw: 78_000, gzip: 16_000 }),
-  measurement(/^DeveloperHubPage-.*\.css$/, 'developer guide CSS', { raw: 2_500, gzip: 900 }),
+  measurement(/^DeveloperHubPage-.*\.css$/, 'developer guide CSS', { raw: 7_000, gzip: 2_000 }),
   measurement(/^McpPage-.*\.css$/, 'MCP integration CSS', { raw: 11_000, gzip: 3_000 }),
-  measurement(/^CapabilitiesPage-.*\.css$/, 'capabilities CSS', { raw: 5_500, gzip: 1_600 }),
   measurement(/^solutions-page-.*\.css$/, 'solutions CSS', { raw: 8_500, gzip: 2_200 }),
-  measurement(/^KeysPage-.*\.css$/, 'key registry CSS', { raw: 5_000, gzip: 1_500 }),
   measurement(/^SdkPage-.*\.css$/, 'SDK page CSS', { raw: 4_500, gzip: 1_500 }),
   measurement(/^ApiReferencePage-.*\.css$/, 'API page CSS', { raw: 4_500, gzip: 1_500 }),
   measurement(/^PrivacyPage-.*\.css$/, 'privacy page CSS', { raw: 5_200, gzip: 1_700 }),
   measurement(/^OutcomePages-.*\.css$/, 'public outcome CSS', { raw: 9_000, gzip: 2_500 }),
-  measurement(/^VerifyPage-.*\.css$/, 'receipt verification CSS', { raw: 9_500, gzip: 2_500 }),
+  measurement(/^VerifyPage-.*\.css$/, 'receipt verification CSS', { raw: 10_500, gzip: 2_800 }),
 ]);
 
 const javascriptFiles = files.filter((file) => file.endsWith('.js'));

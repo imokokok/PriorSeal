@@ -25,8 +25,8 @@ export function McpPage() {
   return <div className="mcp-guide">
     <header className="mcp-guide__nav">
       <Link to="/" className="mcp-guide__brand" aria-label="PriorSeal home"><PriorSealMark /><span>PriorSeal<small>Verified Action</small></span></Link>
-      <nav aria-label="MCP guide navigation"><a href="#connect">Connect</a><a href="#workflow">Workflow</a><a href="#compatibility">Compatibility</a></nav>
-      <Link className="mcp-guide__cta" to="/developers">Agent developer guide <span>↗</span></Link>
+      <nav aria-label="PriorSeal navigation"><Link to="/developers">Integrate</Link><Link to="/verify">Verify</Link><Link to="/solutions">Solutions</Link></nav>
+      <a className="mcp-guide__cta" href="#connect">Connect MCP <span>↓</span></a>
     </header>
 
     <main id="main-content">

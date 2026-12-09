@@ -5,7 +5,7 @@ import { openStoragePreferences } from '../lib/storage'
 import archive800 from '../assets/images/priorseal-archive-800.jpg'
 import archive1200 from '../assets/images/priorseal-archive-1200.jpg'
 import archive1600 from '../assets/images/priorseal-archive-1600.jpg'
-import { audiences, boundaries, proofSequence, receiptLines, sectionLinks } from './content'
+import { audiences, boundaries, proofSequence, receiptLines } from './content'
 import './landing.css'
 
 function InstitutionMark({ inverse = false }: { inverse?: boolean }) {
@@ -88,13 +88,13 @@ export function LandingPage() {
     <div className="priorseal-museum">
       <header className="museum-nav">
         <InstitutionMark />
-        <nav className={menuOpen ? 'is-open' : ''} aria-label="Homepage navigation" id="homepage-navigation">
-          {sectionLinks.map(([label, id]) => <a href={`#${id}`} key={id} onClick={() => setMenuOpen(false)}>{label}</a>)}
+        <nav className={menuOpen ? 'is-open' : ''} aria-label="PriorSeal navigation" id="homepage-navigation">
+          <Link to="/developers" onClick={() => setMenuOpen(false)}>Integrate</Link>
+          <Link to="/verify" onClick={() => setMenuOpen(false)}>Verify</Link>
           <Link to="/solutions" onClick={() => setMenuOpen(false)}>Solutions</Link>
-          <Link to="/capabilities" onClick={() => setMenuOpen(false)}>Capabilities</Link>
         </nav>
         <button className="museum-nav__menu" type="button" aria-controls="homepage-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}>{menuOpen ? 'Close' : 'Menu'} <span aria-hidden="true">{menuOpen ? '×' : '+'}</span></button>
-        <Link className="museum-nav__entry" to="/developers">Agent developer guide <span>↗</span></Link>
+        <Link className="museum-nav__entry" to="/developers">Start an integration <span>↗</span></Link>
       </header>
 
       <main id="main-content">
@@ -104,8 +104,7 @@ export function LandingPage() {
             <h1 data-route-heading tabIndex={-1}>Agent-ready.<br /><em>User-controlled.</em><br />Independently provable.</h1>
             <p className="museum-hero__statement">Make every high-value Agent action explainable, explicitly authorized and independently provable. PriorSeal connects one bounded authorization to observed EVM or Solana execution, with a signed receipt others can verify independently.</p>
             <div className="museum-actions">
-              <Link className="museum-button" to="/solutions">Choose your path <span>→</span></Link><a className="museum-text-link" href="#flagship">See flagship workflow <span>↓</span></a>
-              <Link className="museum-text-link" to="/capabilities">Review capabilities <span>↗</span></Link>
+              <Link className="museum-button" to="/developers">Build an Agent integration <span>→</span></Link><a className="museum-text-link" href="#chain">See how proof works <span>↓</span></a>
             </div>
             <div className="museum-hero__foot"><span>01 / 06</span><p>Bounded authority and portable evidence for Agents and their users.<br />No custody. No transaction-signing keys.</p><a href="#system" aria-label="Explore the PriorSeal system">↓</a></div>
           </div>
@@ -137,13 +136,13 @@ export function LandingPage() {
         <section className="flagship-solution" id="flagship">
           <header data-reveal>
             <div className="museum-section-id"><span>02</span><p>Flagship workflow</p></div>
-            <div><p className="museum-kicker">INSIGHT + PRIORSEAL</p><h2>Trusted Agent<br /><em>Execution.</em></h2></div>
-            <p>One outcome across separate trust roots: an inspected decision, explicit authority, and reviewable execution.</p>
+            <div><p className="museum-kicker">PRIORSEAL + OPTIONAL DECISION INPUT</p><h2>Trusted Agent<br /><em>Execution.</em></h2></div>
+            <p>PriorSeal records bounded authority and observed execution. Add a separate decision assessment when your policy requires one.</p>
           </header>
           <div className="flagship-solution__path" data-reveal aria-label="Insight and PriorSeal flagship workflow">
-            <article><span>01 / DECISION</span><h3>Insight</h3><p>Signed risk or simulation assessment for the proposed action.</p><a href="/i" target="_blank" rel="noreferrer">Explore Insight <span>↗</span></a></article>
+            <article><span>01 / OPTIONAL INPUT</span><h3>Your policy</h3><p>Use Insight or another decision source if your integration requires one.</p><a href="https://www.oracleinsight.xyz/" target="_blank" rel="noreferrer">Explore Insight <span>↗</span></a></article>
             <article><span>02 / CONTROL</span><h3>Your boundary</h3><p>Your wallet, policy service or Agent runtime decides what must be true before submission.</p><Link to="/integrations/mcp">Integration patterns <span>↗</span></Link></article>
-            <article><span>03 / ACCOUNTABILITY</span><h3>PriorSeal</h3><p>Bind bounded authorization to observed execution with portable evidence.</p><a href="/verify">Verify <span>↗</span></a></article>
+            <article><span>03 / AUTHORITY + PROOF</span><h3>PriorSeal</h3><p>Bind principal-approved authority to observed execution with portable evidence.</p><Link to="/verify">Verify a receipt <span>↗</span></Link></article>
           </div>
           <aside className="flagship-solution__boundary" data-reveal><strong>One promise, clear boundaries.</strong><p>Insight does not authorize or execute. PriorSeal does not issue the risk decision or hold funds. The integrator enforces required checks.</p></aside>
         </section>
@@ -223,10 +222,10 @@ export function LandingPage() {
           <div data-reveal>
             <p className="museum-kicker">DESIGN PARTNERS / AGENT SYSTEMS</p>
             <h2>Prove one controlled<br />Agent action.</h2>
-            <p className="museum-closing__statement">Start with one high-value path. Insight makes the decision evidence explicit; PriorSeal proves whether supported execution matched the signed boundary. Each product remains independently usable; together they form Trusted Agent Execution.</p>
-            <div className="museum-actions"><Link className="museum-button museum-button--light" to="/developers">Build with PriorSeal <span>→</span></Link><Link className="museum-text-link" to="/integrations/mcp">Connect MCP <span>↗</span></Link><a className="museum-text-link" href="https://github.com/imokokok/PriorSeal/issues/new?template=pilot.yml" target="_blank" rel="noreferrer">Propose a pilot <span>↗</span></a><Link className="museum-text-link" to="/capabilities">Review capabilities <span>↗</span></Link></div>
+            <p className="museum-closing__statement">Start with one high-value Agent path. Keep signing and execution in your system; use PriorSeal to connect the approval boundary to observed execution and portable evidence. Add separate decision evidence only when your policy calls for it.</p>
+            <div className="museum-actions"><Link className="museum-button museum-button--light" to="/developers">Build with PriorSeal <span>→</span></Link><Link className="museum-text-link" to="/verify">Review a receipt <span>↗</span></Link><a className="museum-text-link" href="https://github.com/imokokok/PriorSeal/issues/new?template=pilot.yml" target="_blank" rel="noreferrer">Propose a pilot <span>↗</span></a></div>
           </div>
-          <footer><InstitutionMark inverse /><span>Pre-authorized execution proof for Agent-driven actions.</span><span><Link className="museum-footer-link" to="/solutions">Solutions</Link> · <Link className="museum-footer-link" to="/capabilities">Capabilities</Link> · <a className="museum-footer-link" href="https://github.com/imokokok/PriorSeal" target="_blank" rel="noreferrer">Source</a> · <Link className="museum-footer-link" to="/terms">Terms &amp; risk</Link> · <Link className="museum-footer-link" to="/support">Contact</Link> · <button className="museum-footer-link" onClick={openStoragePreferences}>Privacy &amp; storage</button> · © {new Date().getFullYear()}</span></footer>
+          <footer><InstitutionMark inverse /><span>Pre-authorized execution proof for Agent-driven actions.</span><span><Link className="museum-footer-link" to="/developers">Integrate</Link> · <Link className="museum-footer-link" to="/verify">Verify</Link> · <Link className="museum-footer-link" to="/solutions">Solutions</Link> · <a className="museum-footer-link" href="https://github.com/imokokok/PriorSeal" target="_blank" rel="noreferrer">Source</a> · <Link className="museum-footer-link" to="/terms">Terms &amp; risk</Link> · <Link className="museum-footer-link" to="/support">Contact</Link> · <button className="museum-footer-link" onClick={openStoragePreferences}>Privacy &amp; storage</button> · © {new Date().getFullYear()}</span></footer>
         </section>
       </main>
     </div>

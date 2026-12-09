@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ComponentType } from 'react'
-import { BrowserRouter, Route, Routes, useLocation, useNavigationType } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigationType } from 'react-router-dom'
 import { PrivacyPreferences } from './PrivacyPreferences'
 import { LandingPage } from './landing/LandingPage'
 
@@ -11,14 +11,12 @@ const PrivacyPage = lazyPage(() => import('./pages/PrivacyPage'), 'PrivacyPage')
 const PublicTermsPage = lazyPage(() => import('./pages/PublicTermsPage'), 'PublicTermsPage')
 const SupportPage = lazyPage(() => import('./pages/SupportPage'), 'SupportPage')
 const McpPage = lazyPage(() => import('./pages/McpPage'), 'McpPage')
-const CapabilitiesPage = lazyPage(() => import('./pages/CapabilitiesPage'), 'CapabilitiesPage')
 const SolutionsPage = lazyPage(() => import('./pages/SolutionsPage'), 'SolutionsPage')
 const PublicNotFoundPage = lazyPage(() => import('./pages/OutcomePages'), 'PublicNotFoundPage')
 const ReceiptVerifierPage = lazyPage(() => import('./pages/VerifyPage'), 'VerifyPage')
 const ApiReferencePage = lazyPage(() => import('./pages/ApiReferencePage'), 'ApiReferencePage')
 const SdkPage = lazyPage(() => import('./pages/SdkPage'), 'SdkPage')
 const DeveloperHubPage = lazyPage(() => import('./pages/DeveloperHubPage'), 'DeveloperHubPage')
-const KeysPage = lazyPage(() => import('./pages/KeysPage'), 'KeysPage')
 
 type ScrollPosition = { left: number; top: number }
 
@@ -30,7 +28,13 @@ function ScrollManager() {
   useLayoutEffect(() => {
     const previousRestoration = window.history.scrollRestoration
     window.history.scrollRestoration = 'manual'
-    const frame = window.requestAnimationFrame(() => {
+    let observer: MutationObserver | undefined
+    let fallbackTimer: number | undefined
+    const restorePosition = () => {
+      const saved = navigationType === 'POP' ? positions.current.get(location.key) : undefined
+      window.scrollTo(saved ?? { left: 0, top: 0 })
+    }
+    const scrollToHash = () => {
       if (location.hash) {
         let id = location.hash.slice(1)
         try { id = decodeURIComponent(id) } catch { /* Use the literal fragment when it is not URI encoded correctly. */ }
@@ -38,15 +42,30 @@ function ScrollManager() {
         if (target) {
           const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
           target.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' })
-          return
+          observer?.disconnect()
+          if (fallbackTimer !== undefined) window.clearTimeout(fallbackTimer)
+          return true
         }
       }
-      const saved = navigationType === 'POP' ? positions.current.get(location.key) : undefined
-      window.scrollTo(saved ?? { left: 0, top: 0 })
+      return false
+    }
+    const frame = window.requestAnimationFrame(() => {
+      if (!location.hash || scrollToHash()) {
+        if (!location.hash) restorePosition()
+        return
+      }
+      observer = new MutationObserver(() => { if (scrollToHash()) observer?.disconnect() })
+      observer.observe(document.getElementById('root') ?? document.body, { childList: true, subtree: true })
+      fallbackTimer = window.setTimeout(() => {
+        observer?.disconnect()
+        restorePosition()
+      }, 5000)
     })
 
     return () => {
       window.cancelAnimationFrame(frame)
+      observer?.disconnect()
+      if (fallbackTimer !== undefined) window.clearTimeout(fallbackTimer)
       positions.current.set(location.key, { left: window.scrollX, top: window.scrollY })
       window.history.scrollRestoration = previousRestoration
     }
@@ -101,5 +120,5 @@ function RouteFallback() {
 }
 
 export default function RootApp() {
-  return <BrowserRouter><a className="skip-link" href="#main-content">Skip to main content</a><ScrollManager /><RouteAccessibility /><Suspense fallback={<RouteFallback />}><Routes><Route path="/" element={<LandingPage />} /><Route path="/solutions" element={<SolutionsPage />} /><Route path="/capabilities" element={<CapabilitiesPage />} /><Route path="/integrations/mcp" element={<McpPage />} /><Route path="/privacy" element={<PrivacyPage />} /><Route path="/terms" element={<PublicTermsPage />} /><Route path="/support" element={<SupportPage />} /><Route path="/verify" element={<ReceiptVerifierPage />} /><Route path="/api" element={<ApiReferencePage />} /><Route path="/sdk" element={<SdkPage />} /><Route path="/developers" element={<DeveloperHubPage />} /><Route path="/keys" element={<KeysPage />} /><Route path="*" element={<PublicNotFoundPage />} /></Routes></Suspense><PrivacyPreferences /></BrowserRouter>
+  return <BrowserRouter><a className="skip-link" href="#main-content">Skip to main content</a><ScrollManager /><RouteAccessibility /><Suspense fallback={<RouteFallback />}><Routes><Route path="/" element={<LandingPage />} /><Route path="/solutions" element={<SolutionsPage />} /><Route path="/capabilities" element={<Navigate to="/developers#capabilities" replace />} /><Route path="/integrations/mcp" element={<McpPage />} /><Route path="/privacy" element={<PrivacyPage />} /><Route path="/terms" element={<PublicTermsPage />} /><Route path="/support" element={<SupportPage />} /><Route path="/verify" element={<ReceiptVerifierPage />} /><Route path="/api" element={<ApiReferencePage />} /><Route path="/sdk" element={<SdkPage />} /><Route path="/developers" element={<DeveloperHubPage />} /><Route path="/keys" element={<Navigate to="/verify#issuer-trust" replace />} /><Route path="*" element={<PublicNotFoundPage />} /></Routes></Suspense><PrivacyPreferences /></BrowserRouter>
 }

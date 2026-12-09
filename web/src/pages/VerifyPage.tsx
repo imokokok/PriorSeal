@@ -8,7 +8,9 @@ import type {
 import {
   PublicToolShell,
   CodeValue,
+  Empty,
   Field,
+  LoadingState,
   Notice,
   PageHeader,
   Status,
@@ -27,13 +29,13 @@ import {
   saveTrustProfile,
   type TrustProfile,
 } from "../lib/trust-profiles";
-import type { KeyEntry, Receipt, VerificationBundle } from "../types";
+import type { KeyEntry, KeyRegistry, Receipt, VerificationBundle } from "../types";
 import "../verification-result.css";
 import "../verify.css";
 
 export function VerifyPage() {
-  const received = (useLocation().state as { receipt?: Receipt } | null)
-    ?.receipt;
+  const location = useLocation();
+  const received = (location.state as { receipt?: Receipt } | null)?.receipt;
   const [lookup, setLookup] = useState("");
   const [originalFile, setOriginalFile] = useState<File | null>(null);
   const [pendingEvidenceExport, setPendingEvidenceExport] = useState<{
@@ -46,7 +48,11 @@ export function VerifyPage() {
   const [publicKey, setPublicKey] = useState("");
   const [issuer, setIssuer] = useState("");
   const [audience, setAudience] = useState("priorseal");
+  const [registry, setRegistry] = useState<KeyRegistry | null>(null);
   const [registryKeys, setRegistryKeys] = useState<KeyEntry[]>([]);
+  const [registryState, setRegistryState] = useState<"loading" | "ready" | "unavailable">("loading");
+  const [registryError, setRegistryError] = useState("");
+  const [registryRefresh, setRegistryRefresh] = useState(0);
   const [keyTrusted, setKeyTrusted] = useState(false);
   const [profiles, setProfiles] = useState(getTrustProfiles);
   const [profile, setProfile] = useState<TrustProfile | null>(null);
@@ -81,13 +87,19 @@ export function VerifyPage() {
   }, [pendingEvidenceExport]);
 
   useEffect(() => {
+    let active = true;
+    setRegistryState("loading");
+    setRegistryError("");
     api
       .keys()
-      .then((registry) => {
-        setRegistryKeys(registry.keys);
+      .then((value) => {
+        if (!active) return;
+        setRegistry(value);
+        setRegistryKeys(value.keys);
+        setRegistryState("ready");
         const key =
           received &&
-          registry.keys.find(
+          value.keys.find(
             (entry) =>
               entry.keyId === received.keyId &&
               entry.issuer === received.issuer,
@@ -97,10 +109,15 @@ export function VerifyPage() {
           setIssuer(key.issuer);
         }
       })
-      .catch(() => {
-        /* Local verification remains available without registry discovery. */
+      .catch((caught: Error) => {
+        if (!active) return;
+        setRegistry(null);
+        setRegistryKeys([]);
+        setRegistryError(caught.message);
+        setRegistryState("unavailable");
       });
-  }, [received]);
+    return () => { active = false; };
+  }, [received, registryRefresh]);
   useEffect(() => {
     const cleared = () => {
       setProfiles([]);
@@ -715,6 +732,36 @@ export function VerifyPage() {
               </Field>
             </>
           )}
+          <details className="polish-details verifier-issuer-registry" id="issuer-trust" open={location.hash === "#issuer-trust"}>
+            <summary>Published issuer keys</summary>
+            <p className="panel-copy">The public registry helps discover verification material. It is not an independent trust root. Confirm the issuer, audience and key through a separate trusted channel before relying on a receipt.</p>
+            {registryState === "loading" && <LoadingState label="Loading published key registry…" />}
+            {registryState === "unavailable" && <>
+              <Notice tone="warning" title="Issuer registry unavailable">{registryError || "The public key registry could not be loaded."} Local verification with independently supplied keys remains available.</Notice>
+              <button className="text-link" type="button" onClick={() => setRegistryRefresh((value) => value + 1)}>Retry registry lookup →</button>
+            </>}
+            {registryState === "ready" && !registry?.keys.length && <Empty title="No public issuer keys published">The registry returned no keys. Add a key from an independently trusted source to verify locally.</Empty>}
+            {registryState === "ready" && registry && registry.keys.length > 0 ? <>
+              <dl className="data-grid verifier-registry-summary">
+                <div><dt>Issuer</dt><dd>{registry.issuer}</dd></div>
+                <div><dt>Published keys</dt><dd>{registry.keys.length}</dd></div>
+                <div><dt>Active keys</dt><dd>{registry.keys.filter((key) => key.status === "active").length}</dd></div>
+                <div><dt>Registry schema</dt><dd>{registry.schema}</dd></div>
+              </dl>
+              <div className="table-scroll verifier-registry-table">
+                <table>
+                  <thead><tr><th>Key</th><th>Status</th><th>Validity</th><th>Public key</th><th>Action</th></tr></thead>
+                  <tbody>{registry.keys.map((key) => <tr key={key.keyId}>
+                    <td><strong>{key.keyId}</strong><small>{key.algorithm}</small></td>
+                    <td><Status value={key.status} small /></td>
+                    <td>{dateTime(key.validFrom)}<br />{key.validUntil ? `to ${dateTime(key.validUntil)}` : "No expiry published"}</td>
+                    <td><CodeValue value={key.publicKey} /></td>
+                    <td><button className="text-link" type="button" onClick={() => { setProfile(null); setIssuer(key.issuer); setPublicKey(key.publicKey); setKeyTrusted(false); setMessage("Registry key copied into the candidate fields. Confirm its trust independently before verifying."); }}>Use as candidate</button></td>
+                  </tr>)}</tbody>
+                </table>
+              </div>
+            </> : null}
+          </details>
           <Field label="Expected audience">
             <input
               value={audience}
