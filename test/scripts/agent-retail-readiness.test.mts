@@ -4,7 +4,7 @@ import { runAgentRetailReadiness } from '../../scripts/agent-retail-readiness.mj
 
 const origin = 'https://priorseal.example';
 const version = 'a'.repeat(40);
-const verifiedActionPrices = { readiness: '$0.02', evidence: '$0.02', 'evidence-bundle': '$0.02', 'fresh-check': '$0.02', 'standard-action': '$0.12' };
+const verifiedActionPrices = { readiness: '$0.02', evidence: '$0.02', 'evidence-bundle': '$0.02', 'standard-action': '$0.12' };
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
@@ -45,7 +45,7 @@ function mcpJson(body: Record<string, unknown>, protocolVersion?: string) {
 function mcpTools() {
   const names = [
     'priorseal_get_capabilities', 'priorseal_prepare_authorization', 'priorseal_prepare_controlled_execution', 'priorseal_accept_authorization', 'priorseal_get_authorization',
-    'priorseal_observe_execution', 'priorseal_get_observation_job', 'priorseal_get_receipt', 'priorseal_get_evidence_bundle', 'priorseal_get_evidence', 'priorseal_get_fresh_evidence_check', 'priorseal_verify_receipt',
+    'priorseal_observe_execution', 'priorseal_get_observation_job', 'priorseal_get_receipt', 'priorseal_get_evidence_bundle', 'priorseal_get_evidence', 'priorseal_verify_receipt',
   ];
   return names.map((name) => ({
     name,

@@ -1,15 +1,15 @@
-import { getStoragePreference } from './storage'
+import { getStoragePreference, trustProfilesClearedEvent } from './storage'
 import { parseTrustProfile as parseSdkTrustProfile, type TrustProfile as SdkTrustProfile } from 'priorseal-sdk/verifier'
 
 export type TrustProfile = SdkTrustProfile & { name: string }
 const storageKey = 'priorseal.trust-profiles.v1'
 let memory: TrustProfile[] = []
-window.addEventListener('priorseal:trust-clear', () => { memory = [] })
+window.addEventListener(trustProfilesClearedEvent, () => { memory = [] })
 
 export function parseTrustProfile(value: unknown): TrustProfile {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Import a trust profile JSON object.')
   const input = value as Record<string, unknown>
-  // The console accepts drafts. The SDK format uses zero to represent an
+  // The verifier accepts drafts. The SDK format uses zero to represent an
   // unconfirmed draft; only an explicit confirmation may enter saved trust.
   const profile = parseSdkTrustProfile({ ...input, confirmedAt: input.confirmedAt ?? 0 })
   return { ...profile, name: profile.name?.trim() || profile.issuer }
@@ -39,6 +39,12 @@ export function saveTrustProfile(profile: TrustProfile) {
   const profiles = [value, ...getTrustProfiles().filter((entry) => entry.name !== value.name)].slice(0, 20)
   memory = profiles
   if (getStoragePreference() === 'granted') { try { localStorage.setItem(storageKey, JSON.stringify(profiles)) } catch { /* Optional browser saving must not block verification. */ } }
+}
+
+export function clearTrustProfiles() {
+  memory = []
+  try { localStorage.removeItem(storageKey) } catch { /* Clearing optional browser storage is best effort. */ }
+  window.dispatchEvent(new Event(trustProfilesClearedEvent))
 }
 
 export async function keyFingerprint(publicKey: string) {

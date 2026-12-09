@@ -1,12 +1,12 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import type {
   LocalVerificationResult,
   ReviewManifest,
   ReviewResult,
 } from "priorseal-sdk/verifier";
 import {
-  AppShell,
+  PublicToolShell,
   CodeValue,
   Field,
   Notice,
@@ -17,8 +17,8 @@ import { EvidenceRelationshipView } from "../EvidenceRelationshipView";
 import { api } from "../lib/api";
 import { downloadJson } from "../lib/download";
 import { dateTime, verificationText } from "../lib/format";
-import { session } from "../lib/storage";
 import { trackConversion } from "../lib/conversion-measurement";
+import { trustProfilesClearedEvent } from "../lib/storage";
 import {
   getTrustProfiles,
   isConfirmedTrustProfile,
@@ -28,11 +28,10 @@ import {
   type TrustProfile,
 } from "../lib/trust-profiles";
 import type { KeyEntry, Receipt, VerificationBundle } from "../types";
-import "../console-verdict.css";
+import "../verification-result.css";
 import "../verify.css";
 
 export function VerifyPage() {
-  const navigate = useNavigate();
   const received = (useLocation().state as { receipt?: Receipt } | null)
     ?.receipt;
   const [lookup, setLookup] = useState("");
@@ -113,8 +112,8 @@ export function VerifyPage() {
       setInsightProtocol("");
       setInsightTrusted(false);
     };
-    window.addEventListener("priorseal:trust-clear", cleared);
-    return () => window.removeEventListener("priorseal:trust-clear", cleared);
+    window.addEventListener(trustProfilesClearedEvent, cleared);
+    return () => window.removeEventListener(trustProfilesClearedEvent, cleared);
   }, []);
   useEffect(() => {
     verificationRun.current += 1;
@@ -327,12 +326,6 @@ export function VerifyPage() {
       setResult(verified);
       setReviewedReceipt(receipt);
       trackConversion("verification_completed");
-      if (
-        verified.valid &&
-        verified.verificationScope === "LOCAL_COMPLETE" &&
-        trusted
-      )
-        session.saveReceipt(receipt);
     } catch (caught) {
       if (run === verificationRun.current)
         setMessage((caught as Error).message);
@@ -434,7 +427,7 @@ export function VerifyPage() {
           : "Review the remaining relationship or protocol checks before using this as a complete result.";
 
   return (
-    <AppShell>
+    <PublicToolShell>
       <a
         aria-hidden="true"
         download={pendingEvidenceExport?.filename}
@@ -611,7 +604,7 @@ export function VerifyPage() {
             <summary>Import a trust profile</summary>
             <Field
               label="Trust profile JSON"
-              hint="Schema priorseal.trust-profile.v1; issuer, audience, keys and source are required. This console accepts drafts without confirmedAt, then records confirmation when you save. The SDK format requires confirmedAt (0 means unconfirmed)."
+              hint="Schema priorseal.trust-profile.v1; issuer, audience, keys and source are required. This verifier accepts drafts without confirmedAt, then records confirmation when you save. The SDK format requires confirmedAt (0 means unconfirmed)."
             >
               <textarea
                 value={profileRaw}
@@ -1144,18 +1137,6 @@ export function VerifyPage() {
                 Export external check plan
               </button>
             )}
-            {complete && result.receiptId && (
-              <button
-                className="text-link"
-                onClick={() =>
-                  navigate(
-                    `/app/evidence/${encodeURIComponent(result.receiptId!)}`,
-                  )
-                }
-              >
-                Open receipt detail →
-              </button>
-            )}
           </div>
         </section>
       )}
@@ -1170,6 +1151,6 @@ export function VerifyPage() {
           )}
         />
       )}
-    </AppShell>
+    </PublicToolShell>
   );
 }

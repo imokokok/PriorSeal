@@ -120,7 +120,7 @@ async function deploymentCapabilities({ issuer, audience, keyConfigured, policy,
       ],
       verification: "The response embeds a portable verification bundle. Pin issuer-key trust independently and verify locally before relying on claims.",
       boundaries: ["Does not submit transactions or custody keys.", "Does not turn a service payment into execution authority.", "Only receipts already issued by PriorSeal are addressable."],
-      commerce: { x402: evidenceBundleRoute ? { enabled: true, product: "verified_action", resource: "/v1/verified-action", operationParam: "operation", operations: ["evidence", "evidence-bundle", "fresh-check"].map((operation) => ({ operation, price: evidenceBundleRoute.pricesByOperation?.[operation] ?? null })) } : { enabled: false } }
+      commerce: { x402: evidenceBundleRoute ? { enabled: true, product: "verified_action", resource: "/v1/verified-action", operationParam: "operation", operations: ["evidence", "evidence-bundle"].map((operation) => ({ operation, price: evidenceBundleRoute.pricesByOperation?.[operation] ?? null })) } : { enabled: false } }
     },
     integrationReadiness: integrationReadinessRoute ? {
       enabled: true,

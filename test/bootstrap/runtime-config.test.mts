@@ -201,7 +201,7 @@ test('production and staging Wrangler x402 route variables are valid single-reso
   const routeLiterals = [...config.matchAll(/"PRIORSEAL_X402_ROUTES_JSON"\s*:\s*("(?:\\.|[^"\\])*")/g)];
   assert.equal(routeLiterals.length, 2);
 
-  const operations = ['evidence', 'evidence-bundle', 'fresh-check', 'readiness', 'standard-action'];
+  const operations = ['evidence', 'evidence-bundle', 'readiness', 'standard-action'];
   for (const [, literal] of routeLiterals) {
     const routes = JSON.parse(JSON.parse(literal)) as Array<{ path: string; operationParam: string; pricesByOperation: Record<string, string> }>;
     assert.equal(routes.length, 1);

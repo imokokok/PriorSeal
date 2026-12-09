@@ -7,7 +7,7 @@ const endpoint = 'https://priorseal.xyz/mcp'
 const config = JSON.stringify({ type: 'streamable-http', url: endpoint }, null, 2)
 
 const toolGroups = [
-  { title: 'Read, verify & buy', tone: 'read', detail: 'No business-state change. Evidence-export tools return free x402 purchase handoffs, never a free copy of a paid resource.', tools: ['priorseal_get_capabilities', 'priorseal_get_authorization', 'priorseal_get_observation_job', 'priorseal_get_receipt', 'priorseal_get_evidence_bundle', 'priorseal_get_evidence', 'priorseal_get_fresh_evidence_check', 'priorseal_verify_receipt'] },
+  { title: 'Read, verify & buy', tone: 'read', detail: 'No business-state change. Evidence-export tools return free x402 purchase handoffs, never a free copy of a paid resource.', tools: ['priorseal_get_capabilities', 'priorseal_get_authorization', 'priorseal_get_observation_job', 'priorseal_get_receipt', 'priorseal_get_evidence_bundle', 'priorseal_get_evidence', 'priorseal_verify_receipt'] },
   { title: 'Prepare', tone: 'prepare', detail: 'Returns review and signing material only.', tools: ['priorseal_prepare_authorization', 'priorseal_prepare_controlled_execution'] },
   { title: 'Record a reviewed action', tone: 'record', detail: 'Persists service state; may consume configured Agent credits.', tools: ['priorseal_accept_authorization', 'priorseal_observe_execution'] },
 ]
@@ -26,7 +26,7 @@ export function McpPage() {
     <header className="mcp-guide__nav">
       <Link to="/" className="mcp-guide__brand" aria-label="PriorSeal home"><PriorSealMark /><span>PriorSeal<small>Verified Action</small></span></Link>
       <nav aria-label="MCP guide navigation"><a href="#connect">Connect</a><a href="#workflow">Workflow</a><a href="#compatibility">Compatibility</a></nav>
-      <Link className="mcp-guide__console" to="/app">Open console <span>↗</span></Link>
+      <Link className="mcp-guide__cta" to="/developers">Agent developer guide <span>↗</span></Link>
     </header>
 
     <main id="main-content">

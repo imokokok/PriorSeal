@@ -19,7 +19,6 @@ const SUPPORTED_PROTOCOLS = Object.freeze([
   "priorseal.verification-bundle.v1",
   "priorseal.evidence.v1",
   "priorseal.evidence-profile.v1",
-  "priorseal.fresh-evidence-check.v1",
   "priorseal.integration-readiness.v1"
 ]);
 function versionPayload(version, requestId) {

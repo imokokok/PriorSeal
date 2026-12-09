@@ -40,7 +40,7 @@ function credential(value: unknown): ArchiveCredential {
 }
 const exactCallProfile = 'priorseal.execution-profile.exact-call.v1';
 
-/** Selects the built console entry: the first script with type="module" and a src attribute. */
+/** Selects the built public app entry: the first module script with a src attribute. */
 export function selectConsoleEntry(html: string): string | undefined {
   return [...html.matchAll(/<script\b([^>]*)>/gi)]
     .map(([, attributes]) => {
@@ -122,16 +122,16 @@ export async function runReadOnlySmoke({ env = process.env, fetcher = fetch, log
   const htmlPath = env.PRIORSEAL_EXPECTED_HTML_FILE ?? fileURLToPath(new URL('../web/dist/index.html', import.meta.url));
   const localHtml = await readFile(htmlPath, 'utf8');
   const entry = selectConsoleEntry(localHtml);
-  if (!entry || !/^\/assets\/[A-Za-z0-9._-]+\.js$/.test(entry)) throw new Error('Build the current console before checking its deployed asset identity');
-  const pagePaths = ['/', '/integrations/mcp', '/app', '/app/intents/exact-call', '/app/verify', '/app/archive', '/app/quickstart'];
+  if (!entry || !/^\/assets\/[A-Za-z0-9._-]+\.js$/.test(entry)) throw new Error('Build the public site before checking its deployed asset identity');
+  const pagePaths = ['/', '/integrations/mcp', '/developers', '/api', '/sdk', '/keys', '/verify'];
   for (const path of pagePaths) {
     const page = await get(path, { text: true });
     assert(typeof page.body === 'string' && /text\/html/i.test(page.response.headers.get('content-type') ?? '') && /PriorSeal/i.test(page.body) && page.body.includes(entry), `Static page ${path} does not reference the current build`);
   }
   const javascript = await get(entry, { text: true });
   assert(typeof javascript.body === 'string' && /(?:javascript|ecmascript)/i.test(javascript.response.headers.get('content-type') ?? '') && !/^\s*<!doctype/i.test(javascript.body), 'The current JavaScript asset is not being served correctly');
-  const routeAssets = (await readdir(join(dirname(htmlPath), 'assets'))).filter((name) => /^(?:App|McpPage|ExactCallPage|ArchivePage|VerifyPage|OnboardingPage)-[^/]+\.js$/.test(name));
-  assert(['App-', 'McpPage-', 'ExactCallPage-', 'ArchivePage-', 'VerifyPage-', 'OnboardingPage-'].every((prefix) => routeAssets.some((name) => name.startsWith(prefix))), 'The local release build is missing a required public or console route chunk');
+  const routeAssets = (await readdir(join(dirname(htmlPath), 'assets'))).filter((name) => /^(?:McpPage|DeveloperHubPage|ApiReferencePage|SdkPage|KeysPage|VerifyPage)-[^/]+\.js$/.test(name));
+  assert(['McpPage-', 'DeveloperHubPage-', 'ApiReferencePage-', 'SdkPage-', 'KeysPage-', 'VerifyPage-'].every((prefix) => routeAssets.some((name) => name.startsWith(prefix))), 'The public release build is missing a required agent integration or verification route chunk');
   for (const name of routeAssets) {
     const asset = await get(`/assets/${name}`, { text: true });
     assert(typeof asset.body === 'string' && /(?:javascript|ecmascript)/i.test(asset.response.headers.get('content-type') ?? '') && asset.body === await readFile(join(dirname(htmlPath), 'assets', name), 'utf8'), `Deployed route asset ${name} does not match the current release build`);
