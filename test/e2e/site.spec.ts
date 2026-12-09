@@ -44,7 +44,7 @@ test('the homepage points to the Agent flow and keeps solutions secondary', asyn
   await expect(page.getByRole('link', { name: 'Review capabilities' })).toHaveCount(0)
 
   await page.goto('/solutions')
-  await expect(page.getByRole('heading', { level: 1, name: /Choose the outcome, not four tools\./ })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: /Bound one action, review its evidence\./ })).toBeVisible()
   await expect(page.locator('.solution-register__list > article').first()).toContainText('optional decision input')
 })
 
