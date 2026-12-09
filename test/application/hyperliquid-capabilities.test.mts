@@ -4,7 +4,7 @@ import { deploymentCapabilities } from '../../src/application/capabilities.mjs';
 
 const base = {
   issuer: 'test', audience: 'test', keyConfigured: true, proofMode: 'issuer', timestampConfigured: false,
-  witnessConfigured: false, anchorConfigured: false, rpcChainIds: [], store: {}, archiveEnabled: false, now: 1_700_000_000_000,
+  witnessConfigured: false, anchorConfigured: false, rpcChainIds: [], store: {}, now: 1_700_000_000_000,
 };
 
 test('Hyperliquid capability is explicit, policy-gated, and does not pretend to be an EIP-155 chain', async () => {

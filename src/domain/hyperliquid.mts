@@ -76,9 +76,8 @@ export type HyperliquidOutcomeIocOrder = HyperliquidSpotIocOrder & {
 export type HyperliquidIocOrder = HyperliquidSpotIocOrder | HyperliquidPerpIocOrder | HyperliquidOutcomeIocOrder;
 export type HyperliquidIocExecution = HyperliquidSpotIocExecution | (HyperliquidPerpIocOrder & Omit<HyperliquidSpotIocExecution, keyof HyperliquidSpotIocOrder>) | (HyperliquidOutcomeIocOrder & Omit<HyperliquidSpotIocExecution, keyof HyperliquidSpotIocOrder>);
 
-/** Digest-only provenance for responses that remain in the operator's private
- * evidence archive. The receipt stays portable without copying high-volume raw
- * exchange payloads into it. */
+/** Digest-only provenance stays outside the portable receipt so high-volume
+ * raw exchange payloads do not need to be copied into it. */
 export type HyperliquidInfoObservationEvidence = {
   schema: 'priorseal.hyperliquid-info-observation.v1';
   endpointHash: string;

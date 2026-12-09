@@ -55,10 +55,6 @@ function job(value: unknown): boolean {
   return record(value) && hasString(value, 'jobId') && hasString(value, 'state') && (value.input === undefined || record(value.input))
 }
 
-function archiveItem(value: unknown): boolean {
-  return record(value) && hasString(value, 'id') && hasString(value, 'kind') && hasString(value, 'artifactHash') && hasString(value, 'status') && Number.isSafeInteger(value.createdAt)
-}
-
 function agentUsage(value: unknown): boolean {
   return record(value) && hasString(value, 'usageId') && hasString(value, 'accountId') && hasString(value, 'routeId') && hasString(value, 'requestKey') && hasString(value, 'credits') && Number.isSafeInteger(value.reservedAt) && (value.state === 'RESERVED' || value.state === 'CONSUMED' || value.state === 'RELEASED')
 }
@@ -80,8 +76,6 @@ export function validatePriorSealResponse(path: string, value: unknown): void {
     if (!record(value.account) || !hasString(value.account, 'accountId') || !hasString(value.account, 'provisionedCredits') || !hasString(value.account, 'remainingCredits') || (value.account.status !== 'active' && value.account.status !== 'revoked')) invalid(path)
   } else if (route === '/v1/selfserve/claim') {
     if (!record(value.account) || !hasString(value.account, 'accountId') || !hasString(value.account, 'provisionedCredits') || !hasString(value.account, 'remainingCredits') || (value.account.status !== 'active' && value.account.status !== 'revoked') || !hasString(value, 'credential') || !hasString(value, 'credits') || !hasString(value, 'txHash')) invalid(path)
-  } else if (route === '/v1/intents') {
-    if (!record(value.intent) || !hasString(value, 'intentHash') || !record(value.policy)) invalid(path)
   } else if (route === '/v1/authorizations/prepare') {
     if (!record(value.authorization) || !hasString(value.authorization, 'authorizationId') || !record(value.typedData)) invalid(path)
   } else if (route === '/v1/authorizations') {
@@ -110,12 +104,6 @@ export function validatePriorSealResponse(path: string, value: unknown): void {
     if (!receipt(value)) invalid(path)
   } else if (route === '/.well-known/priorseal-keys.json') {
     if (!Array.isArray(value.keys)) invalid(path)
-  } else if (route === '/v1/archive' || route === '/v1/archive/export') {
-    if (Array.isArray(value.items)) {
-      if (!value.items.every(archiveItem) || !hasString(value, 'projectId') || !hasString(value, 'environment')) invalid(path)
-    } else if (!archiveItem(value)) invalid(path)
-  } else if (route.startsWith('/v1/archive/')) {
-    if (!archiveItem(value) || !('artifact' in value)) invalid(path)
   } else {
     invalid(path)
   }

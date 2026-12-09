@@ -125,10 +125,6 @@ export class PriorSealClient {
     )
   }
 
-  createIntent(intent: Intent, options?: RequestOptions) {
-    return this.request<{ intent: Intent; intentHash: string; policy: { allowed: boolean; reasonCodes: string[]; policyId: string | null }; requestId?: string }>('/v1/intents', { method: 'POST', body: JSON.stringify(intent) }, options)
-  }
-
   prepareAuthorization(input: PrepareAuthorizationInput, options?: RequestOptions) {
     return this.request<PreparedAuthorization>('/v1/authorizations/prepare', { method: 'POST', body: JSON.stringify(input) }, options)
   }

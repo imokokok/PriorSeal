@@ -9,7 +9,6 @@ import { createMemoryStore } from "../../infrastructure/persistence/memory-store
 import { createKeyRegistry } from "../../domain/key-registry.mjs";
 import { PriorSealError } from "../../domain/errors.mjs";
 import { assertOnlyFields } from "../../shared/safe-json.mjs";
-import { createIntent } from "../../application/intents/create-intent.mjs";
 import { authorizeIntent } from "../../application/authorizations/authorize-intent.mjs";
 import { AUTHORIZATION_SCHEMA, assertIssuableAuthorization, authorizationTypedData, buildAuthorization, verifyAuthorizedReceipt } from "../../domain/authorization.mjs";
 import { observeExecution } from "../../application/observations/observe-execution.mjs";
@@ -22,11 +21,10 @@ import { buildX402PaymentLedgerEvent, x402PaymentLedgerId } from "../../domain/x
 import { createStaticAssetHandler } from "./static-assets.mjs";
 import { buildVerificationBundle } from "../../domain/verification-bundle.mjs";
 import { buildEvidenceEnvelope } from "../../domain/evidence-api.mjs";
-import { buildIntegrationReadiness, INTEGRATION_READINESS_PATH, INTEGRATION_READINESS_SMOKE_PATH, VERIFIED_ACTION_PATH, VERIFIED_ACTION_READINESS_PATH, signIntegrationReadiness } from "../../domain/integration-readiness.mjs";
+import { buildIntegrationReadiness, INTEGRATION_READINESS_SMOKE_PATH, VERIFIED_ACTION_PATH, VERIFIED_ACTION_READINESS_PATH, signIntegrationReadiness } from "../../domain/integration-readiness.mjs";
 import { assertIssuableIntentInput } from "../../domain/intent.mjs";
 import { evaluateAuthorizationPolicy, evaluateNewIntentPolicyCompatibility } from "../../domain/intent-policy.mjs";
 import { assertEd25519KeyPair } from "../../domain/ed25519.mjs";
-import { createArchiveAccess, archiveEntry, archiveQuery } from "../../application/archive/evidence-archive.mjs";
 import { deploymentCapabilities } from "../../application/capabilities.mjs";
 import { createRequestDeadline } from "./request-deadline.mjs";
 import { createX402PaymentService, discoverX402AvailableNetworks, matchX402Route } from "../../infrastructure/payments/x402-exact-evm.mjs";
@@ -35,7 +33,7 @@ import { handlePriorSealMcpRequest } from "../mcp/priorseal-mcp.mjs";
 import { getAddress } from "viem";
 import { corsHeaders } from "./cors-headers.mjs";
 import { versionPayload } from "./http-metadata.mjs";
-const ERROR_STATUS = Object.freeze({ ARCHIVE_UNAUTHORIZED: 401, ARCHIVE_FORBIDDEN: 403, ARCHIVE_CONFLICT: 409, ARCHIVE_HASH_MISMATCH: 409, ARCHIVE_OBJECT_VERSION_UNSUPPORTED: 409, ARCHIVE_INDEX_MISSING: 404, ARCHIVE_INTEGRITY_FAILURE: 500, ARCHIVE_OBJECT_MISSING: 503, ARCHIVE_STORAGE_NOT_CONFIGURED: 503, ARCHIVE_STORAGE_UNAVAILABLE: 503, ARCHIVE_WRITE_UNVERIFIED: 503, AGENT_CREDENTIAL_REQUIRED: 401, AGENT_CREDENTIAL_INVALID: 403, AGENT_CREDITS_EXHAUSTED: 402, INVALID_JSON: 400, INVALID_REQUEST: 400, UNKNOWN_FIELD: 400, DANGEROUS_JSON_KEY: 400, JSON_TOO_DEEP: 400, INVALID_INTENT: 400, INVALID_AUTHORIZATION: 400, MISSING_AUTHORIZATION_SIGNATURE: 400, INVALID_AUTHORIZATION_SIGNATURE: 400, AUTHORIZATION_AUDIENCE_MISMATCH: 400, AUTHORIZATION_NOT_YET_VALID: 400, AUTHORIZATION_ISSUED_IN_FUTURE: 400, AUTHORIZATION_POLICY_MISMATCH: 409, AUTHORIZATION_EXPIRED: 410, AUTHORIZATION_ALREADY_USED: 409, AUTHORIZATION_NONCE_REUSED: 409, INVALID_TIMESTAMP_EVIDENCE: 400, INVALID_TIMESTAMP_PROFILE: 400, TIMESTAMP_POLICY_MISMATCH: 409, TIMESTAMP_AUTHORIZATION_MISMATCH: 409, TIMESTAMP_RESPONSE_HASH_MISMATCH: 409, TIMESTAMP_METADATA_MISMATCH: 409, INVALID_TIMESTAMP_POLICY: 400, TIMESTAMP_CLOCK_SKEW: 409, TIMESTAMP_AFTER_EXECUTION: 409, INVALID_TIMESTAMP_SIGNATURE: 409, INVALID_TIMESTAMP_CERTIFICATE_USAGE: 409, UNTRUSTED_TIMESTAMP_ROOT: 409, TIMESTAMP_SERVICE_UNAVAILABLE: 503, TIMESTAMP_NOT_CONFIGURED: 503, INVALID_TIMESTAMP_RESPONSE: 502, INVALID_WITNESS_POLICY: 400, INVALID_WITNESS_EVIDENCE: 400, WITNESS_POLICY_MISMATCH: 409, WITNESS_AUTHORIZATION_MISMATCH: 409, WITNESS_ACCEPTANCE_MISMATCH: 409, WITNESS_QUORUM_NOT_MET: 409, WITNESS_QUORUM_UNAVAILABLE: 503, WITNESS_NOT_CONFIGURED: 503, TRANSPARENCY_ANCHOR_REQUIRED: 409, TRANSPARENCY_AFTER_EXECUTION: 409, INVALID_CHAIN_ID: 400, INVALID_TX_HASH: 400, INVALID_ADDRESS: 400, INVALID_ASSET: 400, INVALID_UINT: 400, INVALID_TIME: 400, INVALID_IDENTIFIER: 400, INVALID_CONSTRAINT: 400, ERC4337_ENTRY_POINT_NOT_TRUSTED: 403, ERC4337_ENTRY_POINT_MISMATCH: 409, ERC4337_CODE_HASH_MISMATCH: 409, ERC4337_ACCOUNT_CALL_UNSUPPORTED: 409, ERC4337_ACCOUNT_CALL_MISMATCH: 409, ERC4337_SAFE_ACCOUNT_UNTRUSTED: 409, ERC4337_EVENT_MISMATCH: 409, ERC4337_EIP7702_UNTRUSTED: 403, ERC4337_EIP7702_AUTH_MISMATCH: 409, ERC4337_EIP7702_OPERATION_MISMATCH: 409, ERC4337_EIP7702_TRACE_UNAVAILABLE: 503, UNSUPPORTED_EXECUTION_ADAPTER: 400, INVALID_IDEMPOTENCY_KEY: 400, UNSUPPORTED_MEDIA_TYPE: 415, REQUEST_TOO_LARGE: 413, IDEMPOTENCY_CONFLICT: 409, POLICY_REJECTED: 403, INTENT_NOT_FOUND: 404, AUTHORIZATION_NOT_FOUND: 404, RECEIPT_NOT_FOUND: 404, NOT_FOUND: 404, REQUEST_TIMEOUT: 504, ISSUER_NOT_CONFIGURED: 503, AUTHORIZATION_VERIFIER_UNAVAILABLE: 503, RATE_LIMITER_UNAVAILABLE: 503, RPC_NOT_CONFIGURED: 503, RPC_TIMEOUT: 503, RPC_FAILURE: 503, RPC_UNAVAILABLE: 503, RPC_HTTP_ERROR: 502, RPC_CALL_FAILED: 502, RPC_INVALID_RESPONSE: 502, SOLANA_CLUSTER_MISMATCH: 502 });
+const ERROR_STATUS = Object.freeze({ AGENT_CREDENTIAL_REQUIRED: 401, AGENT_CREDENTIAL_INVALID: 403, AGENT_CREDITS_EXHAUSTED: 402, INVALID_JSON: 400, INVALID_REQUEST: 400, UNKNOWN_FIELD: 400, DANGEROUS_JSON_KEY: 400, JSON_TOO_DEEP: 400, INVALID_INTENT: 400, INVALID_AUTHORIZATION: 400, MISSING_AUTHORIZATION_SIGNATURE: 400, INVALID_AUTHORIZATION_SIGNATURE: 400, AUTHORIZATION_AUDIENCE_MISMATCH: 400, AUTHORIZATION_NOT_YET_VALID: 400, AUTHORIZATION_ISSUED_IN_FUTURE: 400, AUTHORIZATION_POLICY_MISMATCH: 409, AUTHORIZATION_EXPIRED: 410, AUTHORIZATION_ALREADY_USED: 409, AUTHORIZATION_NONCE_REUSED: 409, INVALID_TIMESTAMP_EVIDENCE: 400, INVALID_TIMESTAMP_PROFILE: 400, TIMESTAMP_POLICY_MISMATCH: 409, TIMESTAMP_AUTHORIZATION_MISMATCH: 409, TIMESTAMP_RESPONSE_HASH_MISMATCH: 409, TIMESTAMP_METADATA_MISMATCH: 409, INVALID_TIMESTAMP_POLICY: 400, TIMESTAMP_CLOCK_SKEW: 409, TIMESTAMP_AFTER_EXECUTION: 409, INVALID_TIMESTAMP_SIGNATURE: 409, INVALID_TIMESTAMP_CERTIFICATE_USAGE: 409, UNTRUSTED_TIMESTAMP_ROOT: 409, TIMESTAMP_SERVICE_UNAVAILABLE: 503, TIMESTAMP_NOT_CONFIGURED: 503, INVALID_TIMESTAMP_RESPONSE: 502, INVALID_WITNESS_POLICY: 400, INVALID_WITNESS_EVIDENCE: 400, WITNESS_POLICY_MISMATCH: 409, WITNESS_AUTHORIZATION_MISMATCH: 409, WITNESS_ACCEPTANCE_MISMATCH: 409, WITNESS_QUORUM_NOT_MET: 409, WITNESS_QUORUM_UNAVAILABLE: 503, WITNESS_NOT_CONFIGURED: 503, TRANSPARENCY_ANCHOR_REQUIRED: 409, TRANSPARENCY_AFTER_EXECUTION: 409, INVALID_CHAIN_ID: 400, INVALID_TX_HASH: 400, INVALID_ADDRESS: 400, INVALID_ASSET: 400, INVALID_UINT: 400, INVALID_TIME: 400, INVALID_IDENTIFIER: 400, INVALID_CONSTRAINT: 400, ERC4337_ENTRY_POINT_NOT_TRUSTED: 403, ERC4337_ENTRY_POINT_MISMATCH: 409, ERC4337_CODE_HASH_MISMATCH: 409, ERC4337_ACCOUNT_CALL_UNSUPPORTED: 409, ERC4337_ACCOUNT_CALL_MISMATCH: 409, ERC4337_SAFE_ACCOUNT_UNTRUSTED: 409, ERC4337_EVENT_MISMATCH: 409, ERC4337_EIP7702_UNTRUSTED: 403, ERC4337_EIP7702_AUTH_MISMATCH: 409, ERC4337_EIP7702_OPERATION_MISMATCH: 409, ERC4337_EIP7702_TRACE_UNAVAILABLE: 503, UNSUPPORTED_EXECUTION_ADAPTER: 400, INVALID_IDEMPOTENCY_KEY: 400, UNSUPPORTED_MEDIA_TYPE: 415, REQUEST_TOO_LARGE: 413, IDEMPOTENCY_CONFLICT: 409, POLICY_REJECTED: 403, INTENT_NOT_FOUND: 404, AUTHORIZATION_NOT_FOUND: 404, RECEIPT_NOT_FOUND: 404, NOT_FOUND: 404, REQUEST_TIMEOUT: 504, ISSUER_NOT_CONFIGURED: 503, AUTHORIZATION_VERIFIER_UNAVAILABLE: 503, RATE_LIMITER_UNAVAILABLE: 503, RPC_NOT_CONFIGURED: 503, RPC_TIMEOUT: 503, RPC_FAILURE: 503, RPC_UNAVAILABLE: 503, RPC_HTTP_ERROR: 502, RPC_CALL_FAILED: 502, RPC_INVALID_RESPONSE: 502, SOLANA_CLUSTER_MISMATCH: 502 });
 const AGENT_ACCOUNT_ERROR_STATUS = Object.freeze({ AGENT_OPERATOR_CREDENTIAL_INVALID: 403, AGENT_ACCOUNT_INVALID: 400, AGENT_ACCOUNT_NOT_FOUND: 404, AGENT_ACCOUNT_EXISTS: 409, AGENT_IDEMPOTENCY_REQUIRED: 400 });
 const HYPERLIQUID_ERROR_STATUS = Object.freeze({ INVALID_HYPERLIQUID_ORDER: 400, INVALID_HYPERLIQUID_EXECUTION: 400, INVALID_HYPERLIQUID_CLOID: 400 });
 const CLAIM_ERROR_STATUS = Object.freeze({ CLAIM_INVALID_REQUEST: 400, CLAIM_SIGNATURE_INVALID: 400, CLAIM_TX_NOT_FOUND: 404, CLAIM_TX_NOT_ACCEPTED: 400, CLAIM_TX_SENDER_MISMATCH: 403, CLAIM_TX_FAILED: 400, CLAIM_BELOW_MINIMUM: 400, CLAIM_ACCOUNT_PREEXISTING: 409, CLAIM_ACCOUNT_REVOKED: 403, CLAIM_CHAIN_UNAVAILABLE: 503 });
@@ -57,7 +55,7 @@ function x402JourneyStage(path, requestUrl) {
     return "TARGET_INSPECTED";
   }
 }
-function createHttpServer({ archiveCredentials = null, rpcChainIds, erc4337EntryPoints = [], safe4337Trust = [], eip7702Delegates = [], hyperliquidSpotIocConfigured = false, proofMode, store = createMemoryStore(), agentMeter = null, selfserveClaim = null, x402CreditPacks, issuer = "priorseal-local", privateKeyPem, publicKeyPem, keyId = "default", keyRegistry = createKeyRegistry(publicKeyPem ? [{ issuer, keyId, algorithm: "Ed25519", publicKey: publicKeyPem, status: "active", validFrom: null, validUntil: null }] : []), policy = null, authorizationAudience = "priorseal", verifyContractSignature, timestampProvider = null, requireTimestamp = false, witnessProvider = null, requireWitnessQuorum = false, transparencyProvider = null, observationWorker = null, maxBodyBytes = 64 * 1024, rateLimit = 60, rateLimiter = createMemoryRateLimiter({ limit: rateLimit }), requestTimeoutMs = 15e3, observer = async (request) => {
+function createHttpServer({ rpcChainIds, erc4337EntryPoints = [], safe4337Trust = [], eip7702Delegates = [], hyperliquidSpotIocConfigured = false, proofMode, store = createMemoryStore(), agentMeter = null, selfserveClaim = null, x402CreditPacks, issuer = "priorseal-local", privateKeyPem, publicKeyPem, keyId = "default", keyRegistry = createKeyRegistry(publicKeyPem ? [{ issuer, keyId, algorithm: "Ed25519", publicKey: publicKeyPem, status: "active", validFrom: null, validUntil: null }] : []), policy = null, authorizationAudience = "priorseal", verifyContractSignature, timestampProvider = null, requireTimestamp = false, witnessProvider = null, requireWitnessQuorum = false, transparencyProvider = null, observationWorker = null, maxBodyBytes = 64 * 1024, rateLimit = 60, rateLimiter = createMemoryRateLimiter({ limit: rateLimit }), requestTimeoutMs = 15e3, observer = async (request) => {
   if (request.kind !== "evm-transaction") throw new PriorSealError("UNSUPPORTED_EXECUTION_ADAPTER", `No default HTTP observer for ${request.kind}`);
   return observeEvm(request);
 }, integrationReadinessInspector, corsOrigins = [], trustProxy = false, publicPaidCommerceEnabled = true, x402, version = process.env.PRIORSEAL_BUILD_VERSION ?? "dev", staticDir, logger = null, now = () => Date.now() } = {}) {
@@ -65,12 +63,11 @@ function createHttpServer({ archiveCredentials = null, rpcChainIds, erc4337Entry
     if (!privateKeyPem || !publicKeyPem) throw new TypeError("Issuer private and public keys must be configured together");
     assertEd25519KeyPair(privateKeyPem, publicKeyPem);
   }
-  const archiveAccess = createArchiveAccess(archiveCredentials);
   const serveStaticAsset = staticDir ? createStaticAssetHandler(staticDir) : null;
   const x402Payments = x402 ? createX402PaymentService(x402) : null;
   const readDeploymentCapabilities = async () => {
     const x402AvailableNetworks = x402 ? await discoverX402AvailableNetworks(x402).catch(() => []) : void 0;
-    return deploymentCapabilities({ issuer, audience: authorizationAudience, keyConfigured: Boolean(privateKeyPem && publicKeyPem), policy, proofMode: proofMode ?? (requireTimestamp ? "rfc3161" : requireWitnessQuorum ? "witness-quorum" : "issuer"), timestampConfigured: Boolean(timestampProvider), witnessConfigured: Boolean(witnessProvider), anchorConfigured: Boolean(transparencyProvider), rpcChainIds, erc4337EntryPoints, safe4337Trust, eip7702Delegates, hyperliquidSpotIocConfigured, store, archiveEnabled: Boolean(archiveAccess), contractSignatureConfigured: typeof verifyContractSignature === "function", publicPaidCommerceEnabled, x402, x402AvailableNetworks, agentMeter, selfserveClaim, x402CreditPacks, now: now() });
+    return deploymentCapabilities({ issuer, audience: authorizationAudience, keyConfigured: Boolean(privateKeyPem && publicKeyPem), policy, proofMode: proofMode ?? (requireTimestamp ? "rfc3161" : requireWitnessQuorum ? "witness-quorum" : "issuer"), timestampConfigured: Boolean(timestampProvider), witnessConfigured: Boolean(witnessProvider), anchorConfigured: Boolean(transparencyProvider), rpcChainIds, erc4337EntryPoints, safe4337Trust, eip7702Delegates, hyperliquidSpotIocConfigured, store, contractSignatureConfigured: typeof verifyContractSignature === "function", publicPaidCommerceEnabled, x402, x402AvailableNetworks, agentMeter, selfserveClaim, x402CreditPacks, now: now() });
   };
   return createServer({ requestTimeout: requestTimeoutMs }, async (req, res) => {
     const requestId = typeof req.headers["x-request-id"] === "string" && /^[A-Za-z0-9._-]{1,128}$/.test(req.headers["x-request-id"]) ? req.headers["x-request-id"] : randomUUID();
@@ -88,7 +85,7 @@ function createHttpServer({ archiveCredentials = null, rpcChainIds, erc4337Entry
     let meterOutcome;
     const respond = (status, body, headers = {}) => {
       meterResponseStatus = status;
-      const responseHeaders = { ...cors, ...meterReservation ? { "x-priorseal-usage-id": meterReservation.usageId } : {}, ...path.startsWith("/v1/archive") ? { "cache-control": "private, no-store", vary: "Authorization, Origin" } : {}, ...headers };
+      const responseHeaders = { ...cors, ...meterReservation ? { "x-priorseal-usage-id": meterReservation.usageId } : {}, ...headers };
       if (captureResponse) {
         capturedResponse = { status, body, headers: responseHeaders };
         return;
@@ -108,7 +105,7 @@ function createHttpServer({ archiveCredentials = null, rpcChainIds, erc4337Entry
       if (["GET", "HEAD"].includes(req.method ?? "") && path === "/health/ready") return respond(200, { status: "ready", storage: "health" in store ? await store.health() : "unknown", requestId });
       if (!paidRoute && req.method === "GET" && serveStaticAsset && await serveStaticAsset({ pathname: path, req, res })) return;
       if (!paidRoute && !await rateLimiter.allow(requester(req, trustProxy), now())) return respond(429, errorBody("RATE_LIMITED", "Too many requests", requestId), { "retry-after": "60" });
-      const body = req.method === "POST" ? await readJsonBody(req, path === "/v1/archive" ? Math.max(maxBodyBytes, 1024 * 1024) : maxBodyBytes, deadline.signal) : {};
+      const body = req.method === "POST" ? await readJsonBody(req, maxBodyBytes, deadline.signal) : {};
       if (req.method === "POST" && path === "/v1/experience-events") {
         assertOnlyFields(body, ["event"], "Experience event");
         if (typeof body.event !== "string" || !EXPERIENCE_EVENTS.has(body.event)) throw new PriorSealError("INVALID_REQUEST", "Experience event is not supported");
@@ -305,40 +302,9 @@ function createHttpServer({ archiveCredentials = null, rpcChainIds, erc4337Entry
           requestId
         }, { "cache-control": "no-store" });
       }
-      if (path === "/v1/archive" || path.startsWith("/v1/archive/")) {
-        if (!archiveAccess) throw new PriorSealError("NOT_FOUND", "Project archive is not enabled");
-        const access = archiveAccess.authenticate(typeof req.headers.authorization === "string" ? req.headers.authorization : void 0);
-        if (req.method === "GET" && path === "/v1/archive") return respond(200, await store.listArchiveEntries(archiveQuery(new URL(req.url ?? "/", "http://priorseal.local"), access)));
-        if (req.method === "GET" && path === "/v1/archive/export") {
-          const url = new URL(req.url ?? "/", "http://priorseal.local");
-          if (!url.searchParams.has("limit")) url.searchParams.set("limit", "10");
-          const query = archiveQuery(url, access);
-          if (query.limit > 25) throw new PriorSealError("INVALID_REQUEST", "Archive exports contain at most 25 artifacts per page");
-          return respond(200, await store.listArchiveEntries({ ...query, includeArtifacts: true }));
-        }
-        if (req.method === "POST" && path === "/v1/archive") {
-          if (access.role !== "writer") throw new PriorSealError("ARCHIVE_FORBIDDEN", "This project credential is read-only");
-          assertOnlyFields(body, ["artifact", "supersedesId"], "archive upload");
-          if (body.supersedesId !== void 0 && body.supersedesId !== null && typeof body.supersedesId !== "string") throw new PriorSealError("INVALID_REQUEST", "Invalid superseded archive identifier");
-          const entry = archiveEntry(body.artifact, access, { supersedesId: body.supersedesId, now: now() });
-          if (entry.supersedesId && !await store.getArchiveEntry(access, entry.supersedesId)) throw new PriorSealError("NOT_FOUND", "Superseded entry is not in this project");
-          return respond(201, await store.saveArchiveEntry(entry));
-        }
-        const entryMatch = req.method === "GET" && path.match(/^\/v1\/archive\/([0-9a-f]{64})$/);
-        if (entryMatch) {
-          const entry = await store.getArchiveEntry(access, entryMatch[1]);
-          if (!entry) throw new PriorSealError("NOT_FOUND", "Archive entry not found");
-          return respond(200, entry);
-        }
-        throw new PriorSealError("NOT_FOUND", "Archive route not found");
-      }
       if (req.method === "GET" && path === "/v1/version") return respond(200, versionPayload(version, requestId));
       if (req.method === "GET" && (path === "/openapi/v1.json" || path === "/openapi.json")) {
         return respond(200, openApiSpec(), { "cache-control": "public, max-age=300" });
-      }
-      if (req.method === "POST" && path === "/v1/intents") {
-        const result = await createIntent({ input: body, idempotencyKey: typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : void 0, store, policy, now });
-        return respond(result.replay ? 200 : 201, { ...result.response, requestId }, result.replay ? { "idempotency-replayed": "true" } : {});
       }
       if (req.method === "POST" && path === "/v1/authorizations/prepare") {
         assertIssuableIntentInput(body?.intent);
@@ -458,7 +424,7 @@ function createHttpServer({ archiveCredentials = null, rpcChainIds, erc4337Entry
       }
     };
     try {
-      if (["GET", "HEAD"].includes(req.method ?? "") && isRetiredX402Resource(path)) {
+      if (["GET", "HEAD"].includes(req.method ?? "") && path === INTEGRATION_READINESS_SMOKE_PATH) {
         respond(410, { schema: "priorseal.error.v1", code: "X402_RESOURCE_RETIRED", message: "This x402 resource has been retired. Use the single PriorSeal Verified Action resource and select its operation.", replacement: VERIFIED_ACTION_PATH, requestId }, { link: `<${VERIFIED_ACTION_PATH}>; rel="successor-version"`, "cache-control": "no-store" });
         return;
       }
@@ -714,9 +680,6 @@ function paymentEvidenceId(body) {
 function matchPaidRoute(config, method, path, requestUrl) {
   return matchX402Route(config, method, path, requestUrl);
 }
-function isRetiredX402Resource(path) {
-  return path === INTEGRATION_READINESS_PATH || path === INTEGRATION_READINESS_SMOKE_PATH || /^\/v1\/receipts\/[^/]+\/bundle$/.test(path) || /^\/v1\/evidence\/receipts\/[^/]+(?:\/check)?$/.test(path) || /^\/v1\/agent-credit-packs\/[^/]+\/checkout$/.test(path);
-}
 function assertVerifiedActionQuery(url, operation) {
   const expected = operation === "readiness" ? ["operation", "chainId", "subjectAddress"] : operation === "standard-action" ? ["operation"] : ["operation", "receiptId"];
   const keys = [...url.searchParams.keys()];
@@ -834,17 +797,9 @@ const INTEGRATION_READINESS_OPENAPI = {
     "503": { description: "Issuer key, x402 payment service, or integration-readiness inspection is not configured." }
   }
 };
-const OPENAPI = { openapi: "3.1.0", info: { title: "PriorSeal API", version: "2.0.0", description: "Explicit, pre-execution authorization linked to observed EVM or Solana execution through independently verifiable receipts." }, paths: { "/v1/capabilities": { get: { summary: "Deployment configuration and workflow capabilities" } }, "/v1/verified-action": { get: { summary: "Single dynamically priced PriorSeal Verified Action resource; payment buys service capacity, not transaction authority", parameters: [{ name: "operation", in: "query", required: true, schema: { type: "string", enum: ["readiness", "evidence", "evidence-bundle", "standard-action"] } }, { name: "chainId", in: "query", required: false, schema: { type: "integer", minimum: 1 } }, { name: "subjectAddress", in: "query", required: false, schema: { type: "string", pattern: "^0x[0-9a-fA-F]{40}$" } }, { name: "receiptId", in: "query", required: false, schema: { type: "string", minLength: 1, maxLength: 128 } }], responses: { "200": { description: "Operation-specific Verified Action output. Readiness returns a signed report; evidence operations return portable evidence; standard-action returns an authenticated Credit purchase." }, "400": { description: "Unsupported operation or invalid operation inputs." }, "402": { description: "Payment Required. The PAYMENT-REQUIRED header carries the live x402 v2 quote." } }, "x-operation-responses": { readiness: INTEGRATION_READINESS_OPENAPI.responses["200"] } } }, "/v1/integration-readiness": { get: { summary: "Retired x402 resource. Returns HTTP 410; use /v1/verified-action?operation=readiness.", deprecated: true, responses: { "410": { description: "Retired. Use the Verified Action resource." } } } }, "/v1/agent-credit-packs/{packId}/checkout": { get: { summary: "Retired x402 resource. Returns HTTP 410; use /v1/verified-action?operation=standard-action.", deprecated: true, responses: { "410": { description: "Retired. Use the Verified Action resource." } } } }, "/v1/agent-credit-packs/purchases/{purchaseId}": { get: { summary: "Read the authenticated account\u2019s x402 Credit-pack delivery status" } }, "/v1/archive": { get: { summary: "List private uploaded evidence with a project bearer credential" }, post: { summary: "Archive immutable evidence with a writer credential" } }, "/v1/archive/export": { get: { summary: "Export a private snapshot page including raw artifacts" } }, "/v1/archive/{entryId}": { get: { summary: "Read private project evidence" } }, "/v1/intents": { post: { summary: "Create a legacy unsigned intent draft", deprecated: true, responses: { "201": { description: "Created" } } } }, "/v1/authorizations/prepare": { post: { summary: "Canonicalize an authorization and return EIP-712 typed data or a Solana message" } }, "/v1/authorizations": { post: { summary: "Verify and accept a signed authorization" } }, "/v1/authorizations/{authorizationId}": { get: { summary: "Read authorization state" } }, "/v1/authorizations/{authorizationId}/transparency": { get: { summary: "Read signed transparency evidence and any verified external anchor" } }, "/v1/executions/observe": { post: { summary: "Observe EVM or Solana execution against an authorization; metered success includes its first portable evidence bundle" } }, "/v1/observation-jobs/{jobId}": { get: { summary: "Read automatic finality observation job" } }, "/v1/observation-jobs/{jobId}/status": { get: { summary: "Read lightweight observation job status for polling" } }, "/v1/receipts/{receiptId}": { get: { summary: "Read receipt" } }, "/v1/receipts/{receiptId}/bundle": { get: { summary: "Retired x402 resource. Returns HTTP 410; use /v1/verified-action?operation=evidence-bundle&receiptId={receiptId}.", deprecated: true, responses: { "410": { description: "Retired. Use the Verified Action resource." } } } }, "/v1/evidence/receipts/{receiptId}": { get: { summary: "Retired x402 resource. Returns HTTP 410; use /v1/verified-action?operation=evidence&receiptId={receiptId}.", deprecated: true, responses: { "410": { description: "Retired. Use the Verified Action resource." } } } }, "/v1/receipts/verify": { post: { summary: "Convenience verification, not authority" } }, "/.well-known/priorseal-keys.json": { get: { summary: "Read the issuer public-key registry" } }, "/.well-known/agent8004.json": { get: { summary: "Read the ERC-8004 agent registration record" } }, "/.well-known/priorseal-agent.json": { get: { summary: "Read safe Agent integration discovery" } }, "/v1/version": { get: { summary: "Read service and protocol versions" } }, "/health/live": { get: { summary: "Liveness" } }, "/health/ready": { get: { summary: "Readiness" } } } };
-const RETIRED_X402_OPENAPI_PATHS = /* @__PURE__ */ new Set([
-  "/v1/integration-readiness",
-  "/v1/integration-readiness/smoke",
-  "/v1/agent-credit-packs/{packId}/checkout",
-  "/v1/receipts/{receiptId}/bundle",
-  "/v1/evidence/receipts/{receiptId}",
-  "/v1/evidence/receipts/{receiptId}/check"
-]);
+const OPENAPI = { openapi: "3.1.0", info: { title: "PriorSeal API", version: "2.0.0", description: "Explicit, pre-execution authorization linked to observed EVM or Solana execution through independently verifiable receipts." }, paths: { "/v1/capabilities": { get: { summary: "Deployment configuration and workflow capabilities" } }, "/v1/verified-action": { get: { summary: "Single dynamically priced PriorSeal Verified Action resource; payment buys service capacity, not transaction authority", parameters: [{ name: "operation", in: "query", required: true, schema: { type: "string", enum: ["readiness", "evidence", "evidence-bundle", "standard-action"] } }, { name: "chainId", in: "query", required: false, schema: { type: "integer", minimum: 1 } }, { name: "subjectAddress", in: "query", required: false, schema: { type: "string", pattern: "^0x[0-9a-fA-F]{40}$" } }, { name: "receiptId", in: "query", required: false, schema: { type: "string", minLength: 1, maxLength: 128 } }], responses: { "200": { description: "Operation-specific Verified Action output. Readiness returns a signed report; evidence operations return portable evidence; standard-action returns an authenticated Credit purchase." }, "400": { description: "Unsupported operation or invalid operation inputs." }, "402": { description: "Payment Required. The PAYMENT-REQUIRED header carries the live x402 v2 quote." } }, "x-operation-responses": { readiness: INTEGRATION_READINESS_OPENAPI.responses["200"] } } }, "/v1/agent-credit-packs/purchases/{purchaseId}": { get: { summary: "Read the authenticated account\u2019s x402 Credit-pack delivery status" } }, "/v1/authorizations/prepare": { post: { summary: "Canonicalize an authorization and return EIP-712 typed data or a Solana message" } }, "/v1/authorizations": { post: { summary: "Verify and accept a signed authorization" } }, "/v1/authorizations/{authorizationId}": { get: { summary: "Read authorization state" } }, "/v1/authorizations/{authorizationId}/transparency": { get: { summary: "Read signed transparency evidence and any verified external anchor" } }, "/v1/executions/observe": { post: { summary: "Observe EVM or Solana execution against an authorization; metered success includes its first portable evidence bundle" } }, "/v1/observation-jobs/{jobId}": { get: { summary: "Read automatic finality observation job" } }, "/v1/observation-jobs/{jobId}/status": { get: { summary: "Read lightweight observation job status for polling" } }, "/v1/receipts/{receiptId}": { get: { summary: "Read receipt" } }, "/v1/receipts/verify": { post: { summary: "Convenience verification, not authority" } }, "/.well-known/priorseal-keys.json": { get: { summary: "Read the issuer public-key registry" } }, "/.well-known/agent8004.json": { get: { summary: "Read the ERC-8004 agent registration record" } }, "/.well-known/priorseal-agent.json": { get: { summary: "Read safe Agent integration discovery" } }, "/v1/version": { get: { summary: "Read service and protocol versions" } }, "/health/live": { get: { summary: "Liveness" } }, "/health/ready": { get: { summary: "Readiness" } } } };
 function openApiSpec() {
-  const paths = Object.fromEntries(Object.entries(OPENAPI.paths).filter(([path]) => !RETIRED_X402_OPENAPI_PATHS.has(path)));
+  const paths = OPENAPI.paths;
   return {
     ...OPENAPI,
     paths: {

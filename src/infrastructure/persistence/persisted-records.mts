@@ -8,7 +8,6 @@ type Intent = Parameters<Store['saveIntent']>[0];
 type Observation = Parameters<Store['saveObservation']>[0];
 type AuthorizationRecord = Parameters<Store['saveAuthorization']>[0];
 type Receipt = Parameters<Store['saveReceipt']>[0] & { intentHash: string; execution: { txHash: string }; schema: string; issuer: string; keyId: string; outcome: string; signature?: string };
-type ArchiveEntry = Parameters<Store['saveArchiveEntry']>[0];
 
 function record(value: unknown, label: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError(`Invalid persisted ${label}`);
@@ -81,13 +80,6 @@ export function persistedReceipt(value: unknown): Receipt {
   const execution = record(item.execution, 'receipt.execution');
   string(execution.txHash, 'receipt.execution.txHash');
   return item as Receipt;
-}
-
-export function persistedArchiveEntry(value: unknown): ArchiveEntry {
-  const item = record(persistedJson(value, 'archive entry'), 'archive entry');
-  for (const field of ['id', 'projectId', 'environment', 'kind', 'artifactHash', 'status']) string(item[field], `archive entry.${field}`);
-  integer(item.createdAt, 'archive entry.createdAt');
-  return item as ArchiveEntry;
 }
 
 export function persistedJobInput(value: unknown): ObservationJob['input'] {

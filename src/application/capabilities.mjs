@@ -6,7 +6,7 @@ import { evidenceProfileForExecution, evidenceProfilesForChains, EVIDENCE_API_SC
 import { SUPPORTED_CHAINS } from "../infrastructure/blockchain/evm/chains.mjs";
 import { matchX402Route, X402_STAGING_NETWORKS } from "../infrastructure/payments/x402-exact-evm.mjs";
 import { VERIFIED_ACTION_READINESS_PATH } from "../domain/integration-readiness.mjs";
-async function deploymentCapabilities({ issuer, audience, keyConfigured, policy, proofMode, timestampConfigured, witnessConfigured, anchorConfigured, rpcChainIds, erc4337EntryPoints = [], safe4337Trust = [], eip7702Delegates = [], hyperliquidSpotIocConfigured = false, store, archiveEnabled, contractSignatureConfigured = false, publicPaidCommerceEnabled = true, x402, x402AvailableNetworks, agentMeter = null, selfserveClaim = null, x402CreditPacks, now }) {
+async function deploymentCapabilities({ issuer, audience, keyConfigured, policy, proofMode, timestampConfigured, witnessConfigured, anchorConfigured, rpcChainIds, erc4337EntryPoints = [], safe4337Trust = [], eip7702Delegates = [], hyperliquidSpotIocConfigured = false, store, contractSignatureConfigured = false, publicPaidCommerceEnabled = true, x402, x402AvailableNetworks, agentMeter = null, selfserveClaim = null, x402CreditPacks, now }) {
   let storage = "available";
   try {
     if (store.health) await store.health();
@@ -134,8 +134,7 @@ async function deploymentCapabilities({ issuer, audience, keyConfigured, policy,
       output: "priorseal.integration-readiness.v1",
       activation: { product: "agent_trust_activation", next: "Run a real-target readiness report, then use the published Agent integration and live Credit options to complete one bounded, independently verifiable action." },
       boundary: "Read-only point-in-time EVM RPC configuration and bytecode presence check. It never proves ownership, contract safety, execution authority, or a right to transact."
-    } : { enabled: false },
-    archive: { enabled: archiveEnabled, retention: store.archiveRetention ?? "operator_defined", scope: "project_uploaded_evidence" }
+    } : { enabled: false }
   };
 }
 function chainProductCoverage({ chainId, network, family, authorizers, matchProfile, reviewProfile, matchConfigured, proofMode, proofConfigured, keyConfigured, storage }) {
