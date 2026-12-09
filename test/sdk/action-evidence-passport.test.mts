@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { generateKeyPairSync } from 'node:crypto'
 import { privateKeyToAccount } from 'viem/accounts'
-import { authorizeIntent, authorizationTypedData, buildAuthorization, buildAuthorizedReceipt, buildIntent, buildVerificationBundle } from '../../src/index.mjs'
+import { authorizeIntent, authorizationTypedData, buildAuthorization, buildAuthorizedReceipt, buildIntent, buildVerificationBundle, createMemoryStore, hashJson } from '../../src/index.mjs'
 import { signReceipt } from '../../src/domain/receipt.mjs'
 import { buildReviewManifest, type ReviewManifest, createActionEvidencePassport, verifyActionEvidencePassport } from '../../sdk/dist/verifier.js'
 
