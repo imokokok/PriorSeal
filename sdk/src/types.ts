@@ -26,57 +26,6 @@ export type ContextCommitmentMatch = {
   commitment: ContextCommitment | null
 }
 
-export type HeadlessMarketStateReceipt = {
-  receipt_id: string
-  issued_at: string
-  expires_at: string
-  issuer: string
-  mic: string
-  status: string
-  source: string
-  halt_detection: string
-  coverage?: string
-  reason?: string
-  receipt_mode: string
-  schema_version: string
-  public_key_id: string
-  signature: string
-}
-
-export type HeadlessMarketStateKey = {
-  key_id: string
-  algorithm: 'Ed25519'
-  public_key: string
-}
-
-export type HeadlessMarketStatePolicy = {
-  expectedMic: string
-  allowedStatuses: string[]
-  allowedReceiptModes?: string[]
-  /** Omit only when historical receipts without signed coverage are in scope. */
-  requiredFeedState?: string
-  expectedIssuer?: string
-  expectedSchemaVersion?: string
-}
-
-export type HeadlessMarketStateCheck = {
-  valid: boolean
-  code: 'OK' | 'HEADLESS_MARKET_STATE_REJECTED'
-  reasonCodes: string[]
-  commitment: ContextCommitment
-  coverage: Record<string, unknown> | null
-}
-
-export type HeadlessMarketStatePairResult = {
-  valid: boolean
-  code: 'OK' | 'HEADLESS_MARKET_STATE_PAIR_REJECTED'
-  reasonCodes: string[]
-  authorizationBinding: ContextCommitmentMatch
-  authority: HeadlessMarketStateCheck
-  execution: HeadlessMarketStateCheck
-  executionEvidenceCommitment: ContextCommitment
-}
-
 export type SolanaTransactionMessage = {
   network: 'mainnet-beta'
   messageVersion: 'legacy' | 'v0' | 'v1'
@@ -250,8 +199,7 @@ export type Binding = { bound: boolean; reasonCodes: string[]; [key: string]: un
 export type ComplianceStatus = 'COMPLIANT' | 'NON_COMPLIANT' | 'NOT_ASSESSABLE'
 export type ComplianceAssessment = { schema: 'priorseal.compliance-assessment.v1'; status: ComplianceStatus; reasonCodes: string[] }
 
-/** Retains the historical organization value so older signed artifacts remain verifiable. */
-export type AuthorizationPrincipalType = 'user' | 'organization'
+export type AuthorizationPrincipalType = 'user'
 
 export type Authorization = {
   schema: 'priorseal.authorization.v1' | 'priorseal.authorization.v2'

@@ -2,7 +2,7 @@
 
 PriorSeal's primary offer, **Verified Action**, connects an individual's explicit, pre-execution authorization for an Agent-proposed action to observed EVM or Solana execution through independently verifiable evidence. Design partnerships focus on Agent developers and runtime operators integrating one bounded action and its proof trail. Wallet, policy, risk and transaction systems may take part as components of that Agent integration.
 
-An Agent integration can bind a separately issued quote, simulation, risk assessment or policy decision as optional context. PriorSeal records its digest without interpreting the decision or merging trust roots; [Insight](https://www.oracleinsight.xyz/) is one possible external evidence source.
+An Agent integration can bind a separately issued quote, simulation, risk assessment or policy decision as optional context. PriorSeal records its digest without interpreting the decision or merging trust roots.
 
 ## Suggested two-week pilot
 

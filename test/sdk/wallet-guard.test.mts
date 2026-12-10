@@ -30,7 +30,7 @@ test("wallet guarded action makes the risk-to-receipt path explicit", () => {
 	action = transitionWalletGuardedAction(action, {
 		type: "RISK_EVALUATED",
 		verdict: "ALLOW",
-		decisionId: "insight_decision_001",
+		decisionId: "decision_001",
 		at: 1_800_000_000_000,
 	});
 	action = transitionWalletGuardedAction(action, {

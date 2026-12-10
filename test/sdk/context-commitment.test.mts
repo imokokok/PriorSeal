@@ -4,36 +4,36 @@ import assert from 'node:assert/strict'
 import { matchContextCommitment, matchUniqueContextCommitment } from '../../sdk/dist/index.js'
 import type { ContextCommitment } from '../../sdk/dist/index.js'
 
-const insight: ContextCommitment = {
-  namespace: 'insight.pretrade-pair.v1',
+const externalEvidence: ContextCommitment = {
+  namespace: 'external.decision-evidence.v1',
   algorithm: 'keccak256',
   digest: `0x${'a'.repeat(64)}`,
 }
 
-test('matches a namespaced external assessment without interpreting its semantics', () => {
+test('matches a namespaced external evidence digest without interpreting its semantics', () => {
   const result = matchContextCommitment(
-    { contextCommitments: [insight] },
-    { ...insight, digest: insight.digest.toUpperCase().replace('0X', '0x') },
+    { contextCommitments: [externalEvidence] },
+    { ...externalEvidence, digest: externalEvidence.digest.toUpperCase().replace('0X', '0x') },
   )
-  assert.deepEqual(result, { matched: true, code: 'OK', commitment: insight })
+  assert.deepEqual(result, { matched: true, code: 'OK', commitment: externalEvidence })
 })
 
 test('distinguishes missing, algorithm, and digest mismatches', () => {
   assert.equal(
-    matchContextCommitment({ contextCommitments: [] }, insight).code,
+    matchContextCommitment({ contextCommitments: [] }, externalEvidence).code,
     'CONTEXT_COMMITMENT_MISSING',
   )
   assert.equal(
     matchContextCommitment(
-      { contextCommitments: [{ ...insight, algorithm: 'sha256' }] },
-      insight,
+      { contextCommitments: [{ ...externalEvidence, algorithm: 'sha256' }] },
+      externalEvidence,
     ).code,
     'CONTEXT_COMMITMENT_ALGORITHM_MISMATCH',
   )
   assert.equal(
     matchContextCommitment(
-      { contextCommitments: [{ ...insight, digest: `0x${'b'.repeat(64)}` }] },
-      insight,
+      { contextCommitments: [{ ...externalEvidence, digest: `0x${'b'.repeat(64)}` }] },
+      externalEvidence,
     ).code,
     'CONTEXT_COMMITMENT_DIGEST_MISMATCH',
   )
@@ -41,11 +41,11 @@ test('distinguishes missing, algorithm, and digest mismatches', () => {
 
 test('strict matching rejects an ambiguous namespace without interpreting it', () => {
   const intent = {
-    contextCommitments: [insight, { ...insight, digest: `0x${'b'.repeat(64)}` }],
+    contextCommitments: [externalEvidence, { ...externalEvidence, digest: `0x${'b'.repeat(64)}` }],
   }
 
-  assert.equal(matchContextCommitment(intent, insight).code, 'OK')
-  assert.deepEqual(matchUniqueContextCommitment(intent, insight), {
+  assert.equal(matchContextCommitment(intent, externalEvidence).code, 'OK')
+  assert.deepEqual(matchUniqueContextCommitment(intent, externalEvidence), {
     matched: false,
     code: 'CONTEXT_COMMITMENT_AMBIGUOUS',
     commitment: null,

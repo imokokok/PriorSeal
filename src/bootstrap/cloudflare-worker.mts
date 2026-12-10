@@ -107,7 +107,7 @@ export default {
     if (!isWorkerRoute(pathname)) return withSecurityHeaders(await environment.ASSETS.fetch(request));
     if (pathname === '/i' && ['GET', 'HEAD'].includes(request.method)) {
       console.log(JSON.stringify({ level: 'info', event: 'experience.measurement', name: 'flagship_workflow' }));
-      return withSecurityHeaders(new Response(null, { status: 302, headers: { 'cache-control': 'no-store', location: 'https://www.oracleinsight.xyz/' } }));
+      return withSecurityHeaders(new Response(null, { status: 302, headers: { 'cache-control': 'no-store', location: 'https://priorseal.xyz/' } }));
     }
     if (request.method === 'OPTIONS' && pathname !== '/mcp') {
       try {

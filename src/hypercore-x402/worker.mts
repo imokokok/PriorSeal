@@ -19,7 +19,7 @@ type HypercoreFacilitatorEnv = {
   HYPERCORE_X402_PAY_TO?: string;
   HYPERCORE_X402_EXCHANGE_URL?: string;
   HYPERCORE_X402_MAX_TIMEOUT_SECONDS?: string;
-  /** Secret JSON map: `{ "insight": "…", "priorseal": "…" }`. */
+  /** Secret JSON map for the PriorSeal merchant. */
   HYPERCORE_X402_MERCHANTS_JSON?: string;
 };
 

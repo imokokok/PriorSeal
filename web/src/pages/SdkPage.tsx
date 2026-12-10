@@ -106,7 +106,7 @@ export function SdkPage() {
       </div>
     </section>
 
-    <Notice tone="info" title="Place decision checks before authorization">When using Insight + PriorSeal, verify the Insight assessment and bind its approved digest to the intent before you ask a principal to sign. Your wallet, Safe or Agent runtime must enforce that requirement on the transaction submission path it owns.</Notice>
+    <Notice tone="info" title="Keep external checks in your integration">If your Agent workflow requires external evidence, verify it and bind its approved digest to the intent before asking the user to sign. Your wallet or Agent runtime must enforce that requirement on the transaction submission path it owns.</Notice>
 
     <section className="sdk-workbench">
       <div className="sdk-code panel">

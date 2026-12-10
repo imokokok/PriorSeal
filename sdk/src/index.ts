@@ -49,16 +49,6 @@ export {
 } from "./agent-proposal.js";
 export type { AgentProposal } from "./agent-proposal.js";
 export {
-  HEADLESS_H4_ENTRY_HASH_NAMESPACE,
-  buildHeadlessH4ExactCallIntent,
-  headlessH4EntryHashCommitment,
-  parseHeadlessH4EntryHash,
-} from "./headless-h4.js";
-export type {
-  HeadlessH4EntryHash,
-  HeadlessH4ExactCallInput,
-} from "./headless-h4.js";
-export {
   buildSolanaTransactionIntent,
   encodeSolanaTransactionMessageBytes,
   hashSolanaTransactionMessage,
@@ -117,22 +107,6 @@ export type {
   ERC4337ExecutionEvidence,
   ERC4337EIP7702DelegationEvidence,
 } from "./erc4337.js";
-export * from "./rwa-binding.js";
-export {
-  verifyRwaReceiptBundle,
-  inspectRwaReceiptBundle,
-} from "./rwa-receipt.js";
-export * from "./insight-rwa.js";
-
-
-
-
-
-
-
-
-export * from "./insight-rwa-call.js";
-export * from "./insight-rwa-v2.js";
 export {
   matchContextCommitment,
   matchUniqueContextCommitment,
@@ -217,30 +191,8 @@ export {
   WEB3_AGENT_KIT_CALL_ENVELOPE_NAMESPACE,
   WEB3_AGENT_KIT_POLICY_DECISION_NAMESPACE,
 } from "./web3-agent-kit.js";
-export {
-  HEADLESS_MARKET_STATE_NAMESPACE,
-  canonicalHeadlessMarketStateReceiptBytes,
-  headlessMarketStateCommitment,
-  verifyHeadlessMarketStateReceipt,
-  verifyHeadlessMarketStateReceiptPair,
-} from "./headless-market-state.js";
 export type { PriorSealClientOptions } from "./client.js";
 export type * from "./types.js";
-export {
-  buildCoverageBoundIntent,
-  withCoverageBoundIntent,
-} from "./coverage-binding.js";
-export type { CoverageRequirement } from "./coverage-binding.js";
-export {
-  verifyCoverageReport,
-  coveragePolicyId,
-  coverageReportDigest,
-} from "./insight-coverage.js";
-export type {
-  CoverageTrust,
-  CoveragePolicy,
-  SignedCoverageReport,
-} from "./insight-coverage.js";
 export {
   verifyReceiptLocally,
   buildReviewManifest,

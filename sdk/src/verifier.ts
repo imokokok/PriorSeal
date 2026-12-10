@@ -1,5 +1,4 @@
 import type { KeyEntry, KeyRegistry, Receipt, VerificationBundle, VerificationResult } from './types.js'
-export { verifyRwaReceiptBundle, inspectRwaReceiptBundle } from './rwa-receipt.js'
 import { verifyEd25519 } from './verifier-core.js'
 /** Signature only. Does not establish issuer trust, claims, authorization or finality. */
 export async function verifyReceiptSignature(receipt: Receipt, publicKey: string): Promise<boolean> {
@@ -132,7 +131,3 @@ function externalRequirements(receipt: unknown): ExternalVerificationRequirement
 }
 
 export { authorizationSigningData } from './verifier-core.js'
-export { verifyRwaReport, rwaInstrumentId, rwaPolicyId, rwaReportDigest } from './insight-rwa.js'
-export type { RwaTrust, RwaPolicy, SignedRwaReport } from './insight-rwa.js'
-export { verifyCoverageReport, coveragePolicyId, coverageReportDigest } from './insight-coverage.js'
-export type { CoverageTrust, CoveragePolicy, SignedCoverageReport } from './insight-coverage.js'

@@ -15,7 +15,7 @@ Include what you can of:
 
 ## Scope
 
-In scope: anything that could let authorization or execution evidence be forged, replayed, or accepted when it should fail closed. Examples: cryptographic verification bugs in the SDK and its bridge to `verify-insight-receipt`, temporal-evidence replay and finality checks, intent/capability binding, and the signing/attestation paths of the worker.
+In scope: anything that could let authorization or execution evidence be forged, replayed, or accepted when it should fail closed. Examples include cryptographic verification bugs in the SDK, temporal-evidence replay and finality checks, intent/capability binding, and the signing/attestation paths of the worker.
 
 Out of scope: the _meaning_ of a signed observation (evidence, not endorsement), availability, and reports that only apply to modified or unsigned inputs.
 

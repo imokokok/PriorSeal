@@ -24,18 +24,15 @@ const sourceRoot = join(projectRoot, 'src');
 const frozenExamples = new Map<string, string>([
   ['examples/boundaryattest-paired-v0.2/jcs.reference.mts', '4760729fce5f5d7ddabb6b5e1f2c6818abe4e9fa5b48cfcecc18fa57433262cd'],
   ['examples/boundaryattest-paired-v0.2/verify.reference.mts', '2325c0e4e50f2ab91431d095b817d4a68fd6022a9a0a1a19609a00f93d1b67f4'],
-  ['examples/insight-boundaryattest-three-object-v0.2/verify.reference.mts', '910c319837899d8646cd339c3f529e424568b518fad75af3863b55f8b5cf16aa'],
   ['examples/thoughtproof-sentinel-paired-v1/verify.reference.mts', '074ff61b3127da51eb59c67fdb6bf0d02730ffcdc4eef4d4ad9864f192334c12'],
   ['examples/thoughtproof-sentinel-paired-v2/verify.reference.mts', '749921c3436a498cf931071ff650d19e8f08470206ebf7a156fbc3a400693e20'],
   ['examples/thoughtproof-sentinel-paired-v2-final/verify.reference.mts', '57265552ea729bea37d5c6ce2c979e2455316c2dcb5e947620a80e504c7574bb'],
 ]);
 const sha256 = (path: string): string => createHash('sha256').update(readFileSync(path)).digest('hex');
 const onDemandGeneratorSources = [
-  'scripts/generate-insight-boundaryattest-three-object-vectors.mts',
   'scripts/generate-thoughtproof-sentinel-m2-final-pairs.mts',
   'scripts/generate-thoughtproof-sentinel-m2-vectors.mts',
   'scripts/generate-thoughtproof-sentinel-paired-vectors.mts',
-  'scripts/prepare-wak-p1-run-sheet.mts',
 ].map((path) => join(projectRoot, path));
 const onDemandToolSources = [
   'scripts/check-web-performance.mts',
@@ -43,11 +40,9 @@ const onDemandToolSources = [
   'scripts/compile-contracts.mts',
   'scripts/deploy-worker.mts',
   'scripts/preview-web.mts',
-  'scripts/verify-rwa-execution-profiles.mts',
   'scripts/verify-wak-base-sepolia-router.mts',
   'scripts/verify-wak-frozen-multicall-sheet.mts',
   'scripts/verify-wak-frozen-multicall-sheet-v4.mts',
-  'scripts/verify-interai-d8-03-identity-preflight.mts',
 ].map((path) => join(projectRoot, path));
 const onDemandOperationSources = [
   'scripts/verify-merged-pr-checks.mts',

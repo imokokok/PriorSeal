@@ -34,16 +34,13 @@ test('legacy v1 authorizations remain verifiable', async () => {
   assert.equal((await verifyAuthorization(legacy, { now: 1_001 })).valid, true);
 });
 
-test('new authorization issuance is user-only while historical organization signatures remain verifiable', async () => {
+test('authorization issuance and verification reject organization principals', async () => {
   const userDraft = buildAuthorization({ intent: intentInput, principal: { type: 'user', id: 'user-1', account: account.address }, authorizer: { type: 'eip712', address: account.address }, delegate: { agentId: 'agent-1', executor }, issuedAt: 1_000, notBefore: 1_000, expiresAt: 2_000, authorizationNonce: `0x${'4'.repeat(64)}`, maxUses: '1', audience: 'priorseal', policyHash: `0x${'0'.repeat(64)}` });
-  const organizationDraft = { ...userDraft, principal: { type: 'organization', id: 'legacy-org', account: account.address } };
+  const organizationDraft = { ...userDraft, principal: { type: 'organization', id: 'org-1', account: account.address } };
   assert.throws(() => buildAuthorization(organizationDraft), (error: unknown) => errorCodeIs(error, 'INVALID_AUTHORIZATION'));
-
-  const { authorizationId: _previousId, signature: _previousSignature, ...unsigned } = organizationDraft;
-  const authorization = unsigned as unknown as Parameters<typeof authorizationTypedData>[0];
-  const historical = { ...authorization, signature: await account.signTypedData(authorizationTypedData(authorization)) };
-  const historicalResult = await verifyAuthorization(historical, { now: 1_001 });
-  assert.equal(historicalResult.valid, true, historicalResult.code);
+  const verified = await verifyAuthorization(organizationDraft, { now: 1_001 });
+  assert.equal(verified.valid, false);
+  assert.equal(verified.code, 'INVALID_AUTHORIZATION');
 });
 
 test('new issuance rejects contradictory executor identity without changing historical verification', async () => {
@@ -164,7 +161,7 @@ test('exact-call profile completes despite multi-transfer swap logs when exact t
     ...intentInput,
     schema: 'priorseal.intent.v2',
     executionProfile: 'priorseal.execution-profile.exact-call.v1',
-    intentId: 'insight-swap-exact-call',
+    intentId: 'agent-swap-exact-call',
     action: 'CONTRACT_CALL',
     recipient: router,
     callTarget: router,

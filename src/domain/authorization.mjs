@@ -63,7 +63,7 @@ const AUTHORIZATION_TYPES = Object.freeze({
 function buildAuthorization(inputValue) {
   return buildAuthorizationData(inputValue);
 }
-function buildAuthorizationData(inputValue, allowHistoricalOrganizationPrincipal = false) {
+function buildAuthorizationData(inputValue) {
   assertSafeJson(inputValue);
   const input = assertOnlyFields(inputValue, ["schema", "domain", "authorizationId", "intent", "intentHash", "principal", "authorizer", "delegate", "issuedAt", "notBefore", "expiresAt", "authorizationNonce", "maxUses", "audience", "policyHash", "signature"], "authorization");
   const principal = assertOnlyFields(input.principal, ["type", "id", "account"], "authorization.principal");
@@ -77,7 +77,7 @@ function buildAuthorizationData(inputValue, allowHistoricalOrganizationPrincipal
   const solana = authorizerType === "solana-ed25519";
   if (solana !== (intent.executionProfile === SOLANA_TRANSACTION_PROFILE)) throw new PriorSealError("INVALID_AUTHORIZATION", "Solana Ed25519 authorizations require the Solana transaction execution profile");
   const principalType = String(principal.type ?? "");
-  if (principalType !== "user" && !(allowHistoricalOrganizationPrincipal && principalType === "organization")) throw new PriorSealError("INVALID_AUTHORIZATION", "principal.type must be user for new authorizations");
+  if (principalType !== "user") throw new PriorSealError("INVALID_AUTHORIZATION", "principal.type must be user");
   const issuedAt = unixSeconds(input.issuedAt, "issuedAt");
   const notBefore = unixSeconds(input.notBefore ?? input.issuedAt, "notBefore");
   const expiresAt = unixSeconds(input.expiresAt ?? intent.validUntil, "expiresAt");
@@ -119,7 +119,7 @@ function buildAuthorizationData(inputValue, allowHistoricalOrganizationPrincipal
   return { ...authorization, authorizationId };
 }
 function authorizationTypedData(value) {
-  const authorization = [AUTHORIZATION_SCHEMA, LEGACY_AUTHORIZATION_SCHEMA].includes(value.schema) ? value : buildAuthorizationData(value, true);
+  const authorization = buildAuthorizationData(value);
   if (authorization.authorizer.type === "solana-ed25519") throw new PriorSealError("UNSUPPORTED_SIGNATURE_PROFILE", "Solana authorizations use the PriorSeal Solana message profile, not EIP-712");
   const legacy = authorization.schema === LEGACY_AUTHORIZATION_SCHEMA;
   return {
@@ -148,7 +148,7 @@ function authorizationTypedData(value) {
 async function verifyAuthorization(value, { now = Math.floor(Date.now() / 1e3), audience = "priorseal", verifyContractSignature } = {}) {
   let authorization;
   try {
-    authorization = buildAuthorizationData(value, true);
+    authorization = buildAuthorizationData(value);
   } catch (error) {
     return invalid(errorCode(error) ?? "INVALID_AUTHORIZATION");
   }
@@ -263,7 +263,7 @@ function validateAuthorizedReceiptClaims(receiptValue) {
     const legacy = receipt.schema === LEGACY_AUTHORIZED_RECEIPT_SCHEMA;
     if (legacy && (receipt.executionStatus !== void 0 || receipt.compliance !== void 0)) return invalid("INVALID_RECEIPT");
     if (receipt.domain !== (legacy ? "priorseal/execution-receipt/v2" : "priorseal/execution-receipt/v3")) return invalid("INVALID_DOMAIN");
-    const authorization = buildAuthorizationData(receipt.authorizationEvidence?.authorization, true);
+    const authorization = buildAuthorizationData(receipt.authorizationEvidence?.authorization);
     if (!validateTemporalEvidence(authorization.intent, receipt.execution)) return invalid("INVALID_TEMPORAL_EVIDENCE");
     const acceptance = receipt.authorizationEvidence?.acceptance;
     if (!acceptance || acceptance.authorizationId !== authorization.authorizationId) return invalid("AUTHORIZATION_RECEIPT_MISMATCH");

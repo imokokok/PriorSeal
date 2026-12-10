@@ -136,15 +136,15 @@ export function LandingPage() {
         <section className="flagship-solution" id="flagship">
           <header data-reveal>
             <div className="museum-section-id"><span>02</span><p>Flagship workflow</p></div>
-            <div><p className="museum-kicker">PRIORSEAL + OPTIONAL DECISION INPUT</p><h2>Trusted Agent<br /><em>Execution.</em></h2></div>
-            <p>PriorSeal records bounded authority and observed execution. Add a separate decision assessment when your policy requires one.</p>
+            <div><p className="museum-kicker">AGENT AUTHORIZATION + EVIDENCE</p><h2>Trusted Agent<br /><em>Execution.</em></h2></div>
+            <p>PriorSeal links a user's bounded authorization to the Agent action that follows and the evidence reviewers can inspect.</p>
           </header>
-          <div className="flagship-solution__path" data-reveal aria-label="Insight and PriorSeal flagship workflow">
-            <article><span>01 / OPTIONAL INPUT</span><h3>Your policy</h3><p>Use Insight or another decision source if your integration requires one.</p><a href="https://www.oracleinsight.xyz/" target="_blank" rel="noreferrer">Explore Insight <span>↗</span></a></article>
-            <article><span>02 / CONTROL</span><h3>Your boundary</h3><p>Your wallet, policy service or Agent runtime decides what must be true before submission.</p><Link to="/integrations/mcp">Integration patterns <span>↗</span></Link></article>
-            <article><span>03 / AUTHORITY + PROOF</span><h3>PriorSeal</h3><p>Bind principal-approved authority to observed execution with portable evidence.</p><Link to="/verify">Verify a receipt <span>↗</span></Link></article>
+          <div className="flagship-solution__path" data-reveal aria-label="PriorSeal Agent action workflow">
+            <article><span>01 / PROPOSAL</span><h3>Agent action</h3><p>The Agent prepares one exact action with a clear target, parameters and validity window.</p><Link to="/developers">Build an integration <span>↗</span></Link></article>
+            <article><span>02 / AUTHORITY</span><h3>User approval</h3><p>The wallet owner reviews and signs the bounded action in the integration they control.</p><Link to="/sdk">Use the SDK <span>↗</span></Link></article>
+            <article><span>03 / EVIDENCE</span><h3>PriorSeal receipt</h3><p>PriorSeal links authorization to observed execution for independent review.</p><Link to="/verify">Verify a receipt <span>↗</span></Link></article>
           </div>
-          <aside className="flagship-solution__boundary" data-reveal><strong>One promise, clear boundaries.</strong><p>Insight does not authorize or execute. PriorSeal does not issue the risk decision or hold funds. The integrator enforces required checks.</p></aside>
+          <aside className="flagship-solution__boundary" data-reveal><strong>One promise, clear boundaries.</strong><p>The Agent proposes; the user authorizes; the integrator submits; PriorSeal observes and preserves the evidence.</p></aside>
         </section>
 
         <section className="museum-chain" id="chain">

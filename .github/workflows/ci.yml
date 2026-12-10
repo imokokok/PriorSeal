@@ -169,8 +169,6 @@ jobs:
         run: npm run release:check:pre-browser:prepared
       - name: Verify APS producer inputs and adapter boundaries
         run: npm run test:aps-priorseal
-      - name: RWA v2 durable authorization and receipt workflow (simulation)
-        run: npm run rwa:verify:prepared
       - name: Install isolated execution drill dependency
         run: npm install --prefix "$RUNNER_TEMP/local-evm" --ignore-scripts --no-audit --no-fund ganache@7.9.2
       - name: Exercise local execution and database recovery

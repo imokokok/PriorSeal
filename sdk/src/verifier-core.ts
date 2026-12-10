@@ -182,8 +182,7 @@ function validAuthorizationShape(value: NonNullable<Receipt['authorizationEviden
   const solana = value.authorizer.type === 'solana-ed25519'
   if (value.domain !== (solana ? 'priorseal/authorization/solana/v2' : legacy ? 'priorseal/authorization/v1' : 'priorseal/authorization/v2') || !validIntentShape(value.intent)) return false
   if (!hashPattern.test(value.intentHash) || !/^auth_[0-9a-f]{32}$/.test(value.authorizationId)) return false
-  // Accept organization principals only as historical signed evidence. Current SDK inputs and server issuance are user-only.
-  if (!['user', 'organization'].includes(value.principal.type) || !identifierPattern.test(value.principal.id)) return false
+  if (value.principal.type !== 'user' || !identifierPattern.test(value.principal.id)) return false
   if (solana) {
     if (value.domain !== 'priorseal/authorization/solana/v2' || value.intent.executionProfile !== SOLANA_TRANSACTION_PROFILE
       || !solanaPublicKey(value.principal.account) || !solanaPublicKey(value.authorizer.address) || value.principal.account !== value.authorizer.address

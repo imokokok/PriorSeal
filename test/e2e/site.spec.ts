@@ -22,7 +22,7 @@ test('the Agent path leads to focused integration and review surfaces', async ({
   await openPublicPage(page, '/developers')
   await expect(page.getByRole('heading', { level: 1, name: 'One Agent action, from proposal to proof.' })).toBeVisible()
   await expect(page.getByRole('heading', { level: 2, name: 'Check what this service supports now.' })).toBeVisible()
-  await expect(page.getByText('PriorSeal works with or without Insight.')).toBeVisible()
+  await expect(page.getByText(/If your Agent workflow depends on external evidence/)).toBeVisible()
 
   await page.goto('/integrations/mcp')
   await expect(page.getByRole('heading', { level: 1, name: /Controlled actions,.*ready for agents\./ })).toBeVisible()
@@ -40,6 +40,9 @@ test('the Agent path leads to focused integration and review surfaces', async ({
 
 test('the homepage points to the Agent flow and keeps solutions secondary', async ({ page }) => {
   await openPublicPage(page, '/')
+  const flagship = page.locator('#flagship')
+  await expect(flagship).toContainText('Agent action')
+  await expect(flagship).not.toContainText('Insight')
   await expect(page.getByRole('link', { name: /Build an Agent integration/ })).toHaveAttribute('href', '/developers')
   await expect(page.getByRole('link', { name: 'Review capabilities' })).toHaveCount(0)
 
@@ -51,6 +54,8 @@ test('the homepage points to the Agent flow and keeps solutions secondary', asyn
   await expect(paths.first()).toContainText('User authorization')
   await expect(paths.nth(1)).toContainText('Agent action with decision context')
   await expect(paths.nth(1)).toContainText('Agent reads external evidence')
+  await expect(paths.nth(0)).not.toContainText('Insight')
+  await expect(paths.nth(1)).not.toContainText('Insight')
 })
 
 test('retired pages redirect to their new home', async ({ page }) => {
