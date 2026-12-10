@@ -2,12 +2,12 @@ export const proofSequence = [
   {
     number: '01',
     title: 'Propose',
-    body: 'An Agent or application proposes an exact chain action, including its executor, recipient, asset, amount, validity window and any constrained call fields.',
+    body: 'An Agent runtime proposes an exact chain action, including its executor, recipient, asset, amount, validity window and any constrained call fields.',
   },
   {
     number: '02',
     title: 'Authorize',
-    body: 'A user or organization reviews and approves the canonical intent with EIP-712, ERC-1271, or a supported Solana authorization.',
+    body: 'The user reviews and approves the canonical intent with EIP-712, an ERC-1271 smart wallet, or a supported Solana authorization.',
   },
   {
     number: '03',
@@ -33,16 +33,16 @@ export const proofSequence = [
 
 export const audiences = [
   {
-    label: 'Wallet & Agent builders',
+    label: 'Agent developers',
     text: 'Give an Agent one explicit action boundary without giving it a blank check or a transaction-signing key.',
   },
   {
-    label: 'High-value operations',
-    text: 'Connect a risk assessment, the final approval and the observed result for one consequential treasury or trading path.',
+    label: 'Agent runtime operators',
+    text: 'Connect a user-approved action, its execution result and any external decision evidence the Agent uses.',
   },
   {
-    label: 'Users & reviewers',
-    text: 'Retain a portable record of the decision input, the approval boundary and what the chain actually recorded.',
+    label: 'Agent integration owners',
+    text: 'Give the Agent a portable record that users and independent reviewers can inspect.',
   },
 ] as const
 

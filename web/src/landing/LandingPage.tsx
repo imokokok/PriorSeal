@@ -126,7 +126,7 @@ export function LandingPage() {
             </div>
           </div>
           <dl className="museum-system-index" data-reveal>
-            <div><dt>Authority</dt><dd>EIP-712 EOA<br />ERC-1271 organization</dd></div>
+            <div><dt>Authority</dt><dd>EIP-712 wallet<br />ERC-1271 smart wallet</dd></div>
             <div><dt>Independent order</dt><dd>DigiCert RFC 3161<br />Witness quorum / EVM anchor</dd></div>
             <div><dt>Evidence format</dt><dd>Canonical JSON<br />Ed25519 issuer signature</dd></div>
             <div><dt>Custody boundary</dt><dd>No assets<br />No transaction-signing keys</dd></div>

@@ -1,5 +1,5 @@
 name: Design-partner pilot
-description: Propose a bounded, non-sensitive PriorSeal, Insight, or combined design-partner pilot.
+description: Propose a bounded, non-sensitive PriorSeal Verified Action pilot for an Agent.
 title: "pilot: "
 labels:
   - pilot
@@ -7,15 +7,14 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for exploring a design-partner pilot. This public issue is only for redacted technical collaboration. Do not include wallet addresses, token mints, transaction or signature data, private keys, credentials, customer personal data, confidential counterparties, or commercial terms.
+        Thanks for exploring a PriorSeal Agent pilot. This public issue is only for redacted technical collaboration. Do not include wallet addresses, token mints, transaction or signature data, private keys, credentials, customer personal data, confidential counterparties, or commercial terms.
   - type: dropdown
     id: offer
     attributes:
       label: Offer to evaluate
       options:
-        - PriorSeal — explicit authority and execution evidence
-        - Insight — simulation and decision input
-        - Insight + PriorSeal — decision input, authority, execution and evidence
+        - PriorSeal Verified Action
+        - PriorSeal Verified Action with optional external decision evidence
     validations:
       required: true
   - type: dropdown
@@ -23,11 +22,11 @@ body:
     attributes:
       label: Workflow type
       options:
-        - Solana Jupiter ExactIn guarded swap
-        - EVM exact-call authorization and observation
-        - EVM treasury or agent automation
-        - Wallet or transaction-infrastructure integration
-        - Other bounded execution path
+        - EVM bounded Agent authorization and observation
+        - Solana Agent transaction authorization and observation
+        - Agent action with external decision evidence
+        - Agent wallet or transaction-infrastructure integration
+        - Other bounded Agent action
     validations:
       required: true
   - type: input
@@ -41,14 +40,14 @@ body:
     id: workflow
     attributes:
       label: Workflow and decision boundary
-      description: Describe who proposes, who reviews, and what is constructed and submitted. Use roles, not account addresses or transaction data.
+      description: Describe what the Agent proposes, how the user authorizes it, and which system constructs and submits it. Use roles, not account addresses or transaction data.
     validations:
       required: true
   - type: textarea
     id: authority
     attributes:
       label: Authorization boundary
-      description: Which role authorizes the action, which fields must be bound before execution, and which cases must require a new approval?
+      description: Which user authorizes the action, which fields must be bound before execution, and which cases must require a new approval?
     validations:
       required: true
   - type: textarea

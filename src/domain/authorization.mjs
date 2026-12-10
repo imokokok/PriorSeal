@@ -61,6 +61,9 @@ const AUTHORIZATION_TYPES = Object.freeze({
   ]
 });
 function buildAuthorization(inputValue) {
+  return buildAuthorizationData(inputValue);
+}
+function buildAuthorizationData(inputValue, allowHistoricalOrganizationPrincipal = false) {
   assertSafeJson(inputValue);
   const input = assertOnlyFields(inputValue, ["schema", "domain", "authorizationId", "intent", "intentHash", "principal", "authorizer", "delegate", "issuedAt", "notBefore", "expiresAt", "authorizationNonce", "maxUses", "audience", "policyHash", "signature"], "authorization");
   const principal = assertOnlyFields(input.principal, ["type", "id", "account"], "authorization.principal");
@@ -74,7 +77,7 @@ function buildAuthorization(inputValue) {
   const solana = authorizerType === "solana-ed25519";
   if (solana !== (intent.executionProfile === SOLANA_TRANSACTION_PROFILE)) throw new PriorSealError("INVALID_AUTHORIZATION", "Solana Ed25519 authorizations require the Solana transaction execution profile");
   const principalType = String(principal.type ?? "");
-  if (!["user", "organization"].includes(principalType)) throw new PriorSealError("INVALID_AUTHORIZATION", "principal.type must be user or organization");
+  if (principalType !== "user" && !(allowHistoricalOrganizationPrincipal && principalType === "organization")) throw new PriorSealError("INVALID_AUTHORIZATION", "principal.type must be user for new authorizations");
   const issuedAt = unixSeconds(input.issuedAt, "issuedAt");
   const notBefore = unixSeconds(input.notBefore ?? input.issuedAt, "notBefore");
   const expiresAt = unixSeconds(input.expiresAt ?? intent.validUntil, "expiresAt");
@@ -116,7 +119,7 @@ function buildAuthorization(inputValue) {
   return { ...authorization, authorizationId };
 }
 function authorizationTypedData(value) {
-  const authorization = [AUTHORIZATION_SCHEMA, LEGACY_AUTHORIZATION_SCHEMA].includes(value.schema) ? value : buildAuthorization(value);
+  const authorization = [AUTHORIZATION_SCHEMA, LEGACY_AUTHORIZATION_SCHEMA].includes(value.schema) ? value : buildAuthorizationData(value, true);
   if (authorization.authorizer.type === "solana-ed25519") throw new PriorSealError("UNSUPPORTED_SIGNATURE_PROFILE", "Solana authorizations use the PriorSeal Solana message profile, not EIP-712");
   const legacy = authorization.schema === LEGACY_AUTHORIZATION_SCHEMA;
   return {
@@ -145,7 +148,7 @@ function authorizationTypedData(value) {
 async function verifyAuthorization(value, { now = Math.floor(Date.now() / 1e3), audience = "priorseal", verifyContractSignature } = {}) {
   let authorization;
   try {
-    authorization = buildAuthorization(value);
+    authorization = buildAuthorizationData(value, true);
   } catch (error) {
     return invalid(errorCode(error) ?? "INVALID_AUTHORIZATION");
   }
@@ -177,13 +180,18 @@ function verifySolanaAuthorizationSignature(authorization) {
   return verifyNodeSignature(null, Buffer.from(solanaAuthorizationMessage(authorization)), publicKey, signatureBytes);
 }
 function assertIssuableAuthorization(authorization) {
+  assertUserPrincipal(authorization);
   if (authorization.delegate.executor !== authorization.intent.sender) throw new PriorSealError("INVALID_AUTHORIZATION", "delegate.executor must match intent.sender for new authorizations");
   return authorization;
+}
+function assertUserPrincipal(authorization) {
+  if (authorization.principal.type !== "user") throw new PriorSealError("INVALID_AUTHORIZATION", "only user principals can authorize new Agent actions");
 }
 function erc1271CallData(digest, signature) {
   return encodeFunctionData({ abi: [{ type: "function", name: "isValidSignature", stateMutability: "view", inputs: [{ name: "hash", type: "bytes32" }, { name: "signature", type: "bytes" }], outputs: [{ name: "magicValue", type: "bytes4" }] }], functionName: "isValidSignature", args: [digest, signature] });
 }
 function buildAuthorizationReceipt({ authorization, issuer, keyId = "default", acceptedAt, sequence = 1, previousEntryHash = null }) {
+  assertUserPrincipal(authorization);
   const authorizationHash = hashJson(authorization);
   const entryHash = hashJson({ sequence, authorizationHash, acceptedAt, previousEntryHash });
   return { schema: AUTHORIZATION_RECEIPT_SCHEMA, domain: "priorseal/authorization-receipt/v1", authorizationId: authorization.authorizationId, authorizationHash, intentHash: authorization.intentHash, acceptedAt, sequence, previousEntryHash, entryHash, status: "ACCEPTED", issuer, algorithm: "Ed25519", keyId };
@@ -205,6 +213,7 @@ function verifyAuthorizationReceipt(receiptValue, publicKeyPem) {
 }
 function buildAuthorizedReceipt({ authorization, acceptance, policyEvidence = null, timestampEvidence = null, witnessEvidence = null, transparency = null, execution, issuer, keyId = "default", issuedAt = Math.floor(Date.now() / 1e3), verifierVersion, schema = AUTHORIZED_RECEIPT_SCHEMA }) {
   if (![AUTHORIZED_RECEIPT_SCHEMA, LEGACY_AUTHORIZED_RECEIPT_SCHEMA].includes(schema)) throw new PriorSealError("UNSUPPORTED_SCHEMA", "Authorized receipt schema is not supported");
+  assertUserPrincipal(authorization);
   const intent = authorization.intent;
   if (!validateTemporalEvidence(intent, execution)) throw new PriorSealError("INVALID_TEMPORAL_EVIDENCE", "Execution temporal evidence does not match the signed intent");
   if (!Number.isSafeInteger(issuedAt) || issuedAt <= 0) throw new PriorSealError("INVALID_RECEIPT_TIMELINE", "Receipt issuedAt must be a positive Unix timestamp");
@@ -254,7 +263,7 @@ function validateAuthorizedReceiptClaims(receiptValue) {
     const legacy = receipt.schema === LEGACY_AUTHORIZED_RECEIPT_SCHEMA;
     if (legacy && (receipt.executionStatus !== void 0 || receipt.compliance !== void 0)) return invalid("INVALID_RECEIPT");
     if (receipt.domain !== (legacy ? "priorseal/execution-receipt/v2" : "priorseal/execution-receipt/v3")) return invalid("INVALID_DOMAIN");
-    const authorization = buildAuthorization(receipt.authorizationEvidence?.authorization);
+    const authorization = buildAuthorizationData(receipt.authorizationEvidence?.authorization, true);
     if (!validateTemporalEvidence(authorization.intent, receipt.execution)) return invalid("INVALID_TEMPORAL_EVIDENCE");
     const acceptance = receipt.authorizationEvidence?.acceptance;
     if (!acceptance || acceptance.authorizationId !== authorization.authorizationId) return invalid("AUTHORIZATION_RECEIPT_MISMATCH");

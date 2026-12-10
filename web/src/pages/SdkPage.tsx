@@ -19,7 +19,7 @@ const { accepted } = await priorseal.authorizeWithWallet({
   audience,
   principal: { type: 'user', id: 'user:42' },
   delegate: {
-    agentId: 'agent:treasury',
+    agentId: 'agent:priorseal-demo',
     executor: intent.sender
   }
 }, window.ethereum)

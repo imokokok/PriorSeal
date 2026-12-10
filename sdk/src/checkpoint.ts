@@ -21,7 +21,7 @@ export function parseAuthorizationCheckpoint(value: unknown): AuthorizationCheck
   if (!record(value) || value.schema !== 'priorseal.authorization-checkpoint.v1' || !['PREPARED', 'SIGNED', 'ACCEPTED'].includes(String(value.stage)) || !account(value.account) || !nonempty(value.acceptIdempotencyKey)) throw new TypeError('Invalid authorization checkpoint')
   if (!record(value.request) || !record(value.prepared)) throw new TypeError('Invalid authorization checkpoint request')
   const request = value.request
-  if (!record(request.intent) || !record(request.principal) || !record(request.delegate) || !nonempty(request.principal.id) || !['user', 'organization'].includes(String(request.principal.type)) || !nonempty(request.delegate.agentId) || !account(request.delegate.executor) || (request.account !== undefined && !account(request.account))) throw new TypeError('Invalid authorization checkpoint request')
+  if (!record(request.intent) || !record(request.principal) || !record(request.delegate) || !nonempty(request.principal.id) || request.principal.type !== 'user' || !nonempty(request.delegate.agentId) || !account(request.delegate.executor) || (request.account !== undefined && !account(request.account))) throw new TypeError('Invalid authorization checkpoint request')
   const intent = request.intent
   if (!nonempty(intent.intentId) || !chainId(intent.chainId) || !account(intent.sender) || !account(intent.recipient) || !nonempty(intent.action) || !nonempty(intent.asset) || !nonempty(intent.amount) || (intent.nonce !== undefined && !nonempty(intent.nonce)) || !Number.isSafeInteger(intent.validUntil)) throw new TypeError('Invalid authorization checkpoint intent')
   const prepared = value.prepared

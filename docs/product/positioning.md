@@ -60,7 +60,7 @@ The product hierarchy is **Verified Action → Seal, Witness, Match, and Review 
 
 ## Current product focus
 
-PriorSeal is optimizing for **an Agent runtime or Agent application integrating one consequential onchain action and its portable proof trail**. Agent developers and operators are the primary customers and integration users. The wallet owner remains the principal who explicitly authorizes the bounded action and can inspect the receipt. Product priorities are a clear Agent API, reliable execution observation, one-time recovery, and evidence an independent reviewer can verify. A treasury operator can adopt the same bounded workflow for a defined Agent action path. The current roadmap stays focused on that path and does not expand into generic organization workflow software, SSO, RBAC, hosted team archives, approval chains, or enterprise retention without a new product decision.
+PriorSeal is optimizing for **an Agent runtime or Agent application integrating one consequential onchain action and its portable proof trail**. Agent developers and operators are the only product customers and integration users. The wallet owner remains the individual principal who explicitly authorizes the bounded action and can inspect the receipt. Product priorities are a clear Agent API, reliable execution observation, one-time recovery, and evidence an independent reviewer can verify. The current roadmap stays focused on that path and does not expand into organization workflow software, SSO, RBAC, hosted team archives, approval chains, or enterprise retention.
 
 ## Three independently selectable offers
 

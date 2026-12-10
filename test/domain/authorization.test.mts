@@ -34,6 +34,18 @@ test('legacy v1 authorizations remain verifiable', async () => {
   assert.equal((await verifyAuthorization(legacy, { now: 1_001 })).valid, true);
 });
 
+test('new authorization issuance is user-only while historical organization signatures remain verifiable', async () => {
+  const userDraft = buildAuthorization({ intent: intentInput, principal: { type: 'user', id: 'user-1', account: account.address }, authorizer: { type: 'eip712', address: account.address }, delegate: { agentId: 'agent-1', executor }, issuedAt: 1_000, notBefore: 1_000, expiresAt: 2_000, authorizationNonce: `0x${'4'.repeat(64)}`, maxUses: '1', audience: 'priorseal', policyHash: `0x${'0'.repeat(64)}` });
+  const organizationDraft = { ...userDraft, principal: { type: 'organization', id: 'legacy-org', account: account.address } };
+  assert.throws(() => buildAuthorization(organizationDraft), (error: unknown) => errorCodeIs(error, 'INVALID_AUTHORIZATION'));
+
+  const { authorizationId: _previousId, signature: _previousSignature, ...unsigned } = organizationDraft;
+  const authorization = unsigned as unknown as Parameters<typeof authorizationTypedData>[0];
+  const historical = { ...authorization, signature: await account.signTypedData(authorizationTypedData(authorization)) };
+  const historicalResult = await verifyAuthorization(historical, { now: 1_001 });
+  assert.equal(historicalResult.valid, true, historicalResult.code);
+});
+
 test('new issuance rejects contradictory executor identity without changing historical verification', async () => {
   const mismatchedIntent = { ...intentInput, intentId: 'executor-mismatch', sender: `0x${'b'.repeat(40)}` };
   const authorization = await signedAuthorization(mismatchedIntent, '8');
@@ -47,7 +59,7 @@ test('new issuance rejects contradictory executor identity without changing hist
 
 test('ERC-1271 verifier availability failures remain distinguishable from invalid signatures', async () => {
   const safe = `0x${'c'.repeat(40)}`;
-  const authorization = buildAuthorization({ intent: intentInput, principal: { type: 'organization', id: 'org-1', account: safe }, authorizer: { type: 'eip1271', address: safe }, delegate: { agentId: 'agent-1', executor }, issuedAt: 1_000, notBefore: 1_000, expiresAt: 2_000, authorizationNonce: `0x${'a'.repeat(64)}`, maxUses: '1', audience: 'priorseal', policyHash: `0x${'0'.repeat(64)}`, signature: '0x01' });
+  const authorization = buildAuthorization({ intent: intentInput, principal: { type: 'user', id: 'user-1', account: safe }, authorizer: { type: 'eip1271', address: safe }, delegate: { agentId: 'agent-1', executor }, issuedAt: 1_000, notBefore: 1_000, expiresAt: 2_000, authorizationNonce: `0x${'a'.repeat(64)}`, maxUses: '1', audience: 'priorseal', policyHash: `0x${'0'.repeat(64)}`, signature: '0x01' });
   const unavailable = await verifyAuthorization(authorization, { now: 1_001, verifyContractSignature: async () => { const error: Error & { code?: string } = new Error('RPC unavailable'); error.code = 'AUTHORIZATION_VERIFIER_UNAVAILABLE'; throw error; } });
   assert.equal(unavailable.code, 'AUTHORIZATION_VERIFIER_UNAVAILABLE');
   assert.equal((await verifyAuthorization(authorization, { now: 1_001, verifyContractSignature: async () => false })).code, 'INVALID_AUTHORIZATION_SIGNATURE');

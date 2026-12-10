@@ -6,7 +6,7 @@ import { buildAuthorization } from '../../src/domain/authorization.mjs';
 const contractAddress = `0x${'c'.repeat(40)}`;
 const authorization = buildAuthorization({
   intent: { intentId: 'erc1271-test', chainId: 8453, action: 'TRANSFER', asset: 'eip155:8453/native', amount: '1', sender: `0x${'a'.repeat(40)}`, recipient: `0x${'b'.repeat(40)}`, validUntil: 2_000, nonce: '1' },
-  principal: { type: 'organization', id: 'contract-owner', account: contractAddress },
+  principal: { type: 'user', id: 'contract-wallet-owner', account: contractAddress },
   authorizer: { type: 'eip1271', address: contractAddress },
   delegate: { agentId: 'test-agent', executor: `0x${'a'.repeat(40)}` },
   issuedAt: 1_000,
