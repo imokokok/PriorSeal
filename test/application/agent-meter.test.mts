@@ -11,7 +11,7 @@ const config = parseAgentMeterConfig({
   creditUnitUsd: '0.01',
   operatorCredentialHash: agentCredentialHash('operator-secret-that-is-long-enough-for-a-commercial-service-boundary'),
   accounts: [{ accountId: 'agent:alpha', credentialHash: agentCredentialHash(secret), provisionedCredits: '2', status: 'active' }],
-  routes: [{ routeId: 'prepare', method: 'POST', path: '/v1/authorizations/prepare', credits: '1' }],
+  routes: [{ routeId: 'authorization-acceptance', method: 'POST', path: '/v1/authorizations', credits: '1' }],
 });
 
 test('agent meter publishes exact decimal credit prices and rejects incomplete price configuration', () => {
@@ -28,25 +28,25 @@ test('agent meter publishes exact decimal credit prices and rejects incomplete p
 test('agent meter reserves idempotently, releases failed calls and stops exhausted agents', async () => {
   const meter = createAgentMeter(config, createMemoryStore());
   assert.ok(meter);
-  const first = await meter.authorize({ method: 'POST', pathname: '/v1/authorizations/prepare', credential: secret, requestKey: 'agent-call-1', now: 1000 });
+  const first = await meter.authorize({ method: 'POST', pathname: '/v1/authorizations', credential: secret, requestKey: 'agent-call-1', now: 1000 });
   assert.ok(first);
-  const replay = await meter.authorize({ method: 'POST', pathname: '/v1/authorizations/prepare', credential: secret, requestKey: 'agent-call-1', now: 1001 });
+  const replay = await meter.authorize({ method: 'POST', pathname: '/v1/authorizations', credential: secret, requestKey: 'agent-call-1', now: 1001 });
   assert.equal(replay?.reservation.usageId, first.reservation.usageId);
   assert.equal((await meter.settle(first.reservation, 'RELEASED'))?.state, 'RELEASED');
-  const second = await meter.authorize({ method: 'POST', pathname: '/v1/authorizations/prepare', credential: secret, requestKey: 'agent-call-2', now: 1002 });
+  const second = await meter.authorize({ method: 'POST', pathname: '/v1/authorizations', credential: secret, requestKey: 'agent-call-2', now: 1002 });
   assert.ok(second);
   assert.equal((await meter.settle(second.reservation, 'CONSUMED'))?.state, 'CONSUMED');
-  const third = await meter.authorize({ method: 'POST', pathname: '/v1/authorizations/prepare', credential: secret, requestKey: 'agent-call-3', now: 1003 });
+  const third = await meter.authorize({ method: 'POST', pathname: '/v1/authorizations', credential: secret, requestKey: 'agent-call-3', now: 1003 });
   assert.ok(third);
   await meter.settle(third.reservation, 'CONSUMED');
-  await assert.rejects(meter.authorize({ method: 'POST', pathname: '/v1/authorizations/prepare', credential: secret, requestKey: 'agent-call-4', now: 1004 }), { code: 'AGENT_CREDITS_EXHAUSTED' });
+  await assert.rejects(meter.authorize({ method: 'POST', pathname: '/v1/authorizations', credential: secret, requestKey: 'agent-call-4', now: 1004 }), { code: 'AGENT_CREDITS_EXHAUSTED' });
 });
 
 test('agent meter rejects uncredentialed calls and leaves unrelated routes alone', async () => {
   const meter = createAgentMeter(config, createMemoryStore());
   assert.ok(meter);
   assert.equal(await meter.authorize({ method: 'GET', pathname: '/health/live', credential: undefined, requestKey: undefined, now: 1000 }), null);
-  await assert.rejects(meter.authorize({ method: 'POST', pathname: '/v1/authorizations/prepare', credential: undefined, requestKey: 'agent-call-1', now: 1000 }), { code: 'AGENT_CREDENTIAL_REQUIRED' });
+  await assert.rejects(meter.authorize({ method: 'POST', pathname: '/v1/authorizations', credential: undefined, requestKey: 'agent-call-1', now: 1000 }), { code: 'AGENT_CREDENTIAL_REQUIRED' });
 });
 
 test('operator-issued accounts can be inspected, topped up, and revoked without configuration overwriting revocation', async () => {
@@ -56,7 +56,7 @@ test('operator-issued accounts can be inspected, topped up, and revoked without 
     creditUnitUsd: '0.01',
     operatorCredentialHash: agentCredentialHash(operatorSecret),
   accounts: [{ accountId: 'agent:bootstrap', credentialHash: agentCredentialHash(secret), provisionedCredits: '1', status: 'active' }],
-    routes: [{ routeId: 'prepare', method: 'POST', path: '/v1/authorizations/prepare', credits: '1' }],
+    routes: [{ routeId: 'authorization-acceptance', method: 'POST', path: '/v1/authorizations', credits: '1' }],
   }), createMemoryStore());
   assert.ok(meter);
   const issued = await meter.operator.issue({ operatorCredential: operatorSecret, accountId: 'agent:issued', provisionedCredits: '2' });
@@ -74,9 +74,9 @@ test('operator-issued accounts can be inspected, topped up, and revoked without 
   await assert.rejects(meter.operator.issue({ operatorCredential: operatorSecret, accountId: 'agent:issued', provisionedCredits: '1' }), { code: 'AGENT_ACCOUNT_EXISTS' });
   assert.equal((await meter.operator.revoke({ operatorCredential: operatorSecret, accountId: 'agent:issued' })).status, 'revoked');
   await assert.rejects(meter.inspect(issued.credential), { code: 'AGENT_CREDENTIAL_INVALID' });
-  await meter.authorize({ method: 'POST', pathname: '/v1/authorizations/prepare', credential: secret, requestKey: 'bootstrap-call-1', now: 1000 });
+  await meter.authorize({ method: 'POST', pathname: '/v1/authorizations', credential: secret, requestKey: 'bootstrap-call-1', now: 1000 });
   await meter.operator.revoke({ operatorCredential: operatorSecret, accountId: 'agent:bootstrap' });
-  await assert.rejects(meter.authorize({ method: 'POST', pathname: '/v1/authorizations/prepare', credential: secret, requestKey: 'bootstrap-call-2', now: 1001 }), { code: 'AGENT_CREDENTIAL_INVALID' });
+  await assert.rejects(meter.authorize({ method: 'POST', pathname: '/v1/authorizations', credential: secret, requestKey: 'bootstrap-call-2', now: 1001 }), { code: 'AGENT_CREDENTIAL_INVALID' });
 });
 
 test('x402 checkout tops up a fixed credit pack exactly once and never turns a payment into signing authority', async () => {

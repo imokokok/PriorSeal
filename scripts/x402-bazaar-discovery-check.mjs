@@ -103,7 +103,7 @@ function paidRoutes(capabilities) {
   const route = requireRecord(x402.routes[0], "PriorSeal capabilities contain an invalid x402 route");
   if (route.method !== "GET" || route.path !== "/v1/verified-action" || route.operationParam !== "operation" || !isRecord(route.pricesByOperation)) throw new TypeError("PriorSeal x402 catalog must expose one operation-priced Verified Action resource");
   const operations = Object.keys(route.pricesByOperation).sort();
-  if (JSON.stringify(operations) !== JSON.stringify(["evidence", "evidence-bundle", "readiness", "standard-action"])) throw new TypeError("PriorSeal Verified Action operation price list is incomplete or contains unexpected operations");
+  if (JSON.stringify(operations) !== JSON.stringify(["standard-action"])) throw new TypeError("PriorSeal Verified Action operation price list is incomplete or contains unexpected operations");
   return [paidRoute(route.path)];
 }
 function paidRoute(path) {

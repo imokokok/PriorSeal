@@ -8,7 +8,7 @@ function x402PaymentLedgerId(context, resourceUrl) {
   return `xpl_${hashJson({ paymentPayloadHash: hashJson(context.payload), requirement: context.requirement, resourceUrl }).slice(0, 32)}`;
 }
 function buildX402PaymentLedgerEvent(input) {
-  const { type, context, resourceUrl, occurredAt, responseStatus, responseBody, settlement, settlementAttempts, paymentEvidenceId } = input;
+  const { type, context, resourceUrl, occurredAt, responseStatus, responseBody, settlement, settlementAttempts } = input;
   if (!["PAYMENT_AUTHORIZED", "RESOURCE_WITHHELD", "SETTLEMENT_FAILED", "SETTLEMENT_UNKNOWN", "DELIVERED"].includes(type)) throw new TypeError("Unsupported x402 payment ledger event type");
   assertSafeJson(context.payload);
   assertRequirement(context.requirement);
@@ -17,8 +17,7 @@ function buildX402PaymentLedgerEvent(input) {
   if (responseStatus !== void 0 && (!Number.isInteger(responseStatus) || responseStatus < 100 || responseStatus > 599)) throw new TypeError("Invalid x402 payment ledger response status");
   if (settlement !== void 0) assertSettlement(settlement, context.requirement.network);
   if (settlementAttempts !== void 0 && (!Number.isSafeInteger(settlementAttempts) || settlementAttempts < 1 || settlementAttempts > 2)) throw new TypeError("Invalid x402 payment ledger settlement attempt count");
-  if (paymentEvidenceId !== void 0 && !/^psp_[0-9a-f]{32}$/.test(paymentEvidenceId)) throw new TypeError("Invalid x402 payment evidence identifier");
-  assertEventConsistency({ type, responseStatus, responseBody, settlement, settlementAttempts, paymentEvidenceId });
+  assertEventConsistency({ type, responseStatus, responseBody, settlement, settlementAttempts });
   const paymentPayloadHash = hashJson(context.payload);
   const resource = {
     url: resourceUrl,
@@ -34,8 +33,7 @@ function buildX402PaymentLedgerEvent(input) {
     requirement: context.requirement,
     resource,
     ...settlement === void 0 ? {} : { settlement },
-    ...settlementAttempts === void 0 ? {} : { settlementAttempts },
-    ...paymentEvidenceId === void 0 ? {} : { paymentEvidenceId }
+    ...settlementAttempts === void 0 ? {} : { settlementAttempts }
   };
   return { ...unsigned, eventId: `xle_${hashJson(unsigned).slice(0, 32)}` };
 }

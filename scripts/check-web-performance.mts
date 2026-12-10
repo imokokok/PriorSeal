@@ -22,11 +22,11 @@ async function measurement(pattern: RegExp, label: string, limits: BudgetLimits)
 const checks = await Promise.all([
   // The public agent site keeps the first load bounded while route tools stay split into deferred chunks.
   measurement(/^index-.*\.js$/, 'application entry', { raw: 500_000, gzip: 150_000 }),
+  measurement(/^DeveloperHubPage-.*\.js$/, 'default Agent entry', { raw: 50_000, gzip: 16_000 }),
   measurement(/^VerifyPage-.*\.js$/, 'receipt verification route', { raw: 32_000, gzip: 10_000 }),
   measurement(/^index-.*\.css$/, 'entry CSS', { raw: 78_000, gzip: 16_000 }),
-  measurement(/^DeveloperHubPage-.*\.css$/, 'developer guide CSS', { raw: 7_000, gzip: 2_000 }),
+  measurement(/^DeveloperHubPage-.*\.css$/, 'default Agent page CSS', { raw: 7_000, gzip: 2_000 }),
   measurement(/^McpPage-.*\.css$/, 'MCP integration CSS', { raw: 11_000, gzip: 3_000 }),
-  measurement(/^solutions-page-.*\.css$/, 'solutions CSS', { raw: 8_500, gzip: 2_200 }),
   measurement(/^SdkPage-.*\.css$/, 'SDK page CSS', { raw: 4_500, gzip: 1_500 }),
   measurement(/^ApiReferencePage-.*\.css$/, 'API page CSS', { raw: 4_500, gzip: 1_500 }),
   measurement(/^PrivacyPage-.*\.css$/, 'privacy page CSS', { raw: 5_200, gzip: 1_700 }),
@@ -43,7 +43,7 @@ const deferredChunks = await Promise.all(javascriptFiles
   }));
 const oversizedChunks = deferredChunks.filter(({ raw, gzip }) => raw > 700_000 || gzip > 190_000);
 
-const initial = checks.filter(({ label }) => ['application entry', 'entry CSS'].includes(label));
+const initial = checks.filter(({ label }) => ['application entry', 'default Agent entry', 'entry CSS', 'default Agent page CSS'].includes(label));
 const fontFiles = files.filter((file) => file.endsWith('.woff2'));
 const fontBytes = (await Promise.all(fontFiles.map((file) => stat(new URL(`assets/${file}`, root))))).reduce((total, item) => total + item.size, 0);
 const mobileInitialBytes = initial.reduce((total, item) => total + item.gzip, 0) + fontBytes;

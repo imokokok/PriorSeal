@@ -21,34 +21,19 @@ const sourceRoot = join(projectRoot, 'src');
 // These published fixture runtimes are content-addressed evidence. Keep their
 // original bytes pinned while compiling the TypeScript sources to separate
 // .reference.mjs entry points for maintained examples and tests.
-const frozenExamples = new Map<string, string>([
-  ['examples/boundaryattest-paired-v0.2/jcs.reference.mts', '4760729fce5f5d7ddabb6b5e1f2c6818abe4e9fa5b48cfcecc18fa57433262cd'],
-  ['examples/boundaryattest-paired-v0.2/verify.reference.mts', '2325c0e4e50f2ab91431d095b817d4a68fd6022a9a0a1a19609a00f93d1b67f4'],
-  ['examples/thoughtproof-sentinel-paired-v1/verify.reference.mts', '074ff61b3127da51eb59c67fdb6bf0d02730ffcdc4eef4d4ad9864f192334c12'],
-  ['examples/thoughtproof-sentinel-paired-v2/verify.reference.mts', '749921c3436a498cf931071ff650d19e8f08470206ebf7a156fbc3a400693e20'],
-  ['examples/thoughtproof-sentinel-paired-v2-final/verify.reference.mts', '57265552ea729bea37d5c6ce2c979e2455316c2dcb5e947620a80e504c7574bb'],
-]);
+const frozenExamples = new Map<string, string>();
 const sha256 = (path: string): string => createHash('sha256').update(readFileSync(path)).digest('hex');
 const onDemandGeneratorSources = [
-  'scripts/generate-thoughtproof-sentinel-m2-final-pairs.mts',
-  'scripts/generate-thoughtproof-sentinel-m2-vectors.mts',
-  'scripts/generate-thoughtproof-sentinel-paired-vectors.mts',
 ].map((path) => join(projectRoot, path));
 const onDemandToolSources = [
   'scripts/check-web-performance.mts',
-  'scripts/check-sati-agent.mts',
   'scripts/compile-contracts.mts',
   'scripts/deploy-worker.mts',
   'scripts/preview-web.mts',
-  'scripts/verify-wak-base-sepolia-router.mts',
-  'scripts/verify-wak-frozen-multicall-sheet.mts',
-  'scripts/verify-wak-frozen-multicall-sheet-v4.mts',
 ].map((path) => join(projectRoot, path));
 const onDemandOperationSources = [
   'scripts/verify-merged-pr-checks.mts',
   'scripts/auto-rollback-cloudflare.mts',
-  'scripts/erc4337-pilot-doctor.mts',
-  'scripts/erc4337-eip7702-doctor.mts',
   'scripts/prepare-transparency-anchor.mts',
   'scripts/record-x402-refund.mts',
   'scripts/record-transparency-anchor.mts',
@@ -56,18 +41,14 @@ const onDemandOperationSources = [
   'scripts/production-smoke-readonly.mts',
   'scripts/production-smoke.mts',
   'scripts/summarize-health-diagnostic.mts',
-  'scripts/agent-retail-readiness.mts',
   'scripts/mcp-compatibility-proof.mts',
   'scripts/rotation-impact.mts',
   'scripts/x402-bazaar-discovery-check.mts',
   'scripts/x402-production-readiness.mts',
-  'scripts/x402-evidence-pack.mts',
-  'scripts/x402-staging-bundle-rehearsal.mts',
   'scripts/x402-staging-credit-pack-meter-secret.mts',
   'scripts/x402-staging-credit-pack-rehearsal.mts',
   'scripts/x402-staging-receipt-fixture.mts',
   'scripts/x402-staging-paid-rehearsal.mts',
-  'scripts/x402-staging-target-readiness-rehearsal.mts',
   'scripts/x402-staging-readiness.mts',
 ].map((path) => join(projectRoot, path));
 const onDemandPaths = new Set([...onDemandGeneratorSources, ...onDemandToolSources, ...onDemandOperationSources]);

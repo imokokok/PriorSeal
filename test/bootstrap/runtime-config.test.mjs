@@ -3,6 +3,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { loadRuntimeConfig } from "../../src/bootstrap/runtime-config.mjs";
+function verifiedActionRouteJson(price = "$0.01") {
+  return JSON.stringify([{
+    method: "GET",
+    path: "/v1/verified-action",
+    description: "PriorSeal Standard Action service-credit purchase",
+    operationParam: "operation",
+    discoveryOperation: "standard-action",
+    pricesByOperation: { "standard-action": price },
+    bazaar: { input: { queryParams: { operation: "standard-action" }, querySchema: { properties: { operation: { type: "string", pattern: "^standard-action$" } }, required: ["operation"] } }, output: { format: "priorseal.verified-action.v1", example: { schema: "priorseal.verified-action.v1" } } }
+  }]);
+}
 test("runtime configuration normalizes explicit startup dependencies", () => {
   const config = loadRuntimeConfig({
     PORT: "3001",
@@ -33,9 +44,6 @@ test("runtime configuration normalizes explicit startup dependencies", () => {
     witnessEndpointsFile: void 0,
     preExecutionProofMode: "issuer",
     publicPaidCommerceEnabled: true,
-    erc4337EntryPoints: [],
-    eip7702Delegates: [],
-    safe4337Trust: [],
     allowSelfAssertedPrincipals: false,
     requireExternalAnchor: false,
     anchorConfirmations: 12,
@@ -53,7 +61,7 @@ test("runtime configuration accepts a Solana-only x402 payment rail", () => {
     PRIORSEAL_X402_FACILITATOR_URL: "https://facilitator.example",
     PRIORSEAL_X402_RESOURCE_ORIGIN: "https://api.example",
     PRIORSEAL_X402_SOLANA_PAY_TO: "11111111111111111111111111111111",
-    PRIORSEAL_X402_ROUTES_JSON: '[{"method":"GET","path":"/v1/receipts/:receiptId/bundle","description":"Export a receipt bundle","price":"$0.01"}]'
+    PRIORSEAL_X402_ROUTES_JSON: verifiedActionRouteJson()
   });
   assert.equal(config.x402?.payTo, void 0);
   assert.equal(config.x402?.solanaPayTo, "11111111111111111111111111111111");
@@ -63,7 +71,7 @@ test("runtime configuration accepts a Solana-only x402 payment rail", () => {
     PRIORSEAL_X402_RESOURCE_ORIGIN: "https://api.example",
     PRIORSEAL_X402_SOLANA_PAY_TO: "11111111111111111111111111111111",
     PRIORSEAL_X402_NETWORKS: "eip155:8453",
-    PRIORSEAL_X402_ROUTES_JSON: '[{"method":"GET","path":"/v1/receipts/:receiptId/bundle","description":"Export a receipt bundle","price":"$0.01"}]'
+    PRIORSEAL_X402_ROUTES_JSON: verifiedActionRouteJson()
   }), /EVM payment rail/);
   assert.throws(() => loadRuntimeConfig({
     PRIORSEAL_PUBLIC_PAID_COMMERCE_ENABLED: "true",
@@ -71,7 +79,7 @@ test("runtime configuration accepts a Solana-only x402 payment rail", () => {
     PRIORSEAL_X402_RESOURCE_ORIGIN: "https://api.example",
     PRIORSEAL_X402_PAY_TO: `0x${"b".repeat(40)}`,
     PRIORSEAL_X402_NETWORKS: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
-    PRIORSEAL_X402_ROUTES_JSON: '[{"method":"GET","path":"/v1/receipts/:receiptId/bundle","description":"Export a receipt bundle","price":"$0.01"}]'
+    PRIORSEAL_X402_ROUTES_JSON: verifiedActionRouteJson()
   }), /selects Solana/);
 });
 test("x402 Credit packs are fixed SKUs that require both the matching checkout route and Agent Meter", () => {
@@ -111,7 +119,7 @@ test("Base Sepolia x402 is an explicit staging-only payment rail", () => {
     PRIORSEAL_X402_RESOURCE_ORIGIN: "https://api.example",
     PRIORSEAL_X402_PAY_TO: `0x${"b".repeat(40)}`,
     PRIORSEAL_X402_NETWORKS: "eip155:84532",
-    PRIORSEAL_X402_ROUTES_JSON: '[{"method":"GET","path":"/v1/receipts/:receiptId/bundle","description":"Export a receipt bundle","price":"$0.01"}]'
+    PRIORSEAL_X402_ROUTES_JSON: verifiedActionRouteJson()
   };
   assert.throws(() => loadRuntimeConfig({ ...x402, PRIORSEAL_ENVIRONMENT: "test" }), /unsupported payment network/);
   const staging = loadRuntimeConfig({ ...x402, PRIORSEAL_ENVIRONMENT: "test", PRIORSEAL_X402_ENABLE_TESTNETS: "true" });
@@ -131,22 +139,11 @@ test("runtime configuration rejects ambiguous or invalid values before startup",
   assert.throws(() => loadRuntimeConfig({ PRIORSEAL_POLICY_FILE: "/policy.json", PRIORSEAL_POLICY_JSON: "{}" }), /file or inline JSON/);
   assert.throws(() => loadRuntimeConfig({ PRIORSEAL_KEY_REGISTRY_FILE: "/keys.json", PRIORSEAL_KEY_REGISTRY_JSON: '{"schema":"priorseal.keys.v1","keys":[]}' }), /file or inline JSON/);
   assert.throws(() => loadRuntimeConfig({ PRIORSEAL_ENVIRONMENT: "production" }), /Production requires/);
-  const entryPoint = '[{"chainId":8453,"version":"0.7","address":"0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","codeHash":"0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"}]';
-  const safeTrust = '[{"chainId":8453,"version":"0.7","entryPointAddress":"0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","moduleAddress":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","moduleCodeHash":"0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","safeProxyCodeHash":"0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","safeSingletonCodeHash":"0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}]';
-  assert.throws(() => loadRuntimeConfig({ PRIORSEAL_SAFE_4337_TRUST_JSON: safeTrust }), /requires a matching configured EntryPoint/);
-  assert.deepEqual(loadRuntimeConfig({ PRIORSEAL_ERC4337_ENTRY_POINTS_JSON: entryPoint, PRIORSEAL_SAFE_4337_TRUST_JSON: safeTrust }).safe4337Trust, [{ chainId: 8453, version: "0.7", entryPointAddress: "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", moduleAddress: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", moduleCodeHash: `0x${"b".repeat(64)}`, safeProxyCodeHash: `0x${"d".repeat(64)}`, safeSingletonCodeHash: `0x${"c".repeat(64)}` }]);
-  assert.throws(() => loadRuntimeConfig({ PRIORSEAL_ERC4337_ENTRY_POINTS_JSON: entryPoint, PRIORSEAL_SAFE_4337_TRUST_JSON: safeTrust.replace("moduleCodeHash", "unknown") }), /invalid shape/);
-  const delegateTrust = '[{"chainId":8453,"address":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","codeHash":"0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"}]';
-  assert.deepEqual(loadRuntimeConfig({ PRIORSEAL_EIP7702_DELEGATE_TRUST_JSON: delegateTrust }).eip7702Delegates, [{ chainId: 8453, address: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", codeHash: `0x${"d".repeat(64)}` }]);
-  assert.throws(() => loadRuntimeConfig({ PRIORSEAL_EIP7702_DELEGATE_TRUST_JSON: delegateTrust.replace('"address"', '"delegate"') }), /invalid shape/);
-  assert.throws(() => loadRuntimeConfig({ PRIORSEAL_EIP7702_DELEGATE_TRUST_JSON: delegateTrust.replace("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "0x0000000000000000000000000000000000000000") }), /invalid address/);
-});
-test("Hyperliquid observation is an explicit, fail-closed runtime dependency", () => {
-  const configured = loadRuntimeConfig({ PRIORSEAL_HYPERLIQUID_INFO_URL: "https://api.hyperliquid.xyz/info" });
-  assert.equal(configured.hyperliquidInfoUrl, "https://api.hyperliquid.xyz/info");
-  assert.equal(loadRuntimeConfig({ PRIORSEAL_HYPERLIQUID_INFO_URL: "https://api.hyperliquid.xyz/info", PRIORSEAL_HYPERLIQUID_ENABLED: "false" }).hyperliquidInfoUrl, void 0);
-  assert.throws(() => loadRuntimeConfig({ PRIORSEAL_HYPERLIQUID_ENABLED: "true" }), /requires PRIORSEAL_HYPERLIQUID_INFO_URL/);
-  assert.throws(() => loadRuntimeConfig({ PRIORSEAL_HYPERLIQUID_ENABLED: "enabled" }), /true or false/);
+  const legacyConfig = loadRuntimeConfig({ PRIORSEAL_ERC4337_ENTRY_POINTS_JSON: "invalid", PRIORSEAL_EIP7702_DELEGATE_TRUST_JSON: "invalid", PRIORSEAL_SAFE_4337_TRUST_JSON: "invalid", PRIORSEAL_HYPERLIQUID_ENABLED: "invalid", PRIORSEAL_HYPERLIQUID_INFO_URL: "not-a-url" });
+  assert.equal("erc4337EntryPoints" in legacyConfig, false);
+  assert.equal("eip7702Delegates" in legacyConfig, false);
+  assert.equal("safe4337Trust" in legacyConfig, false);
+  assert.equal("hyperliquidInfoUrl" in legacyConfig, false);
 });
 test("production runtime fails closed unless security dependencies are explicit", () => {
   const base = {
@@ -170,7 +167,7 @@ test("production runtime fails closed unless security dependencies are explicit"
     PRIORSEAL_X402_FACILITATOR_URL: "https://facilitator.example",
     PRIORSEAL_X402_RESOURCE_ORIGIN: "https://api.example",
     PRIORSEAL_X402_PAY_TO: `0x${"b".repeat(40)}`,
-    PRIORSEAL_X402_ROUTES_JSON: '[{"method":"GET","path":"/v1/receipts/:receiptId/bundle","description":"Export a receipt bundle","price":"$0.01"}]'
+    PRIORSEAL_X402_ROUTES_JSON: verifiedActionRouteJson()
   };
   assert.throws(() => loadRuntimeConfig({ ...base, ...x402 }), /X402_NETWORKS allowlist/);
   assert.deepEqual(loadRuntimeConfig({ ...base, ...x402, PRIORSEAL_X402_NETWORKS: "eip155:8453" }).x402?.networks, ["eip155:8453"]);
@@ -210,14 +207,13 @@ test("production defaults public paid commerce to disabled and suppresses config
     PRIORSEAL_X402_RESOURCE_ORIGIN: "https://priorseal.example.com",
     PRIORSEAL_X402_PAY_TO: `0x${"b".repeat(40)}`,
     PRIORSEAL_X402_NETWORKS: "eip155:8453",
-    PRIORSEAL_X402_ROUTES_JSON: '[{"method":"GET","path":"/v1/receipts/:receiptId/bundle","description":"Export a receipt bundle","price":"$0.01"}]'
+    PRIORSEAL_X402_ROUTES_JSON: verifiedActionRouteJson()
   });
   assert.equal(config.publicPaidCommerceEnabled, false);
   assert.equal(config.x402, void 0);
-  assert.equal(config.selfserveClaim, void 0);
   assert.throws(() => loadRuntimeConfig({ PRIORSEAL_PUBLIC_PAID_COMMERCE_ENABLED: "invalid" }), /PRIORSEAL_PUBLIC_PAID_COMMERCE_ENABLED/);
 });
-test("runtime configuration suppresses the retired 0x Agent-meter route without rotating credentials", () => {
+test("runtime configuration keeps only the two Verified Action Agent-meter routes", () => {
   const config = loadRuntimeConfig({
     PRIORSEAL_AGENT_METER_JSON: JSON.stringify({
       schema: "priorseal.agent-meter.v1",
@@ -226,17 +222,19 @@ test("runtime configuration suppresses the retired 0x Agent-meter route without 
       accounts: [],
       routes: [
         { routeId: "authorization-acceptance", method: "POST", path: "/v1/authorizations", credits: "3" },
+        { routeId: "execution-observation", method: "POST", path: "/v1/executions/observe", credits: "9" },
+        { routeId: "custom-organization-export", method: "POST", path: "/v1/organizations/export", credits: "20" },
         { routeId: "zeroex-guarded-swap-prepare", method: "POST", path: "/v1/zeroex/prepare", credits: "3" }
       ]
     })
   });
-  assert.deepEqual(config.agentMeter?.routes.map((route) => route.routeId), ["authorization-acceptance"]);
+  assert.deepEqual(config.agentMeter?.routes.map((route) => route.routeId), ["authorization-acceptance", "execution-observation"]);
 });
 test("production and staging Wrangler x402 route variables are valid single-resource Verified Action maps", () => {
   const config = readFileSync(new URL("../../wrangler.jsonc", import.meta.url), "utf8");
   const routeLiterals = [...config.matchAll(/"PRIORSEAL_X402_ROUTES_JSON"\s*:\s*("(?:\\.|[^"\\])*")/g)];
   assert.equal(routeLiterals.length, 2);
-  const operations = ["evidence", "evidence-bundle", "readiness", "standard-action"];
+  const operations = ["standard-action"];
   for (const [, literal] of routeLiterals) {
     const routes = JSON.parse(JSON.parse(literal));
     assert.equal(routes.length, 1);
@@ -244,6 +242,17 @@ test("production and staging Wrangler x402 route variables are valid single-reso
     assert.equal(routes[0]?.operationParam, "operation");
     assert.deepEqual(Object.keys(routes[0]?.pricesByOperation ?? {}).sort(), operations);
   }
+});
+test("runtime configuration rejects additional paid products and non-Standard Action checkout paths", () => {
+  const common = {
+    PRIORSEAL_PUBLIC_PAID_COMMERCE_ENABLED: "true",
+    PRIORSEAL_X402_FACILITATOR_URL: "https://facilitator.example",
+    PRIORSEAL_X402_RESOURCE_ORIGIN: "https://api.example",
+    PRIORSEAL_X402_PAY_TO: `0x${"b".repeat(40)}`
+  };
+  const standard = JSON.parse(verifiedActionRouteJson());
+  assert.throws(() => loadRuntimeConfig({ ...common, PRIORSEAL_X402_ROUTES_JSON: JSON.stringify([{ ...standard[0], pricesByOperation: { "standard-action": "$0.01", evidence: "$0.01" } }]) }));
+  assert.throws(() => loadRuntimeConfig({ ...common, PRIORSEAL_X402_ROUTES_JSON: JSON.stringify([{ method: "GET", path: "/v1/receipts/:receiptId/evidence", description: "Paid receipt export", price: "$0.01" }]) }), /only GET \/v1\/verified-action/);
 });
 test("production Wrangler config selects its D1 database binding", () => {
   const config = readFileSync(new URL("../../wrangler.jsonc", import.meta.url), "utf8");

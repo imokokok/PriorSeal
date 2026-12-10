@@ -62,7 +62,7 @@ test('exact-call profile binds transaction bytes instead of ambiguous transfer s
   );
   assert.throws(
     () => buildIntent({ ...exactInput, calldataHash, action: 'contract_call' }),
-    (error) => hasCode(error, 'INVALID_INTENT')
+    (error) => hasCode(error, 'UNSUPPORTED_EXECUTION_PROFILE')
   );
   assert.throws(
     () => buildIntent({ ...intent, contextCommitments: [{ namespace: 'legacy.context', algorithm: 'sha256', digest: `0x${'3'.repeat(64)}` }] }),

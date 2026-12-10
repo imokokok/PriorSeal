@@ -4,7 +4,7 @@ import { assertOnlyFields, assertSafeJson } from "../../shared/safe-json.mjs";
 import { chainId, evmAddress, protocolId, uintString } from "../../domain/values.mjs";
 import { buildWitnessPolicy } from "../../domain/witness.mjs";
 import { buildTimestampPolicy } from "../../domain/rfc3161.mjs";
-import { HYPERLIQUID_MAINNET_CHAIN_REF } from "../../domain/hyperliquid.mjs";
+import { SOLANA_MAINNET_CAIP2 } from "../../domain/solana.mjs";
 function readPolicyFile(file) {
   if (!file) return null;
   return parsePolicyDocument(JSON.parse(readFileSync(file, "utf8")));
@@ -16,7 +16,7 @@ function parsePolicyDocument(policy) {
   const document = policy;
   const policyId = document.policyId == null ? void 0 : protocolId(document.policyId, "policy.policyId");
   const allowedChainIds = normalizeList(document.allowedChainIds, "policy.allowedChainIds", policyChainReference);
-  const allowedActions = normalizeList(document.allowedActions, "policy.allowedActions", (value) => protocolId(value, "policy.allowedActions entry"));
+  const allowedActions = normalizeList(document.allowedActions, "policy.allowedActions", policyAction);
   const allowedAssets = normalizeList(document.allowedAssets, "policy.allowedAssets", assetId);
   const allowedSenders = normalizeList(document.allowedSenders, "policy.allowedSenders", (value) => evmAddress(value, "policy.allowedSenders entry"));
   const allowedRecipients = normalizeList(document.allowedRecipients, "policy.allowedRecipients", (value) => evmAddress(value, "policy.allowedRecipients entry"));
@@ -69,11 +69,13 @@ function assetId(value) {
   return value.toLowerCase();
 }
 function policyChainReference(value) {
-  if (value === HYPERLIQUID_MAINNET_CHAIN_REF) return value;
-  if (typeof value === "string" && !/^eip155:[1-9][0-9]*$/.test(value)) {
-    if (/^[a-z][-a-z0-9]{2,15}:[a-zA-Z0-9][a-zA-Z0-9._-]{0,80}$/.test(value)) return value;
-  }
+  if (value === SOLANA_MAINNET_CAIP2) return value;
   return chainId(value);
+}
+function policyAction(value) {
+  const action = protocolId(value, "policy.allowedActions entry");
+  if (!["TRANSFER", "CONTRACT_CALL", "SOLANA_TRANSACTION"].includes(action)) throw new TypeError("policy.allowedActions entries must use a supported EVM or Solana action");
+  return action;
 }
 export {
   parsePolicyDocument,

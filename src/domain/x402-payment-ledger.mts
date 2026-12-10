@@ -20,6 +20,7 @@ export type X402PaymentLedgerEvent = {
   resource?: { url: string; responseStatus?: number; responseHash?: string };
   settlement?: X402Settlement;
   settlementAttempts?: number;
+  /** Legacy persisted metadata; new service deliveries no longer emit it. */
   paymentEvidenceId?: string;
   refund?: { network: string; transaction: string; amount: string; reasonCode: string };
 };
@@ -33,7 +34,6 @@ type DeliveryEventInput = {
   responseBody?: unknown;
   settlement?: X402Settlement;
   settlementAttempts?: number;
-  paymentEvidenceId?: string;
 };
 
 export function x402PaymentLedgerId(context: X402PaymentContext, resourceUrl: string) {
@@ -42,7 +42,7 @@ export function x402PaymentLedgerId(context: X402PaymentContext, resourceUrl: st
 }
 
 export function buildX402PaymentLedgerEvent(input: DeliveryEventInput): X402PaymentLedgerEvent {
-  const { type, context, resourceUrl, occurredAt, responseStatus, responseBody, settlement, settlementAttempts, paymentEvidenceId } = input;
+  const { type, context, resourceUrl, occurredAt, responseStatus, responseBody, settlement, settlementAttempts } = input;
   if (!['PAYMENT_AUTHORIZED', 'RESOURCE_WITHHELD', 'SETTLEMENT_FAILED', 'SETTLEMENT_UNKNOWN', 'DELIVERED'].includes(type)) throw new TypeError('Unsupported x402 payment ledger event type');
   assertSafeJson(context.payload);
   assertRequirement(context.requirement);
@@ -51,8 +51,7 @@ export function buildX402PaymentLedgerEvent(input: DeliveryEventInput): X402Paym
   if (responseStatus !== undefined && (!Number.isInteger(responseStatus) || responseStatus < 100 || responseStatus > 599)) throw new TypeError('Invalid x402 payment ledger response status');
   if (settlement !== undefined) assertSettlement(settlement, context.requirement.network);
   if (settlementAttempts !== undefined && (!Number.isSafeInteger(settlementAttempts) || settlementAttempts < 1 || settlementAttempts > 2)) throw new TypeError('Invalid x402 payment ledger settlement attempt count');
-  if (paymentEvidenceId !== undefined && !/^psp_[0-9a-f]{32}$/.test(paymentEvidenceId)) throw new TypeError('Invalid x402 payment evidence identifier');
-  assertEventConsistency({ type, responseStatus, responseBody, settlement, settlementAttempts, paymentEvidenceId });
+  assertEventConsistency({ type, responseStatus, responseBody, settlement, settlementAttempts });
   const paymentPayloadHash = hashJson(context.payload);
   const resource = {
     url: resourceUrl,
@@ -69,7 +68,6 @@ export function buildX402PaymentLedgerEvent(input: DeliveryEventInput): X402Paym
     resource,
     ...(settlement === undefined ? {} : { settlement }),
     ...(settlementAttempts === undefined ? {} : { settlementAttempts }),
-    ...(paymentEvidenceId === undefined ? {} : { paymentEvidenceId }),
   };
   return { ...unsigned, eventId: `xle_${hashJson(unsigned).slice(0, 32)}` };
 }

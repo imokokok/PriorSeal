@@ -5,9 +5,7 @@ export async function verifyReceiptSignature(receipt: Receipt, publicKey: string
   try { return await verifyEd25519(receipt, publicKey) } catch { return false }
 }
 export { buildReviewManifest, verifyReviewManifestLocally, parseTrustProfile } from './review-manifest.js'
-export { createActionEvidencePassport, parseActionEvidencePassport, summarizeActionEvidencePassport, verifyActionEvidencePassport } from './action-evidence-passport.js'
 export type { ReviewManifest, ReviewAttachment, ReviewAttachmentInput, ReviewArtifactResult, ReviewResult, TrustProfile } from './review-manifest.js'
-export type { ActionEvidencePassport, ActionEvidencePassportSummary, ActionEvidencePassportVerification, ServicePaymentAttachment } from './action-evidence-passport.js'
 import {
   hashJson as hashCanonicalJson,
   verifyReceiptOffline as verifyWithTrustedKey,

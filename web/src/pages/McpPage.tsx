@@ -7,7 +7,7 @@ const endpoint = 'https://priorseal.xyz/mcp'
 const config = JSON.stringify({ type: 'streamable-http', url: endpoint }, null, 2)
 
 const toolGroups = [
-  { title: 'Read, verify & buy', tone: 'read', detail: 'No business-state change. Evidence-export tools return free x402 purchase handoffs, never a free copy of a paid resource.', tools: ['priorseal_get_capabilities', 'priorseal_get_authorization', 'priorseal_get_observation_job', 'priorseal_get_receipt', 'priorseal_get_evidence_bundle', 'priorseal_get_evidence', 'priorseal_verify_receipt'] },
+  { title: 'Read and verify', tone: 'read', detail: 'Read the portable evidence bundle attached to a receipt and verify it locally with independently trusted issuer keys.', tools: ['priorseal_get_capabilities', 'priorseal_get_authorization', 'priorseal_get_observation_job', 'priorseal_get_receipt', 'priorseal_get_evidence_bundle', 'priorseal_verify_receipt'] },
   { title: 'Prepare', tone: 'prepare', detail: 'Returns review and signing material only.', tools: ['priorseal_prepare_authorization', 'priorseal_prepare_controlled_execution'] },
   { title: 'Record a reviewed action', tone: 'record', detail: 'Persists service state; may consume configured Agent credits.', tools: ['priorseal_accept_authorization', 'priorseal_observe_execution'] },
 ]
@@ -25,7 +25,7 @@ export function McpPage() {
   return <div className="mcp-guide">
     <header className="mcp-guide__nav">
       <Link to="/" className="mcp-guide__brand" aria-label="PriorSeal home"><PriorSealMark /><span>PriorSeal<small>Verified Action</small></span></Link>
-      <nav aria-label="PriorSeal navigation"><Link to="/developers">Integrate</Link><Link to="/verify">Verify</Link><Link to="/solutions">Solutions</Link></nav>
+      <nav aria-label="PriorSeal navigation"><Link to="/developers">Integrate</Link><Link to="/verify">Verify</Link></nav>
       <a className="mcp-guide__cta" href="#connect">Connect MCP <span>↓</span></a>
     </header>
 
@@ -61,12 +61,12 @@ export function McpPage() {
 
       <section className="mcp-guide__boundaries">
         <div><p className="mcp-guide__kicker">OPERATING BOUNDARIES</p><h2>MCP is not the policy gate.</h2></div>
-        <ul><li><b>Your execution boundary</b><span>Your wallet, Safe, policy service or Agent runtime must enforce any required decision and authorization checks before submission.</span></li><li><b>No custody</b><span>No wallet keys, principal signature, or transaction broadcast passes through PriorSeal.</span></li><li><b>No implied permission</b><span>A prepared or accepted authorization never permits an altered, expired, or unmatched action.</span></li><li><b>Explicit state changes</b><span>Acceptance and observation can persist records and consume configured Agent credits; use an idempotency key.</span></li><li><b>Independent evidence</b><span>Verify the delivered signature using independently established issuer-key trust.</span></li></ul>
+        <ul><li><b>Your execution boundary</b><span>Your wallet or Agent runtime must enforce any required decision and authorization checks before submission.</span></li><li><b>No custody</b><span>No wallet keys, principal signature, or transaction broadcast passes through PriorSeal.</span></li><li><b>No implied permission</b><span>A prepared or accepted authorization never permits an altered, expired, or unmatched action.</span></li><li><b>Explicit state changes</b><span>Acceptance and observation can persist records and consume configured Agent credits; use an idempotency key.</span></li><li><b>Independent evidence</b><span>Verify the delivered signature using independently established issuer-key trust.</span></li></ul>
       </section>
 
       <section className="mcp-guide__compatibility" id="compatibility">
         <header><p className="mcp-guide__kicker">04 / COMPATIBILITY EVIDENCE</p><h2>Protocol claims that can be rerun.</h2><p>The release includes a read-only production check, rather than an unqualified claim about any particular client application.</p></header>
-        <div className="mcp-guide__proof"><dl><div><dt>Stateless discovery</dt><dd><code>server/discover</code> with MCP 2026-07-28</dd></div><div><dt>Legacy initialization</dt><dd><code>initialize</code> with MCP 2025-11-25</dd></div><div><dt>Tool contract</dt><dd>All 12 tools, annotations and structured capabilities result</dd></div><div><dt>Safety invariant</dt><dd>Read-only proof requests create no authorization, observation or transaction</dd></div></dl><div><a href="https://github.com/imokokok/PriorSeal/blob/main/docs/runbooks/mcp-compatibility-proof.md" target="_blank" rel="noreferrer">Read the proof runbook <span>↗</span></a><a href="https://github.com/imokokok/PriorSeal/blob/main/docs/integrations/priorseal-mcp.md" target="_blank" rel="noreferrer">Read the integration reference <span>↗</span></a></div></div>
+        <div className="mcp-guide__proof"><dl><div><dt>Stateless discovery</dt><dd><code>server/discover</code> with MCP 2026-07-28</dd></div><div><dt>Legacy initialization</dt><dd><code>initialize</code> with MCP 2025-11-25</dd></div><div><dt>Tool contract</dt><dd>All 10 tools, annotations and structured capabilities result</dd></div><div><dt>Safety invariant</dt><dd>Read-only proof requests create no authorization, observation or transaction</dd></div></dl><div><a href="https://github.com/imokokok/PriorSeal/blob/main/docs/runbooks/mcp-compatibility-proof.md" target="_blank" rel="noreferrer">Read the proof runbook <span>↗</span></a><a href="https://github.com/imokokok/PriorSeal/blob/main/docs/integrations/priorseal-mcp.md" target="_blank" rel="noreferrer">Read the integration reference <span>↗</span></a></div></div>
       </section>
     </main>
   </div>

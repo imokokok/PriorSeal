@@ -23,7 +23,6 @@ import type {
   AuthorizationCheckpoint,
   SolanaMessageWallet,
   DeploymentCapabilities,
-  EvidenceEnvelope,
   AgentServiceAccount,
   AgentUsage,
   AgentActionInput,
@@ -112,17 +111,6 @@ export class PriorSealClient {
   agentUsage(limit = 25, options?: RequestOptions) {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new TypeError('agent usage limit must be an integer from 1 through 100')
     return this.request<{ items: AgentUsage[]; requestId?: string }>(`/v1/agent-accounts/self/usage?limit=${limit}`, {}, options)
-  }
-
-  /** Claim metered credits for an on-chain USDC transfer with a payer-wallet signature. See selfServeTopup for the composed flow. */
-  selfServeClaim(input: { txHash: string; signature: string }, options?: RequestOptions) {
-    if (!/^0x[0-9a-fA-F]{64}$/.test(input.txHash)) throw new TypeError('txHash must be a 32-byte transaction hash')
-    if (!/^0x[0-9a-fA-F]{130}$/.test(input.signature)) throw new TypeError('signature must be a 65-byte EIP-191 signature')
-    return this.request<{ account: AgentServiceAccount; credential: string; credits: string; txHash: string; requestId?: string }>(
-      '/v1/selfserve/claim',
-      { method: 'POST', body: JSON.stringify({ txHash: input.txHash.toLowerCase(), signature: input.signature }) },
-      options,
-    )
   }
 
   prepareAuthorization(input: PrepareAuthorizationInput, options?: RequestOptions) {
@@ -241,20 +229,11 @@ export class PriorSealClient {
   }
 
   verificationBundle(id: string, options?: RequestOptions) {
-    return this.request<VerificationBundle>(`/v1/verified-action?operation=evidence-bundle&receiptId=${encodeURIComponent(id)}`, {}, options)
+    return this.request<VerificationBundle>(`/v1/receipts/${encodeURIComponent(id)}/evidence`, {}, options)
   }
 
   getVerificationBundle(id: string, options?: RequestOptions) {
     return this.verificationBundle(id, options)
-  }
-
-  /** Read a chain-neutral Evidence API envelope for an already issued receipt. */
-  evidence(id: string, options?: RequestOptions) {
-    return this.request<EvidenceEnvelope>(`/v1/verified-action?operation=evidence&receiptId=${encodeURIComponent(id)}`, {}, options)
-  }
-
-  getEvidence(id: string, options?: RequestOptions) {
-    return this.evidence(id, options)
   }
 
   verify(receipt: Receipt, options?: RequestOptions) {

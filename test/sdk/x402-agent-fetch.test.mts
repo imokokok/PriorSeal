@@ -14,8 +14,8 @@ const requirement = {
 
 function header(value: unknown) { return btoa(JSON.stringify(value)); }
 
-test('agent x402 transport pays one policy-approved receipt-bundle challenge', async () => {
-  const challenge = { x402Version: 2, resource: { url: 'https://priorseal.test/v1/verified-action?operation=evidence-bundle&receiptId=psr_test', description: 'Receipt bundle' }, accepts: [requirement] };
+test('agent x402 transport pays one policy-approved Standard Action service-credit challenge', async () => {
+  const challenge = { x402Version: 2, resource: { url: 'https://priorseal.test/v1/verified-action?operation=standard-action', description: 'Agent service credits' }, accepts: [requirement] };
   const signature = header({ x402Version: 2, accepted: requirement, payload: { authorization: 'opaque' } });
   const calls: Request[] = [];
   let signerCalls = 0;
@@ -52,7 +52,7 @@ test('agent x402 transport pays one policy-approved receipt-bundle challenge', a
 });
 
 test('agent x402 transport refuses a challenge over its configured spend limit', async () => {
-  const challenge = { x402Version: 2, resource: { url: 'https://priorseal.test/v1/verified-action?operation=evidence-bundle&receiptId=psr_test' }, accepts: [{ ...requirement, amount: '10001' }] };
+  const challenge = { x402Version: 2, resource: { url: 'https://priorseal.test/v1/verified-action?operation=standard-action' }, accepts: [{ ...requirement, amount: '10001' }] };
   let signerCalls = 0;
   const paidFetch = createX402AgentFetch({
     fetch: async () => new Response(JSON.stringify(challenge), { status: 402, headers: { 'payment-required': header(challenge) } }),

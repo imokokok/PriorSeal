@@ -9,10 +9,10 @@ export function PublicNotFoundPage() {
       <Link to="/developers">Agent developer guide</Link>
     </header>
     <article>
-      <span className="outcome-index">PUBLIC COLLECTION / 404</span>
-      <h1 data-route-heading tabIndex={-1}>This page is not in the collection.</h1>
+      <span className="outcome-index">PRIORSEAL / 404</span>
+      <h1 data-route-heading tabIndex={-1}>This page is not available.</h1>
       <p className="public-document__lede">The address may have changed, or the page may no longer be available. Continue with the public Agent integration and verification resources.</p>
-      <div className="outcome-actions"><Link className="button primary" to="/">Return to the collection</Link><Link className="button secondary" to="/verify">Verify a receipt</Link></div>
+      <div className="outcome-actions"><Link className="button primary" to="/">Return to PriorSeal</Link><Link className="button secondary" to="/verify">Verify a receipt</Link></div>
       <div className="public-missing__footer"><span>PRIORSEAL / VERIFIED ACTION</span><span>404 / UNKNOWN ADDRESS</span></div>
     </article>
   </main>

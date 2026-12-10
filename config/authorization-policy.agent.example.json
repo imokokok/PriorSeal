@@ -1,0 +1,21 @@
+{
+  "policyId": "priorseal-agent-example-v1",
+  "allowedChainIds": [
+    8453,
+    56,
+    "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
+  ],
+  "allowedActions": [
+    "TRANSFER",
+    "CONTRACT_CALL",
+    "SOLANA_TRANSACTION"
+  ],
+  "maxValiditySeconds": 300,
+  "minConfirmations": 1,
+  "maxToleratedReorgDepth": 0,
+  "timestampPolicy": {
+    "schema": "priorseal.timestamp-policy.v1",
+    "profile": "digicert-rfc3161-v1",
+    "maxClockSkewSeconds": 300
+  }
+}

@@ -30,7 +30,7 @@ The Agent application or runtime is the primary customer and integration target.
 
 ### Agent integration
 
-Use the [TypeScript SDK](sdk/README.md) or [MCP integration guide](https://priorseal.xyz/integrations/mcp) to connect an Agent to bounded authorization, execution observation and portable receipt verification. The Agent's wallet integration still obtains the principal's explicit signature before execution.
+Use the [TypeScript SDK](sdk/README.md) or [MCP integration guide](https://priorseal.xyz/integrations/mcp) to connect an Agent to bounded authorization, execution observation and portable receipt verification. Review evidence is available at `/v1/receipts/{receiptId}/evidence`; the Agent's wallet integration still obtains the principal's explicit signature before execution.
 
 ### Offline example
 
@@ -72,17 +72,17 @@ Seal → Witness → Match → Review = Verified Action
 
 The standard product promise is a bounded authorization linked to a supported EVM or Solana execution and portable evidence. Exact network, action, proof mode, and dependencies vary by deployment. Check `GET /v1/capabilities` and the relevant integration guide before treating a profile as available.
 
-Some EVM profiles bind the transaction envelope, including chain, executor, nonce, target, calldata hash, and native value. Solana profiles bind the signed compiled message. Other profiles have their own requirements and semantics; observation of an execution without its linked authorization is an execution fact, not proof of prior authorization compliance.
+EVM transfer receipts compare the supported sender, recipient, asset, amount, chain, and timing fields. Exact EVM calls bind chain, executor, nonce, target, calldata hash, and native value. Solana receipts bind the complete compiled transaction message. PriorSeal does not infer arbitrary contract or economic semantics from a matching transaction.
 
-Advanced profiles—including witness quorum, EVM transparency anchoring, ERC-4337/Safe/EIP-7702, and Hyperliquid—require explicit deployment and integration scope. They are not implied by the standard product promise.
+New authorizations are limited to supported EVM transfers, exact EVM calls, and full compiled Solana transactions. ERC-4337, Safe, EIP-7702, and Hyperliquid action profiles are not available for new authorization or observation; existing signed receipts remain available for verification.
 
 A valid receipt is evidence of signed claims, not a guarantee of economic safety, token legitimacy, profitability, or an infallible RPC view. Reviewers must independently establish trust in the issuer key and expected audience. Some checks require external chain state and cannot be verified fully offline.
 
 ## Public service and payment
 
-Public x402 discovery exposes one PriorSeal Verified Action resource at `GET /v1/verified-action`. Its `operation` selects a service: `readiness`, `evidence`, `evidence-bundle`, or `standard-action`. The server returns the quote for the selected operation; query `GET /v1/capabilities` and the live endpoint for current configuration and availability.
+Public x402 discovery exposes one PriorSeal Verified Action service-credit checkout at `GET /v1/verified-action?operation=standard-action`. The checkout funds an existing authenticated Agent account. `GET /v1/receipts/{receiptId}/evidence` returns the portable Review bundle without a separate export payment.
 
-Payment buys only the selected PriorSeal service. `standard-action` purchases Agent Credits for an existing authenticated account; credits meter stateful authorization and observation work. The free MCP surface supports discovery and purchase handoff only. No PriorSeal service payment authorizes the subject-chain transaction.
+Payment buys only the selected PriorSeal service. `standard-action` purchases Agent Credits for an existing authenticated account; credits meter stateful authorization and observation work. The MCP surface supports the complete bounded authorization, observation, receipt, and Review workflow. No PriorSeal service payment authorizes the subject-chain transaction.
 
 ## Integrate with TypeScript
 
@@ -96,13 +96,10 @@ See the [SDK guide](sdk/README.md) for intent construction, recovery checkpoints
 
 ## Representative examples
 
-These examples have different evidence scopes. The labels distinguish synthetic fixtures from testnet execution.
+- [Create a synthetic signed receipt](examples/create-signed-receipt.mjs) and [verify it offline](examples/verify-signed-receipt.mjs).
+- [Persist and resume an observation](examples/durable-state/README.md).
 
-| Example | What it demonstrates |
-| --- | --- |
-| [Exact-call SDK integration](examples/web3-agent-kit-context-binding-v1/) | Binds a partner-owned call-envelope digest to principal authorization. |
-
-Browse [all examples](examples/) for additional fixtures and integration references.
+The synthetic receipt demonstrates the verifier format; it is not evidence of a real on-chain action.
 
 ## Local development
 

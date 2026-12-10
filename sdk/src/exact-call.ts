@@ -1,5 +1,5 @@
 import { keccak256 } from 'viem'
-import type { ContextCommitment, ExactCallIntentInput, Intent } from './types.js'
+import type { ContextCommitment, ExactCallIntentInput, IssuableIntent } from './types.js'
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -26,7 +26,7 @@ export function parseContextCommitments(value: unknown): ContextCommitment[] {
   return normalizeContextCommitments(value as ContextCommitment[])
 }
 
-export function buildExactCallIntent(input: ExactCallIntentInput): Intent {
+export function buildExactCallIntent(input: ExactCallIntentInput): IssuableIntent {
   const transaction = input.transaction
   if (typeof transaction.chainId !== 'number' || !Number.isSafeInteger(transaction.chainId) || transaction.chainId < 1) throw new TypeError('transaction.chainId must be a positive JSON integer')
   const sender = address(transaction.from, 'transaction.from')

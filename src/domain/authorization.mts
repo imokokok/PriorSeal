@@ -4,7 +4,7 @@ import { createPublicKey, verify as verifyNodeSignature } from 'node:crypto';
 import { bindIntentExecution, type BindingExecution, type BindingResult } from './binding.mjs';
 import { PriorSealError } from './errors.mjs';
 import { hashJson, canonicalize } from './hashing.mjs';
-import { buildIntent } from './intent.mjs';
+import { assertIssuableIntentInput, buildHistoricalIntent, buildIntent } from './intent.mjs';
 import { classifyOutcome } from './outcome.mjs';
 import { evaluateAuthorizationPolicy } from './intent-policy.mjs';
 import { assertOnlyFields, assertSafeJson } from '../shared/safe-json.mjs';
@@ -29,9 +29,11 @@ export const AUTHORIZED_RECEIPT_SCHEMA = 'priorseal.execution-receipt.v3';
 const AUTHORIZED_RECEIPT_FIELDS = ['schema', 'domain', 'receiptId', 'intentHash', 'authorizationHash', 'executionHash', 'authorizationEvidence', 'execution', 'executionStatus', 'compliance', 'issuer', 'issuedAt', 'validUntil', 'outcome', 'reasonCodes', 'binding', 'algorithm', 'keyId', 'verifierVersion', 'signature'];
 const AUTHORIZATION_EVIDENCE_FIELDS = ['authorization', 'acceptance', 'policy', 'timestamp', 'witnesses', 'transparency'];
 
-type AuthorizationPrincipalType = 'user';
-type VerifiedAuthorization = ReturnType<typeof buildAuthorizationData>;
-export type Authorization = VerifiedAuthorization;
+type AuthorizationPrincipalType = 'user' | 'organization';
+type ParsedAuthorization = ReturnType<typeof buildAuthorizationData>;
+export type Authorization = Omit<ParsedAuthorization, 'principal'> & { principal: Omit<ParsedAuthorization['principal'], 'type'> & { type: 'user' } };
+type AuthorizationVerificationOptions = { now?: number; audience?: string; verifyContractSignature?: ContractSignatureVerifier };
+type AuthorizationVerificationResult = { valid: true; code: 'OK'; authorization: Authorization } | { valid: false; code: string };
 export type AuthorizationAcceptance = ReturnType<typeof buildAuthorizationReceipt> & { signature?: string };
 type PolicyEvidence = { schema: string; policyHash: string; document: Record<string, unknown> | null; result: unknown };
 type ReceiptExecution = BindingExecution & { status?: string; sender?: string | null };
@@ -76,24 +78,26 @@ const AUTHORIZATION_TYPES = Object.freeze({
 });
 
 export function buildAuthorization(inputValue: unknown): Authorization {
-  return buildAuthorizationData(inputValue);
+  return buildAuthorizationData(inputValue) as Authorization;
 }
 
-function buildAuthorizationData(inputValue: unknown) {
+function buildAuthorizationData(inputValue: unknown, { allowHistoricalOrganizationPrincipal = false, allowHistoricalProfiles = false }: { allowHistoricalOrganizationPrincipal?: boolean; allowHistoricalProfiles?: boolean } = {}) {
   assertSafeJson(inputValue);
   const input = assertOnlyFields(inputValue, ['schema', 'domain', 'authorizationId', 'intent', 'intentHash', 'principal', 'authorizer', 'delegate', 'issuedAt', 'notBefore', 'expiresAt', 'authorizationNonce', 'maxUses', 'audience', 'policyHash', 'signature'], 'authorization');
   const principal = assertOnlyFields(input.principal, ['type', 'id', 'account'], 'authorization.principal');
   const authorizer = assertOnlyFields(input.authorizer, ['type', 'address'], 'authorization.authorizer');
   const delegate = assertOnlyFields(input.delegate, ['agentId', 'executor'], 'authorization.delegate');
   if (!principal.id || !delegate.agentId) throw new PriorSealError('INVALID_AUTHORIZATION', 'principal.id and delegate.agentId are required');
-  const intent = buildIntent(stripIntentMetadata(input.intent));
+  if (!allowHistoricalProfiles) assertIssuableIntentInput(input.intent);
+  const intentInput = stripIntentMetadata(input.intent);
+  const intent = allowHistoricalProfiles ? buildHistoricalIntent(intentInput) : buildIntent(intentInput);
   if (input.intentHash && input.intentHash !== intent.intentHash) throw new PriorSealError('INVALID_AUTHORIZATION', 'intentHash does not match intent');
   const authorizerType = String(authorizer.type ?? '');
   if (!['eip712', 'eip1271', 'solana-ed25519'].includes(authorizerType)) throw new PriorSealError('INVALID_AUTHORIZATION', 'authorizer.type is not supported');
   const solana = authorizerType === 'solana-ed25519';
   if (solana !== (intent.executionProfile === SOLANA_TRANSACTION_PROFILE)) throw new PriorSealError('INVALID_AUTHORIZATION', 'Solana Ed25519 authorizations require the Solana transaction execution profile');
   const principalType = String(principal.type ?? '');
-  if (principalType !== 'user') throw new PriorSealError('INVALID_AUTHORIZATION', 'principal.type must be user');
+  if (principalType !== 'user' && !(allowHistoricalOrganizationPrincipal && principalType === 'organization')) throw new PriorSealError('INVALID_AUTHORIZATION', 'principal.type must be user');
   const issuedAt = unixSeconds(input.issuedAt, 'issuedAt');
   const notBefore = unixSeconds(input.notBefore ?? input.issuedAt, 'notBefore');
   const expiresAt = unixSeconds(input.expiresAt ?? intent.validUntil, 'expiresAt');
@@ -137,6 +141,10 @@ function buildAuthorizationData(inputValue: unknown) {
 
 export function authorizationTypedData(value: Authorization) {
   const authorization = buildAuthorizationData(value);
+  return typedDataForAuthorization(authorization);
+}
+
+function typedDataForAuthorization(authorization: ParsedAuthorization) {
   if (authorization.authorizer.type === 'solana-ed25519') throw new PriorSealError('UNSUPPORTED_SIGNATURE_PROFILE', 'Solana authorizations use the PriorSeal Solana message profile, not EIP-712');
   const legacy = authorization.schema === LEGACY_AUTHORIZATION_SCHEMA;
   return {
@@ -163,21 +171,27 @@ export function authorizationTypedData(value: Authorization) {
   };
 }
 
-export async function verifyAuthorization(value: unknown, { now = Math.floor(Date.now() / 1000), audience = 'priorseal', verifyContractSignature }: { now?: number; audience?: string; verifyContractSignature?: ContractSignatureVerifier } = {}) {
-  let authorization;
+export async function verifyAuthorization(value: unknown, options: AuthorizationVerificationOptions = {}): Promise<AuthorizationVerificationResult> {
+  let authorization: ParsedAuthorization;
   try { authorization = buildAuthorizationData(value); } catch (error) { return invalid(errorCode(error) ?? 'INVALID_AUTHORIZATION'); }
+  const result = await verifyAuthorizationData(authorization, options);
+  return result.valid ? { ...result, authorization: result.authorization as Authorization } : result;
+}
+
+async function verifyAuthorizationData(authorization: ParsedAuthorization, { now = Math.floor(Date.now() / 1000), audience = 'priorseal', verifyContractSignature }: AuthorizationVerificationOptions = {}) {
   if (!authorization.signature) return invalid('MISSING_AUTHORIZATION_SIGNATURE');
   if (authorization.audience !== audience) return invalid('AUTHORIZATION_AUDIENCE_MISMATCH');
   if (authorization.issuedAt > now) return invalid('AUTHORIZATION_ISSUED_IN_FUTURE');
   if (now < authorization.notBefore) return invalid('AUTHORIZATION_NOT_YET_VALID');
   if (now > authorization.expiresAt) return invalid('AUTHORIZATION_EXPIRED');
   try {
+    const typedData = typedDataForAuthorization(authorization);
     const valid = authorization.authorizer.type === 'solana-ed25519'
       ? verifySolanaAuthorizationSignature(authorization)
       : authorization.authorizer.type === 'eip1271'
-        ? Boolean(verifyContractSignature && await verifyContractSignature({ authorization, digest: hashTypedData(authorizationTypedData(authorization)), signature: authorization.signature }))
-        : await verifyTypedData({ ...authorizationTypedData(authorization), address: authorization.authorizer.address as `0x${string}`, signature: authorization.signature as `0x${string}` });
-    return valid ? { valid: true, code: 'OK', authorization } : invalid(authorization.authorizer.type === 'eip1271' && !verifyContractSignature ? 'AUTHORIZATION_VERIFIER_UNAVAILABLE' : 'INVALID_AUTHORIZATION_SIGNATURE');
+        ? Boolean(verifyContractSignature && await verifyContractSignature({ authorization: authorization as Authorization, digest: hashTypedData(typedData), signature: authorization.signature }))
+        : await verifyTypedData({ ...typedData, address: authorization.authorizer.address as `0x${string}`, signature: authorization.signature as `0x${string}` });
+    return valid ? { valid: true as const, code: 'OK' as const, authorization } : invalid(authorization.authorizer.type === 'eip1271' && !verifyContractSignature ? 'AUTHORIZATION_VERIFIER_UNAVAILABLE' : 'INVALID_AUTHORIZATION_SIGNATURE');
   } catch (error) { return invalid(errorCode(error) === 'AUTHORIZATION_VERIFIER_UNAVAILABLE' ? 'AUTHORIZATION_VERIFIER_UNAVAILABLE' : 'INVALID_AUTHORIZATION_SIGNATURE'); }
 }
 
@@ -186,7 +200,7 @@ function requireSolanaPublicKey(value: unknown, field: string): string {
   return value;
 }
 
-function verifySolanaAuthorizationSignature(authorization: Authorization): boolean {
+function verifySolanaAuthorizationSignature(authorization: ParsedAuthorization): boolean {
   const signature = authorization.signature;
   if (typeof signature !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(signature)) return false;
   const signatureBytes = Buffer.from(signature, 'base64');
@@ -198,14 +212,14 @@ function verifySolanaAuthorizationSignature(authorization: Authorization): boole
   return verifyNodeSignature(null, Buffer.from(solanaAuthorizationMessage(authorization)), publicKey, signatureBytes);
 }
 
-/** New issuance is individual-user only while historical signed evidence remains verifiable. */
+/** New issuance is individual-user only; this check is separate from legacy receipt verification. */
 export function assertIssuableAuthorization<T extends Authorization>(authorization: T): T {
   assertUserPrincipal(authorization);
   if (authorization.delegate.executor !== authorization.intent.sender) throw new PriorSealError('INVALID_AUTHORIZATION', 'delegate.executor must match intent.sender for new authorizations');
   return authorization;
 }
 
-function assertUserPrincipal(authorization: Authorization): void {
+function assertUserPrincipal(authorization: ParsedAuthorization): void {
   if (authorization.principal.type !== 'user') throw new PriorSealError('INVALID_AUTHORIZATION', 'only user principals can authorize new Agent actions');
 }
 
@@ -293,7 +307,7 @@ export function validateAuthorizedReceiptClaims(receiptValue: unknown) {
     const legacy = receipt.schema === LEGACY_AUTHORIZED_RECEIPT_SCHEMA;
     if (legacy && (receipt.executionStatus !== undefined || receipt.compliance !== undefined)) return invalid('INVALID_RECEIPT');
     if (receipt.domain !== (legacy ? 'priorseal/execution-receipt/v2' : 'priorseal/execution-receipt/v3')) return invalid('INVALID_DOMAIN');
-    const authorization = buildAuthorizationData(receipt.authorizationEvidence?.authorization);
+    const authorization = buildAuthorizationData(receipt.authorizationEvidence?.authorization, { allowHistoricalOrganizationPrincipal: true, allowHistoricalProfiles: true });
     if (!validateTemporalEvidence(authorization.intent, receipt.execution)) return invalid('INVALID_TEMPORAL_EVIDENCE');
     const acceptance = receipt.authorizationEvidence?.acceptance;
     if (!acceptance || acceptance.authorizationId !== authorization.authorizationId) return invalid('AUTHORIZATION_RECEIPT_MISMATCH');
@@ -365,7 +379,7 @@ export async function verifyAuthorizedReceipt(receiptValue: unknown, publicKeyPe
     if (!timestamped.valid) return fail(timestamped.code);
   }
   if (receipt.authorizationEvidence.transparency && !verifyTransparencyEvidence(receipt.authorizationEvidence.transparency, acceptance, publicKeyPem, { before: receipt.execution.executedAt ?? receipt.execution.observedAt ?? 0 })) return fail('INVALID_TRANSPARENCY_PROOF');
-  const authorizationResult = await verifyAuthorization(claims.authorization, { now: acceptance.acceptedAt, audience: options.audience ?? 'priorseal', verifyContractSignature: options.verifyContractSignature });
+  const authorizationResult = await verifyAuthorizationData(claims.authorization as ParsedAuthorization, { now: acceptance.acceptedAt, audience: options.audience ?? 'priorseal', verifyContractSignature: options.verifyContractSignature });
   if (!authorizationResult.valid) return fail(authorizationResult.code);
   return { valid: true, code: 'OK', ...resultFields(), authorizationId: claims.authorization.authorizationId };
 }
@@ -384,7 +398,7 @@ function defaultPolicyEvidence(authorization: Authorization, evaluatedAt: number
   if (authorization.policyHash !== `0x${'0'.repeat(64)}`) throw new PriorSealError('MISSING_POLICY_EVIDENCE', 'A non-default policy must be embedded in an authorized receipt');
   return { schema: 'priorseal.policy-evidence.v1', policyHash: authorization.policyHash, document: null, result: { allowed: true, reasonCodes: [], policyId: null, evaluatedAt } };
 }
-function validatePolicyEvidence(authorization: Authorization, evidence: PolicyEvidence | null | undefined, evaluatedAt: number) {
+function validatePolicyEvidence(authorization: ParsedAuthorization, evidence: PolicyEvidence | null | undefined, evaluatedAt: number) {
   if (!evidence || evidence.schema !== 'priorseal.policy-evidence.v1') throw new PriorSealError('INVALID_POLICY_EVIDENCE', 'Policy evidence is missing or malformed');
   const expectedHash = evidence.document ? `0x${hashJson(evidence.document)}` : `0x${'0'.repeat(64)}`;
   if (evidence.policyHash !== authorization.policyHash || evidence.policyHash !== expectedHash) throw new PriorSealError('INVALID_POLICY_EVIDENCE', 'Policy evidence hash does not match the authorization');

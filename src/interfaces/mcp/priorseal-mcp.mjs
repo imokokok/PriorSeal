@@ -7,7 +7,7 @@ const READ_ONLY_ANNOTATIONS = Object.freeze({ readOnlyHint: true, destructiveHin
 const PREPARATION_ANNOTATIONS = Object.freeze({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
 const STATE_CHANGE_ANNOTATIONS = Object.freeze({ readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true });
 const TOOLS = Object.freeze([
-  tool("priorseal_get_capabilities", "Read the live PriorSeal deployment capabilities before constructing a workflow.", { type: "object", additionalProperties: false }, READ_ONLY_ANNOTATIONS),
+  tool("priorseal_get_capabilities", "Read the live PriorSeal deployment capabilities before preparing one bounded Agent action.", { type: "object", additionalProperties: false }, READ_ONLY_ANNOTATIONS),
   tool("priorseal_prepare_authorization", "Canonicalize a bounded authorization and return the exact EIP-712 typed data or Solana message for a human-controlled principal to sign. This is read-only and never signs, submits, or executes a transaction.", inputSchema("The complete PriorSeal authorization preparation request."), PREPARATION_ANNOTATIONS),
   tool("priorseal_prepare_controlled_execution", "Prepare the Seal stage of one Verified Action together with deployment capabilities and a safe handoff plan for Witness, Match, and Review. A human-controlled principal must still sign; this never accepts an authorization, signs, submits, or executes a transaction.", inputSchema("The complete Verified Action preparation request."), PREPARATION_ANNOTATIONS),
   tool("priorseal_accept_authorization", "Verify and persist a principal-signed authorization. This can consume configured Agent credits and changes service state; send an idempotency key. It never signs, submits, or executes a transaction.", inputSchema("The complete signed PriorSeal authorization request."), STATE_CHANGE_ANNOTATIONS),
@@ -15,8 +15,7 @@ const TOOLS = Object.freeze([
   tool("priorseal_observe_execution", "Persist an observation request for an already-submitted EVM or Solana transaction, then issue evidence when configured observation completes. A successful metered observation includes its first portable evidence bundle. This can consume configured Agent credits; send an idempotency key. It never broadcasts a transaction.", inputSchema("The complete PriorSeal execution-observation request."), STATE_CHANGE_ANNOTATIONS),
   tool("priorseal_get_observation_job", "Read the durable status of an automatic finality-observation job.", identifierSchema("jobId", "PriorSeal observation job identifier."), READ_ONLY_ANNOTATIONS),
   tool("priorseal_get_receipt", "Read a signed execution receipt by its identifier.", identifierSchema("receiptId", "PriorSeal receipt identifier."), READ_ONLY_ANNOTATIONS),
-  tool("priorseal_get_evidence_bundle", "Get a free x402 purchase handoff for the portable receipt evidence bundle. This MCP result never includes the paid bundle itself.", identifierSchema("receiptId", "PriorSeal receipt identifier."), READ_ONLY_ANNOTATIONS),
-  tool("priorseal_get_evidence", "Get a free x402 purchase handoff for the chain-neutral Evidence API envelope. This MCP result never includes the paid envelope itself.", identifierSchema("receiptId", "PriorSeal receipt identifier."), READ_ONLY_ANNOTATIONS),
+  tool("priorseal_get_evidence_bundle", "Read the portable Review evidence bundle for a receipt. The bundle is evidence only; verify it locally with issuer-key trust established through a separate source.", identifierSchema("receiptId", "PriorSeal receipt identifier."), READ_ONLY_ANNOTATIONS),
   tool("priorseal_verify_receipt", "Convenience-verify a PriorSeal receipt with the deployment key registry. Independent local verification remains required for trust decisions.", {
     type: "object",
     properties: { receipt: { type: "object", description: "Receipt object to verify." } },
@@ -141,7 +140,7 @@ function workflowResponse(name, result) {
     return { status: "observation_pending", nextAction: "get_observation_job", requiresHumanSignature: false, risk: { level: "read_only", reasonCode: state } };
   }
   if (name === "priorseal_get_receipt") return { status: "receipt_loaded", nextAction: "verify_receipt_independently", requiresHumanSignature: false, risk: { level: "read_only", reasonCode: "RECEIPT_READ" } };
-  if (name === "priorseal_get_evidence_bundle" || name === "priorseal_get_evidence") return { status: "payment_handoff_ready", nextAction: "pay_x402_and_request_paid_resource", requiresHumanSignature: false, risk: { level: "read_only", reasonCode: "PAID_EVIDENCE_HANDOFF" } };
+  if (name === "priorseal_get_evidence_bundle") return { status: "evidence_bundle_loaded", nextAction: "verify_receipt_independently", requiresHumanSignature: false, risk: { level: "read_only", reasonCode: "RECEIPT_EVIDENCE_READ" } };
   const verification = isRecord(result.result) ? result.result : {};
   const valid = verification.valid === true;
   return { status: valid ? "receipt_verified" : "receipt_not_verified", nextAction: "verify_receipt_independently", requiresHumanSignature: false, risk: { level: "verification_only", reasonCode: valid ? "VERIFIED" : typeof verification.code === "string" ? verification.code : "NOT_VERIFIED" } };

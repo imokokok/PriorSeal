@@ -6,7 +6,6 @@ import { verifyTimestampEvidence } from '../../domain/rfc3161.mjs';
 import { verifyWitnessEvidence, type WitnessEvidence } from '../../domain/witness.mjs';
 import { findIdempotentReplay, reserveIdempotentResponse } from '../idempotency.mjs';
 import { assertIssuableIntentInput } from '../../domain/intent.mjs';
-import { hyperliquidCloidReservation } from '../../domain/hyperliquid.mjs';
 import type { Authorization, AuthorizationAcceptance } from '../../domain/authorization.mjs';
 import type { TimestampEvidence, TimestampPolicy } from '../../domain/rfc3161.mjs';
 import type { IdempotencyStore } from '../idempotency.mjs';
@@ -22,11 +21,10 @@ type AuthorizationStore = IdempotencyStore<AuthorizationResponse> & {
   appendAuthorizationLog: (input: { authorizationHash: string; acceptedAt: number }) => Promise<LogEntry>;
   saveIntent: (intent: Authorization['intent']) => Promise<unknown>;
   saveAuthorization: (record: AuthorizationRecord) => Promise<AuthorizationRecord | undefined>;
-  findHyperliquidCloidAuthorization?: (input: { networkRef: string; account: string; clientOrderId: string }) => Promise<string | null | undefined>;
 };
 type ContractSignatureVerifier = NonNullable<NonNullable<Parameters<typeof verifyAuthorization>[1]>['verifyContractSignature']>;
 
-export async function authorizeIntent({ input, idempotencyKey, store, privateKeyPem, issuer, keyId, policy = null, audience = 'priorseal', verifyContractSignature, timestampProvider = null, requireTimestamp = false, witnessProvider = null, requireWitnessQuorum = false, now = () => Date.now() }: { input: unknown; idempotencyKey?: string | null; store: AuthorizationStore; privateKeyPem?: string; issuer: string; keyId: string; policy?: PolicyDocument | null; audience?: string; verifyContractSignature?: ContractSignatureVerifier; timestampProvider?: ((input: { authorization: Authorization; acceptance: { acceptedAt: number }; policy: TimestampPolicy }) => Promise<TimestampEvidence>) | null; requireTimestamp?: boolean; witnessProvider?: ((input: { authorization: Authorization; acceptance: { acceptedAt: number } }) => Promise<WitnessEvidence>) | null; requireWitnessQuorum?: boolean; now?: () => number }) {
+export async function authorizeIntent({ input, idempotencyKey, store, privateKeyPem, issuer, keyId, policy = null, audience = 'priorseal', supportedChainIds, verifyContractSignature, timestampProvider = null, requireTimestamp = false, witnessProvider = null, requireWitnessQuorum = false, now = () => Date.now() }: { input: unknown; idempotencyKey?: string | null; store: AuthorizationStore; privateKeyPem?: string; issuer: string; keyId: string; policy?: PolicyDocument | null; audience?: string; supportedChainIds?: readonly number[]; verifyContractSignature?: ContractSignatureVerifier; timestampProvider?: ((input: { authorization: Authorization; acceptance: { acceptedAt: number }; policy: TimestampPolicy }) => Promise<TimestampEvidence>) | null; requireTimestamp?: boolean; witnessProvider?: ((input: { authorization: Authorization; acceptance: { acceptedAt: number } }) => Promise<WitnessEvidence>) | null; requireWitnessQuorum?: boolean; now?: () => number }) {
   const idempotency = await findIdempotentReplay({ scope: 'authorize-intent', key: idempotencyKey, request: input, store, now });
   if (idempotency.replay) return idempotency.replay;
   if (!privateKeyPem) throw new PriorSealError('ISSUER_NOT_CONFIGURED', 'Issuer signing is required to accept an authorization');
@@ -40,19 +38,14 @@ export async function authorizeIntent({ input, idempotencyKey, store, privateKey
   const expectedPolicyHash = policy ? `0x${hashJson(policy)}` : `0x${'0'.repeat(64)}`;
   if (authorization.policyHash !== expectedPolicyHash) throw new PriorSealError('AUTHORIZATION_POLICY_MISMATCH', 'Authorization policyHash does not match the active policy');
   const policyResult = policy ? evaluateAuthorizationPolicy(authorization, policy, acceptedAt) : { allowed: true, reasonCodes: [], policyId: null, evaluatedAt: acceptedAt };
-  const compatibility = evaluateNewIntentPolicyCompatibility(authorization.intent, policy ?? {});
-  if (!compatibility.allowed) throw new PriorSealError('POLICY_REJECTED', 'Authorization policy cannot enforce descriptive exact-call semantics', { ...policyResult, ...compatibility, policyId: policyResult.policyId ?? null });
+  const compatibility = evaluateNewIntentPolicyCompatibility(authorization.intent, policy ?? {}, supportedChainIds);
+  if (!compatibility.allowed) throw new PriorSealError('POLICY_REJECTED', 'Authorization profile or execution chain is not supported', { ...policyResult, ...compatibility, policyId: policyResult.policyId ?? null });
   if (!policyResult.allowed) throw new PriorSealError('POLICY_REJECTED', 'Intent rejected by policy', policyResult);
   const witnessPolicy = policy?.witnessQuorum;
   const existing = await store.getAuthorization?.(authorization.authorizationId);
   if (existing) {
     const existingWitnessEvidence = verifiedWitnessEvidence(existing.witnessEvidence, existing.authorization, witnessPolicy, existing.acceptance.acceptedAt);
     return { replay: true, response: { authorization: existing.authorization, acceptance: existing.acceptance, policy: existing.policyEvidence?.result ?? existing.policy, policyEvidence: existing.policyEvidence, ...(existing.timestampEvidence ? { timestampEvidence: existing.timestampEvidence } : {}), ...(existingWitnessEvidence ? { witnessEvidence: existingWitnessEvidence } : {}) } };
-  }
-  const cloid = hyperliquidCloidReservation(authorization.intent);
-  if (cloid) {
-    const existingAuthorizationId = await store.findHyperliquidCloidAuthorization?.(cloid);
-    if (existingAuthorizationId && existingAuthorizationId !== authorization.authorizationId) throw new PriorSealError('HYPERLIQUID_CLOID_ALREADY_AUTHORIZED', 'Hyperliquid client order id is already reserved by another authorization');
   }
   const orderingReference = { acceptedAt };
   const policyEvidence = { schema: 'priorseal.policy-evidence.v1', policyHash: expectedPolicyHash, document: policy, result: policyResult };

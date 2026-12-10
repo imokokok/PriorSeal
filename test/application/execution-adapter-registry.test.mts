@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createExecutionAdapterRegistry } from "../../src/application/execution-adapters/registry.mjs";
 import { PriorSealError } from "../../src/domain/errors.mjs";
-import { createHyperliquidExecutionAdapter } from "../../src/infrastructure/blockchain/hyperliquid/execution-adapter.mjs";
 import type {
 	ExecutionObservationAdapter,
 	ExecutionObservationRequest,
@@ -79,31 +78,5 @@ test("execution adapter registry treats declared kinds as an enforcement boundar
 		(error: unknown) =>
 			error instanceof PriorSealError &&
 			error.code === "UNSUPPORTED_EXECUTION_ADAPTER",
-	);
-});
-
-test("Hyperliquid adapter refuses to observe when its public Info API is not configured", async () => {
-	const adapter = createHyperliquidExecutionAdapter({});
-	const request = {
-		kind: "venue-order",
-		reference: {
-			kind: "venue-order",
-			venue: "hyperliquid",
-			account: "0x1111111111111111111111111111111111111111",
-			clientOrderId: "0x1234",
-		},
-		chainId: 998,
-		txHash: "0x1234",
-		confirmations: 0,
-		finalityRequirement: "CONFIRMATIONS",
-		maxToleratedReorgDepth: null,
-		hyperliquidOrder: {} as never,
-		hyperliquidNonce: "1",
-		hyperliquidUser: "0x1111111111111111111111111111111111111111",
-	} as const satisfies ExecutionObservationRequest;
-	await assert.rejects(
-		() => adapter.observe(request),
-		(error: unknown) =>
-			error instanceof PriorSealError && error.code === "RPC_NOT_CONFIGURED",
 	);
 });

@@ -13,6 +13,7 @@ export const POLICY_CODES = Object.freeze({
   REORG_BUFFER_REQUIRED: 'POLICY_REORG_BUFFER_REQUIRED',
   INVALID_POLICY: 'POLICY_INVALID',
   EXACT_CALL_SEMANTICS_UNSUPPORTED: 'POLICY_EXACT_CALL_SEMANTICS_UNSUPPORTED',
+  EXECUTION_CHAIN_UNSUPPORTED: 'POLICY_EXECUTION_CHAIN_UNSUPPORTED',
 } as const);
 
 export type PolicyCode = (typeof POLICY_CODES)[keyof typeof POLICY_CODES];
@@ -90,16 +91,17 @@ export function evaluateAuthorizationPolicy(authorization: AuthorizationForPolic
 }
 
 /**
- * Exact-call and ERC-4337 intents deliberately bind bytes/hashes without
+ * Exact-call and Solana intents deliberately bind bytes/hashes without
  * interpreting token/recipient/amount business semantics. Reject new
  * authorizations whose policy would appear to enforce those descriptive fields.
  */
-export function evaluateNewIntentPolicyCompatibility(intent: { executionProfile?: string | null } | null | undefined, policy: RuntimePolicy = {}) {
-  const exactCall = ['priorseal.execution-profile.exact-call.v1', 'priorseal.execution-profile.erc4337-user-operation.v1', 'priorseal.execution-profile.solana-transaction.v2', 'priorseal.execution-profile.hyperliquid-spot-ioc.v1'].includes(String(intent?.executionProfile ?? ''));
+export function evaluateNewIntentPolicyCompatibility(intent: { chainId?: number | string; executionProfile?: string | null } | null | undefined, policy: RuntimePolicy = {}, supportedChainIds?: readonly number[]) {
+  const exactCall = ['priorseal.execution-profile.exact-call.v1', 'priorseal.execution-profile.solana-transaction.v2'].includes(String(intent?.executionProfile ?? ''));
   const semanticRestrictionsConfigured = policy.allowedAssets !== undefined || policy.allowedRecipients !== undefined || policy.maxAmount !== undefined;
-  return exactCall && semanticRestrictionsConfigured
-    ? { allowed: false, reasonCodes: [POLICY_CODES.EXACT_CALL_SEMANTICS_UNSUPPORTED] }
-    : { allowed: true, reasonCodes: [] };
+  const reasonCodes: PolicyCode[] = [];
+  if (exactCall && semanticRestrictionsConfigured) reasonCodes.push(POLICY_CODES.EXACT_CALL_SEMANTICS_UNSUPPORTED);
+  if (supportedChainIds && intent?.chainId !== undefined && !supportedChainIds.includes(Number(intent.chainId))) reasonCodes.push(POLICY_CODES.EXECUTION_CHAIN_UNSUPPORTED);
+  return { allowed: reasonCodes.length === 0, reasonCodes };
 }
 
 function validRuntimePolicy(policy: unknown): boolean {

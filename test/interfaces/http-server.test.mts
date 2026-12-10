@@ -8,11 +8,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
-import { buildIntent, createHttpServer, createMemoryStore, verifyIntegrationReadiness, x402PaymentLedgerId } from '../../src/index.mjs';
+import { buildIntent, createHttpServer, createMemoryStore } from '../../src/index.mjs';
 import { authorizationTypedData, buildAuthorization } from '../../src/index.mjs';
 import { parseX402Config } from '../../src/infrastructure/payments/x402-exact-evm.mjs';
 import { parseX402CreditPacks } from '../../src/application/commerce/x402-credit-packs.mjs';
-import { verifyX402PaymentEvidence } from '../../src/domain/x402-payment-evidence.mjs';
 import { agentCredentialHash, createAgentMeter, parseAgentMeterConfig } from '../../src/application/commerce/agent-meter.mjs';
 import { privateKeyToAccount } from 'viem/accounts';
 
@@ -20,25 +19,21 @@ const sender = `0x${'a'.repeat(40)}`;
 const recipient = `0x${'b'.repeat(40)}`;
 const intent = { intentId: 'intent-api-1', chainId: 8453, action: 'TRANSFER', asset: 'eip155:8453/native', amount: '1000000', sender, recipient, validUntil: 2_000_000_000, nonce: '0' };
 
-function verifiedActionRoute(pricesByOperation: Record<string, string> = { readiness: '$0.02', evidence: '$0.02', 'evidence-bundle': '$0.02', 'standard-action': '$0.12' }) {
-  const operations = Object.keys(pricesByOperation);
-  const discoveryOperation = operations.includes('standard-action') ? 'standard-action' : operations[0]!;
+function verifiedActionRoute(pricesByOperation: Record<string, string> = { 'standard-action': '$0.12' }) {
+  if (Object.keys(pricesByOperation).length !== 1 || !pricesByOperation['standard-action']) throw new TypeError('Tests may configure only the standard-action service-credit checkout');
   return {
     method: 'GET' as const,
     path: '/v1/verified-action',
     description: 'PriorSeal Verified Action with server-priced operations. Payment never authorizes or executes the subject-chain transaction.',
     operationParam: 'operation',
-    discoveryOperation,
+    discoveryOperation: 'standard-action',
     pricesByOperation,
     bazaar: {
       input: {
-        queryParams: { operation: discoveryOperation, chainId: '8453', subjectAddress: sender, receiptId: 'psr_example' },
+        queryParams: { operation: 'standard-action' },
         querySchema: {
           properties: {
-            operation: { type: 'string', pattern: `^(${operations.join('|')})$` },
-            chainId: { type: 'string', pattern: '^[1-9][0-9]{0,9}$' },
-            subjectAddress: { type: 'string', pattern: '^0x[0-9a-fA-F]{40}$' },
-            receiptId: { type: 'string', minLength: 1, maxLength: 128 },
+            operation: { type: 'string', pattern: '^standard-action$' },
           },
           required: ['operation'],
         },
@@ -109,35 +104,6 @@ function paymentRequired(response: { headers: Record<string, string> }): Record<
   return JSON.parse(Buffer.from(encoded, 'base64').toString('utf8')) as Record<string, unknown>;
 }
 
-test('accepts only bounded, cookieless experience measurement events', async (t) => {
-  const metrics: Array<Record<string, unknown>> = [];
-  const server = createHttpServer({ logger: { info(entry) { metrics.push(entry); } } });
-  t.after(() => server.close());
-
-  const recorded = await request(server, '/v1/experience-events', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ event: 'choose_path' }),
-  });
-  assert.equal(recorded.status, 204);
-  assert.deepEqual(metrics, [{ event: 'experience.measurement', name: 'choose_path' }]);
-
-  const redirect = await request(server, '/i');
-  assert.equal(redirect.status, 302);
-  assert.equal(redirect.headers.location, 'https://priorseal.xyz/');
-  assert.deepEqual(metrics, [
-    { event: 'experience.measurement', name: 'choose_path' },
-    { event: 'experience.measurement', name: 'flagship_workflow' },
-  ]);
-
-  const rejected = await request(server, '/v1/experience-events', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ event: 'choose_path', receiptId: 'must-not-be-accepted' }),
-  });
-  assert.equal(rejected.status, 400);
-  assert.deepEqual(metrics, [
-    { event: 'experience.measurement', name: 'choose_path' },
-    { event: 'experience.measurement', name: 'flagship_workflow' },
-  ]);
-});
-
 test('PriorSeal MCP exposes stateless discovery, deterministic tools, and a JSON-only capability call', async (t) => {
   const server = await serverFor(t);
   const modernHeaders = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2026-07-28' };
@@ -157,7 +123,7 @@ test('PriorSeal MCP exposes stateless discovery, deterministic tools, and a JSON
   });
   const listedResult = listed.json() as unknown as { result: { tools: { name: string; annotations: Record<string, unknown>; outputSchema: { required: string[] } }[] } };
   const toolNames = listedResult.result.tools.map(tool => tool.name);
-  assert.deepEqual(toolNames, ['priorseal_get_capabilities', 'priorseal_prepare_authorization', 'priorseal_prepare_controlled_execution', 'priorseal_accept_authorization', 'priorseal_get_authorization', 'priorseal_observe_execution', 'priorseal_get_observation_job', 'priorseal_get_receipt', 'priorseal_get_evidence_bundle', 'priorseal_get_evidence', 'priorseal_verify_receipt']);
+  assert.deepEqual(toolNames, ['priorseal_get_capabilities', 'priorseal_prepare_authorization', 'priorseal_prepare_controlled_execution', 'priorseal_accept_authorization', 'priorseal_get_authorization', 'priorseal_observe_execution', 'priorseal_get_observation_job', 'priorseal_get_receipt', 'priorseal_get_evidence_bundle', 'priorseal_verify_receipt']);
   const byName = new Map(listedResult.result.tools.map(tool => [tool.name, tool]));
   assert.deepEqual(byName.get('priorseal_get_receipt')!.annotations, { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
   assert.deepEqual(byName.get('priorseal_accept_authorization')!.annotations, { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true });
@@ -209,7 +175,7 @@ test('PriorSeal MCP prepares a safe controlled-execution handoff without accepti
   assert.equal(result.result.structuredContent.data.controlledExecution.state, 'AWAITING_PRINCIPAL_SIGNATURE');
   assert.equal(result.result.structuredContent.data.controlledExecution.mayBroadcastTransaction, false);
   assert.deepEqual(result.result.structuredContent.data.controlledExecution.steps.map(step => [step.action ?? step.tool, step.status]), [
-    ['review_prepared_authorization', 'COMPLETE'], ['request_principal_signature', 'REQUIRED'], ['priorseal_accept_authorization', 'REQUIRED'], ['submit_exact_authorized_action', 'EXTERNAL'], ['priorseal_observe_execution', 'REQUIRED'], ['priorseal_get_evidence_bundle', 'CONDITIONAL'],
+    ['review_prepared_authorization', 'COMPLETE'], ['request_principal_signature', 'REQUIRED'], ['priorseal_accept_authorization', 'REQUIRED'], ['submit_exact_authorized_action', 'EXTERNAL'], ['priorseal_observe_execution', 'REQUIRED'], ['priorseal_get_evidence_bundle', 'REQUIRED'],
   ]);
 });
 test('PriorSeal MCP maps metered mutations to the existing Agent credit route and releases failed calls', async (t) => {
@@ -240,36 +206,23 @@ test('PriorSeal MCP maps metered mutations to the existing Agent credit route an
   assert.match(String(response.headers['x-priorseal-usage-id']), /^amu_[0-9a-f]{32}$/);
   assert.equal((await meter!.inspect(secret)).remainingCredits, '1');
 });
-test('metered agent calls require a credential, consume only successful calls and expose their usage record', async (t) => {
-  const secret = 'agent-secret-that-is-long-enough-for-a-commercial-service-boundary';
+test('Agent Meter ignores off-position capability routes', async (t) => {
   const store = createMemoryStore();
   const meter = createAgentMeter(parseAgentMeterConfig({
     schema: 'priorseal.agent-meter.v1',
     creditUnitUsd: '0.01',
     operatorCredentialHash: agentCredentialHash('operator-secret-that-is-long-enough-for-a-commercial-service-boundary'),
-    accounts: [{ accountId: 'agent:alpha', credentialHash: agentCredentialHash(secret), provisionedCredits: '1', status: 'active' }],
+    accounts: [],
     routes: [{ routeId: 'capabilities', method: 'GET', path: '/v1/capabilities', credits: '1' }],
   }), store);
+  assert.ok(meter);
+  assert.deepEqual(meter.routes, []);
   const server = createHttpServer({ store, agentMeter: meter });
   t.after(() => server.close());
-  const denied = await request(server, '/v1/capabilities', { headers: { 'idempotency-key': 'agent-call-1' } });
-  assert.equal(denied.status, 401);
-  const paid = await request(server, '/v1/capabilities', { headers: { 'idempotency-key': 'agent-call-1', 'x-priorseal-agent-key': secret } });
-  assert.equal(paid.status, 200);
-  assert.match(String(paid.headers['x-priorseal-usage-id']), /^amu_[0-9a-f]{32}$/);
-  const agentCredits = (paid.json() as unknown as { payments: { agentCredits: { creditUnitUsd: string; routes: { priceUsd: string }[] } } }).payments.agentCredits;
-  assert.equal(agentCredits.creditUnitUsd, '0.01');
-  assert.deepEqual(agentCredits.routes.map(route => route.priceUsd), ['0.01']);
-  const replay = await request(server, '/v1/capabilities', { headers: { 'idempotency-key': 'agent-call-1', 'x-priorseal-agent-key': secret } });
-  assert.equal(replay.status, 200);
-  assert.equal(replay.headers['x-priorseal-usage-id'], paid.headers['x-priorseal-usage-id']);
-  const usage = await request(server, '/v1/agent-accounts/self/usage?limit=1', { headers: { 'x-priorseal-agent-key': secret } });
-  assert.equal(usage.status, 200);
-  assert.deepEqual((usage.json() as unknown as { items: { routeId: string; state: string }[] }).items.map(entry => [entry.routeId, entry.state]), [['capabilities', 'CONSUMED']]);
-  const exhausted = await request(server, '/v1/capabilities', { headers: { 'idempotency-key': 'agent-call-2', 'x-priorseal-agent-key': secret } });
-  assert.equal(exhausted.status, 402);
-  assert.equal(exhausted.headers['payment-required'], undefined, 'an ordinary Agent credit error must retain its normal body');
-  assert.equal(exhausted.json().error.code, 'AGENT_CREDITS_EXHAUSTED');
+  const capabilities = await request(server, '/v1/capabilities');
+  assert.equal(capabilities.status, 200);
+  assert.equal(capabilities.headers['x-priorseal-usage-id'], undefined);
+  assert.deepEqual((capabilities.json() as unknown as { payments: { agentCredits: { routes: unknown[] } } }).payments.agentCredits.routes, []);
 });
 
 test('an x402 fixed credit-pack checkout settles once, credits only its authenticated Agent account, and preserves delivery when payment evidence is configured', async (t) => {
@@ -370,95 +323,21 @@ test('operator endpoints issue, inspect, credit, and revoke a narrowly scoped Ag
   const rejectedSelf = await request(server, '/v1/agent-accounts/self', { headers: { 'x-priorseal-agent-key': credential } });
   assert.equal(rejectedSelf.status, 403);
 });
-test('x402 Ethereum mainnet is advertised, verified, and settled through the HTTP lifecycle', async (t) => {
-  const originalFetch = globalThis.fetch;
-  const facilitatorCalls: string[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = input instanceof URL ? input : new URL(typeof input === 'string' ? input : input.url);
-    facilitatorCalls.push(`${init?.method} ${url.pathname}`);
-    if (url.pathname === '/supported') return new Response(JSON.stringify({ kinds: [{ x402Version: 2, scheme: 'exact', network: 'eip155:1' }, { x402Version: 2, scheme: 'exact', network: 'eip155:8453' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
-    const body = JSON.parse(String(init?.body)) as { paymentRequirements: { network: string; asset: string; extra: { name: string; version: string } }; paymentPayload: { resource?: Record<string, unknown>; extensions?: Record<string, unknown> } };
-    assert.equal(body.paymentRequirements.network, 'eip155:1');
-    assert.equal(body.paymentRequirements.asset, '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48');
-    assert.deepEqual(body.paymentRequirements.extra, { name: 'USD Coin', version: '2' });
-    if (url.pathname === '/verify') {
-      assert.deepEqual(body.paymentPayload.resource, challenge.resource);
-      assert.deepEqual(body.paymentPayload.extensions, challenge.extensions);
-      return new Response(JSON.stringify({ isValid: true }), { status: 200, headers: { 'content-type': 'application/json' } });
-    }
-    if (url.pathname === '/settle') return new Response(JSON.stringify({ success: true, network: 'eip155:1', transaction: `0x${'1'.repeat(64)}`, payer: `0x${'c'.repeat(40)}`, amount: '10000' }), { status: 200, headers: { 'content-type': 'application/json' } });
-    throw new Error(`Unexpected facilitator request: ${url.pathname}`);
-  }) as typeof fetch;
-  t.after(() => { globalThis.fetch = originalFetch; });
-  const x402 = parseX402Config({
-    PRIORSEAL_X402_FACILITATOR_URL: 'https://ethereum-facilitator.test',
-    PRIORSEAL_X402_RESOURCE_ORIGIN: 'https://api.example.test',
-    PRIORSEAL_X402_PAY_TO: `0x${'b'.repeat(40)}`,
-    PRIORSEAL_X402_NETWORKS: 'eip155:1',
-    PRIORSEAL_X402_ROUTES_JSON: JSON.stringify([{ method: 'GET', path: '/v1/capabilities', description: 'Read deployment capabilities', price: '$0.01' }]),
-  });
-  assert.ok(x402);
-  const server = createHttpServer({ x402 });
-  t.after(() => server.close());
-
-  const unpaid = await request(server, '/v1/capabilities');
-  assert.equal(unpaid.status, 402);
-  assert.equal(unpaid.headers['cache-control'], 'no-store');
-  const challenge = paymentRequired(unpaid) as unknown as {
-    resource: { serviceName: string; tags: string[]; iconUrl: string };
-    accepts: { network: string; amount: string; asset: string; extra: { name: string; version: string } }[];
-    guidance: string;
-    extensions: { bazaar: { info: { input: { type: string; method: string; pathParams?: { receiptId: string } }; output: { type: string; format: string; example: Record<string, unknown> } }; schema: { $schema: string; properties: { input: { required: string[] } } }; routeTemplate?: string } };
-  };
-  assert.deepEqual(challenge.accepts.map(requirement => requirement.network), ['eip155:1']);
-  assert.equal(challenge.guidance, 'Save the signed payment and the exact request before sending. Never sign a new payment for an unknown outcome.');
-  assert.deepEqual(challenge.resource, {
-    url: 'https://api.example.test/v1/capabilities',
-    description: 'Read deployment capabilities',
-    mimeType: 'application/json',
-    serviceName: 'PriorSeal Verified Action',
-    tags: ['agent-safety', 'authorization', 'execution', 'verification', 'x402'],
-    iconUrl: 'https://api.example.test/priorseal-mark.svg',
-  });
-  assert.deepEqual(challenge.extensions.bazaar.info.input, { type: 'http', method: 'GET' });
-  assert.equal(challenge.extensions.bazaar.info.output.type, 'json');
-  assert.equal(challenge.extensions.bazaar.info.output.format, 'application/json');
-  assert.equal(challenge.extensions.bazaar.routeTemplate, undefined);
-  assert.equal(challenge.extensions.bazaar.schema.$schema, 'https://json-schema.org/draft/2020-12/schema');
-  assert.deepEqual(challenge.extensions.bazaar.schema.properties.input.required, ['type', 'method']);
-  const accepted = challenge.accepts[0];
-  assert.equal(accepted.amount, '10000');
-  assert.equal(accepted.asset, '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48');
-  assert.deepEqual(accepted.extra, { name: 'USD Coin', version: '2' });
-
-  const paymentHeader = Buffer.from(JSON.stringify({ x402Version: 2, accepted: { ...accepted, scheme: 'exact', payTo: x402.payTo!, maxTimeoutSeconds: 300 }, payload: {}, resource: challenge.resource, extensions: challenge.extensions })).toString('base64');
-  const paid = await request(server, '/v1/capabilities', { headers: { 'payment-signature': paymentHeader } });
-  assert.equal(paid.status, 200);
-  assert.equal(paid.headers['cache-control'], 'private, no-store');
-  assert.deepEqual(facilitatorCalls, ['GET /supported', 'POST /verify', 'POST /settle']);
-  const paymentResponse = JSON.parse(Buffer.from(paid.headers['payment-response'], 'base64').toString('utf8')) as { success: boolean; network: string; transaction: string };
-  assert.equal(paymentResponse.success, true);
-  assert.equal(paymentResponse.network, 'eip155:1');
-  assert.equal(paymentResponse.transaction, `0x${'1'.repeat(64)}`);
-  const capabilities = paid.json() as unknown as { payments: { x402: { configured: boolean; networks: { network: string }[] } } };
-  assert.equal(capabilities.payments.x402.configured, true);
-  assert.ok(capabilities.payments.x402.networks.some(network => network.network === 'eip155:1'));
-});
-
-test('OpenAPI publishes one Verified Action resource and omits former paid x402 entries', async (t) => {
+test('OpenAPI publishes one Verified Action checkout and a free receipt Review bundle', async (t) => {
   const server = await serverFor(t);
   const response = await request(server, '/openapi/v1.json');
   assert.equal(response.status, 200);
   const document = response.json() as unknown as {
     openapi: string;
-    paths: Record<string, { get: { summary: string; deprecated?: boolean; parameters?: Array<{ name: string; in: string; required: boolean; schema?: { enum?: string[] } }>; responses?: Record<string, unknown>; 'x-operation-responses'?: { readiness: { description: string } } } }>;
+    paths: Record<string, { get?: { summary: string; parameters?: Array<{ name: string; in: string; required: boolean; schema?: { enum?: string[] } }>; responses?: Record<string, unknown> } }>;
   };
-  const operation = document.paths['/v1/verified-action'].get;
+  const operation = document.paths['/v1/verified-action'].get!;
+  const reviewBundle = document.paths['/v1/receipts/{receiptId}/evidence'].get!;
   assert.equal(document.openapi, '3.1.0');
-  assert.match(operation.summary, /Single dynamically priced PriorSeal Verified Action/);
-  assert.deepEqual(operation.parameters?.[0], { name: 'operation', in: 'query', required: true, schema: { type: 'string', enum: ['readiness', 'evidence', 'evidence-bundle', 'standard-action'] } });
+  assert.match(operation.summary, /Single x402 service-credit purchase/);
+  assert.deepEqual(operation.parameters?.[0], { name: 'operation', in: 'query', required: true, schema: { type: 'string', enum: ['standard-action'] } });
   assert.equal(operation.responses?.['402'] !== undefined, true);
-  assert.match(operation['x-operation-responses']?.readiness.description ?? '', /signed, read-only integration-readiness report/);
+  assert.match(reviewBundle.summary, /without a separate export payment/);
   for (const path of [
     '/v1/integration-readiness',
     '/v1/integration-readiness/smoke',
@@ -468,116 +347,35 @@ test('OpenAPI publishes one Verified Action resource and omits former paid x402 
     '/v1/evidence/receipts/{receiptId}/check',
   ]) assert.equal(document.paths[path], undefined, `${path} must not be advertised as a product entry`);
   assert.ok(document.paths['/v1/agent-credit-packs/purchases/{purchaseId}'], 'the authenticated status lookup remains available for existing purchases');
-  assert.match(document.paths['/v1/agent-credit-packs/purchases/{purchaseId}'].get.summary, /existing authenticated service-credit purchase/);
+  assert.match(document.paths['/v1/agent-credit-packs/purchases/{purchaseId}'].get!.summary, /existing authenticated service-credit purchase/);
 });
 
-test('only the externally referenced readiness smoke URL retains its 410 response', async (t) => {
-  const server = await serverFor(t);
-  const smoke = await request(server, '/v1/integration-readiness/smoke');
-  assert.equal(smoke.status, 410);
-  assert.equal(smoke.json().code, 'X402_RESOURCE_RETIRED');
-  for (const path of [
-    '/v1/integration-readiness',
-    '/v1/agent-credit-packs/standard-100/checkout',
-    '/v1/receipts/receipt-old/bundle',
-    '/v1/evidence/receipts/receipt-old',
-    '/v1/evidence/receipts/receipt-old/check',
-    '/v1/intents',
-  ]) {
-    assert.equal((await request(server, path)).status, 404, path);
-  }
-});
-
-test('x402 integration readiness is receipt-independent, exposes Bazaar query metadata, and signs the delivered report', async (t) => {
+test('Verified Action rejects missing, extra, and duplicate checkout queries before contacting a facilitator', async (t) => {
   const originalFetch = globalThis.fetch;
   const calls: string[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = input instanceof URL ? input : new URL(typeof input === 'string' ? input : input.url);
-    calls.push(`${init?.method ?? 'GET'} ${url.pathname}`);
-    if (url.pathname === '/supported') return Response.json({ kinds: [{ x402Version: 2, scheme: 'exact', network: 'eip155:8453' }] });
-    if (url.pathname === '/verify') return Response.json({ isValid: true });
-    if (url.pathname === '/settle') return Response.json({ success: true, network: 'eip155:8453', transaction: `0x${'1'.repeat(64)}`, amount: '20000' });
-    throw new Error(`Unexpected facilitator request: ${url.pathname}`);
+    calls.push(url.pathname);
+    return Response.json({ kinds: [{ x402Version: 2, scheme: 'exact', network: 'eip155:8453' }] });
   }) as typeof fetch;
   t.after(() => { globalThis.fetch = originalFetch; });
-  const keys = generateKeyPairSync('ed25519');
-  const privateKeyPem = keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
-  const publicKeyPem = keys.publicKey.export({ type: 'spki', format: 'pem' }).toString();
   const x402 = parseX402Config({
-    PRIORSEAL_X402_FACILITATOR_URL: 'https://readiness-facilitator.test',
+    PRIORSEAL_X402_FACILITATOR_URL: 'https://query-check-facilitator.test',
     PRIORSEAL_X402_RESOURCE_ORIGIN: 'https://api.example.test',
     PRIORSEAL_X402_PAY_TO: `0x${'b'.repeat(40)}`,
     PRIORSEAL_X402_NETWORKS: 'eip155:8453',
-    PRIORSEAL_X402_ROUTES_JSON: JSON.stringify([verifiedActionRoute({ readiness: '$0.02', evidence: '$0.02', 'evidence-bundle': '$0.02', 'standard-action': '$0.12' })]),
+    PRIORSEAL_X402_ROUTES_JSON: JSON.stringify([verifiedActionRoute()]),
   });
   assert.ok(x402);
-  const store = createMemoryStore();
-  const metrics: Array<Record<string, unknown>> = [];
-  const server = createHttpServer({
-    x402,
-    store,
-    privateKeyPem,
-    publicKeyPem,
-    issuer: 'priorseal.test',
-    keyId: 'test-1',
-    now: () => 1_000_000,
-    logger: { info(entry) { metrics.push(entry); } },
-    integrationReadinessInspector: async () => ({
-      chain: { support: 'SUPPORTED', rpc: 'AVAILABLE', observedChainId: 8453, source: 'evm-json-rpc' },
-      subject: { kind: 'CONTRACT', codeHash: `0x${'c'.repeat(64)}`, codeBytes: 1 },
-    }),
-  });
+  const server = createHttpServer({ x402 });
   t.after(() => server.close());
-  const path = `/v1/verified-action?operation=readiness&chainId=8453&subjectAddress=0x${'a'.repeat(40)}`;
-  const unpaid = await request(server, path);
-  assert.equal(unpaid.status, 402);
-  assert.deepEqual(unpaid.json(), { x402Version: 2, error: 'Payment required' });
-  const challenge = paymentRequired(unpaid) as unknown as {
-    accepts: Array<Record<string, unknown>>;
-    extensions: {
-      bazaar: {
-        info: { input: { queryParams: Record<string, string> }; output: { format: string } };
-        schema: { properties: { input: { required: string[]; properties: { queryParams: { required: string[] } } } } };
-        routeTemplate?: string;
-      };
-    };
-  };
-  assert.deepEqual(challenge.extensions.bazaar.info.input.queryParams, { operation: 'readiness', chainId: '8453', subjectAddress: sender, receiptId: 'psr_example' });
-  assert.deepEqual(challenge.extensions.bazaar.schema.properties.input.required, ['type', 'method', 'queryParams']);
-  assert.deepEqual(challenge.extensions.bazaar.schema.properties.input.properties.queryParams.required, ['operation']);
-  assert.equal(challenge.extensions.bazaar.info.output.format, 'priorseal.verified-action.v1');
-  assert.equal(challenge.extensions.bazaar.routeTemplate, undefined, 'a static route must not claim a dynamic route template');
-  // The server canonicalizes the payment resource (query stripped), so the
-  // client payload and ledger lookups must use the canonical URL too.
-  const canonicalResourceUrl = 'https://api.example.test/v1/verified-action';
-  const paymentHeader = Buffer.from(JSON.stringify({ x402Version: 2, accepted: challenge.accepts[0], payload: {}, resource: { url: canonicalResourceUrl }, extensions: challenge.extensions })).toString('base64');
-  const paid = await request(server, path, { headers: { 'payment-signature': paymentHeader } });
-  assert.equal(paid.status, 200);
-  assert.equal(paid.headers['cache-control'], 'private, no-store');
-  const report = paid.json() as unknown as { schema: string; input: { chainId: number; subjectAddress: string; inputHash: string }; inspection: { subject: { kind: string } }; payment: { price: string }; workflow: { stage: string; nextActions: Array<{ rel: string }> }; activation: { state: string; nextActions: Array<{ rel: string }> }; expiresAt: number };
-  assert.equal(report.schema, 'priorseal.integration-readiness.v1');
-  assert.equal(report.input.chainId, 8453);
-  assert.equal(report.input.subjectAddress, `0x${'a'.repeat(40)}`);
-  assert.match(report.input.inputHash, /^[0-9a-f]{64}$/);
-  assert.equal(report.inspection.subject.kind, 'CONTRACT');
-  assert.equal(report.payment.price, '$0.02');
-  assert.equal(report.workflow.stage, 'TARGET_INSPECTED');
-  assert.ok(report.workflow.nextActions.some((action) => action.rel === 'prepare_controlled_execution'));
-  assert.equal(report.activation.state, 'READY_FOR_CONTROLLED_ACTION');
-  assert.ok(report.activation.nextActions.some((action) => action.rel === 'read_agent_integration_guide'));
-  assert.equal(report.expiresAt, 1_300);
-  assert.equal(verifyIntegrationReadiness(paid.json() as unknown as Record<string, unknown>, publicKeyPem), true);
-  assert.deepEqual(calls, ['GET /supported', 'POST /verify', 'POST /settle']);
-  assert.deepEqual(metrics.slice(0, 4).map((entry) => entry.journeyStage), ['TARGET_INSPECTED', 'TARGET_INSPECTED', 'TARGET_INSPECTED', 'TARGET_INSPECTED']);
-  const ledger = await store.listX402PaymentLedgerEvents(x402PaymentLedgerId({ payload: { x402Version: 2, accepted: challenge.accepts[0] as never, payload: {}, resource: { url: canonicalResourceUrl }, extensions: challenge.extensions }, requirement: challenge.accepts[0] as never }, canonicalResourceUrl));
-  assert.deepEqual(ledger.map(event => event.type), ['PAYMENT_AUTHORIZED', 'DELIVERED']);
-  const invalid = await request(server, `/v1/verified-action?operation=readiness&chainId=bad&subjectAddress=0x${'a'.repeat(40)}`, { headers: { 'payment-signature': paymentHeader } });
-  assert.equal(invalid.status, 400);
-  assert.equal(calls.filter((call) => call === 'POST /settle').length, 1, 'an invalid report input must withhold the resource without settlement');
-  const zeroAddressReadiness = await request(server, '/v1/verified-action?operation=readiness&chainId=8453&subjectAddress=0x0000000000000000000000000000000000000000');
-  assert.equal(zeroAddressReadiness.status, 402, 'zero-address readiness remains an input to the same priced Verified Action operation');
-  const retiredSmoke = await request(server, '/v1/integration-readiness/smoke?chainId=8453');
-  assert.equal(retiredSmoke.status, 410);
+  for (const path of [
+    '/v1/verified-action',
+    '/v1/verified-action?operation=readiness',
+    '/v1/verified-action?operation=standard-action&extra=1',
+    '/v1/verified-action?operation=standard-action&operation=standard-action',
+  ]) assert.equal((await request(server, path)).status, 400, path);
+  assert.deepEqual(calls, [], 'invalid product selectors must fail before a facilitator request or payment challenge');
 });
 
 test('HEAD on a paid x402 route answers the bare 402 quote and never verifies or settles', async (t) => {
@@ -636,7 +434,7 @@ test('capability discovery advertises only rails supported by the current facili
     PRIORSEAL_X402_RESOURCE_ORIGIN: 'https://api.example.test',
     PRIORSEAL_X402_PAY_TO: `0x${'b'.repeat(40)}`,
     PRIORSEAL_X402_NETWORKS: 'eip155:8453,eip155:1',
-    PRIORSEAL_X402_ROUTES_JSON: JSON.stringify([verifiedActionRoute({ readiness: '$0.01', evidence: '$0.01', 'evidence-bundle': '$0.01', 'standard-action': '$0.12' })]),
+    PRIORSEAL_X402_ROUTES_JSON: JSON.stringify([verifiedActionRoute()]),
   });
   assert.ok(x402);
   const server = createHttpServer({ x402 });
@@ -672,102 +470,15 @@ test('x402 Solana mainnet uses the exact-network fee payer when wildcard signers
     PRIORSEAL_X402_RESOURCE_ORIGIN: 'https://api.example.test',
     PRIORSEAL_X402_SOLANA_PAY_TO: merchant,
     PRIORSEAL_X402_NETWORKS: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
-    PRIORSEAL_X402_ROUTES_JSON: JSON.stringify([{ method: 'GET', path: '/v1/capabilities', description: 'Read deployment capabilities', price: '$0.01' }]),
+    PRIORSEAL_X402_ROUTES_JSON: JSON.stringify([verifiedActionRoute({ 'standard-action': '$0.01' })]),
   });
   assert.ok(x402);
   const server = createHttpServer({ x402 });
   t.after(() => server.close());
-  const unpaid = await request(server, '/v1/capabilities');
+  const unpaid = await request(server, '/v1/verified-action?operation=standard-action');
   assert.equal(unpaid.status, 402);
   const challenge = paymentRequired(unpaid) as unknown as { accepts: Array<{ network: string; asset: string; extra: Record<string, string> }> };
   assert.deepEqual(challenge.accepts, [{ scheme: 'exact', network: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', amount: '10000', asset: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', payTo: merchant, maxTimeoutSeconds: 60, extra: { feePayer } }]);
-  const paymentHeader = Buffer.from(JSON.stringify({ x402Version: 2, accepted: challenge.accepts[0], payload: {} })).toString('base64');
-  const paid = await request(server, '/v1/capabilities', { headers: { 'payment-signature': paymentHeader } });
-  assert.equal(paid.status, 200);
-  const settlement = JSON.parse(Buffer.from(paid.headers['payment-response'], 'base64').toString('utf8')) as { success: boolean; transaction: string; network: string };
-  assert.equal(settlement.success, true);
-  assert.equal(settlement.transaction, signature);
-  assert.equal(settlement.network, 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp');
-  const capabilities = paid.json() as unknown as { payments: { x402: { networks: Array<{ family: string; network: string }> } } };
-  assert.deepEqual(capabilities.payments.x402.networks, [{ family: 'svm', network: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', chainId: 0, name: 'Solana mainnet-beta', asset: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', assetName: 'USDC' }]);
-});
-test('a paid receipt bundle includes issuer-signed x402 payment evidence', async (t) => {
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = input instanceof URL ? input : new URL(typeof input === 'string' ? input : input.url);
-    if (url.pathname === '/supported') return new Response(JSON.stringify({ kinds: [{ x402Version: 2, scheme: 'exact', network: 'eip155:8453' }] }), { status: 200 });
-    if (url.pathname === '/verify') return new Response(JSON.stringify({ isValid: true }), { status: 200 });
-    if (url.pathname === '/settle') return new Response(JSON.stringify({ success: true, network: 'eip155:8453', transaction: `0x${'1'.repeat(64)}`, payer: `0x${'c'.repeat(40)}`, amount: '10000' }), { status: 200 });
-    throw new Error(`Unexpected facilitator request: ${url.pathname} (${init?.method})`);
-  }) as typeof fetch;
-  t.after(() => { globalThis.fetch = originalFetch; });
-  const keys = generateKeyPairSync('ed25519');
-  const privateKeyPem = keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
-  const publicKeyPem = keys.publicKey.export({ type: 'spki', format: 'pem' }).toString();
-  const x402 = parseX402Config({
-    PRIORSEAL_X402_FACILITATOR_URL: 'https://payment-evidence-facilitator.test',
-    PRIORSEAL_X402_RESOURCE_ORIGIN: 'https://api.example.test',
-    PRIORSEAL_X402_PAY_TO: `0x${'b'.repeat(40)}`,
-    PRIORSEAL_X402_ROUTES_JSON: JSON.stringify([verifiedActionRoute({ readiness: '$0.01', evidence: '$0.01', 'evidence-bundle': '$0.01', 'standard-action': '$0.12' })]),
-  });
-  assert.ok(x402);
-  const txHash = `0x${'1'.repeat(64)}`;
-  const store = createMemoryStore();
-  const metrics: Array<Record<string, unknown>> = [];
-  const server = createHttpServer({ store, x402, privateKeyPem, publicKeyPem, issuer: 'priorseal.test', keyId: 'test-1', logger: { info(entry) { metrics.push(entry); } }, observer: async () => ({ chainId: 8453, txHash, status: 'CONFIRMED', action: 'TRANSFER', executedAt: 1_000, observedAt: 1_001, sender, recipient, asset: intent.asset, amount: intent.amount, nonce: intent.nonce, confirmations: 12, gasUsed: '21000', transfers: [], blockHash: `0x${'c'.repeat(64)}`, finalityState: 'CONFIRMED', observationSource: 'evm-json-rpc:eip155:8453:configured-1' }) as unknown as ObserverResult });
-  t.after(() => server.close());
-  const capabilities = await request(server, '/v1/capabilities');
-  assert.equal((capabilities.json() as unknown as { evidenceApi: { receiptPath: string } }).evidenceApi.receiptPath, '/v1/verified-action?operation=evidence&receiptId={receiptId}');
-  assert.deepEqual((capabilities.json() as unknown as { evidenceApi: { receiptPath: string; commerce: { x402: unknown } } }).evidenceApi.commerce.x402, { enabled: true, product: 'verified_action', resource: '/v1/verified-action', operationParam: 'operation', operations: [{ operation: 'evidence', price: '$0.01' }, { operation: 'evidence-bundle', price: '$0.01' }] });
-  await store.saveIntent(buildIntent(intent));
-  const observed = await request(server, '/v1/executions/observe', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ intentId: intent.intentId, chainId: 8453, txHash }) });
-  const receiptId = observed.json().receipt.receiptId;
-  assert.equal((await request(server, `/v1/receipts/${receiptId}/bundle`)).status, 404);
-  const bundlePath = `/v1/verified-action?operation=evidence-bundle&receiptId=${receiptId}`;
-  const unpaid = await request(server, bundlePath, { headers: { 'x-priorseal-entry-source': 'docs' } });
-  assert.equal(unpaid.status, 402);
-  const bundleChallenge = paymentRequired(unpaid) as unknown as { accepts: Array<Record<string, unknown>>; extensions: { bazaar: { info: { input: { queryParams: Record<string, string> }; output: { format: string } }; routeTemplate?: string } } };
-  assert.equal(bundleChallenge.extensions.bazaar.info.output.format, 'priorseal.verified-action.v1');
-  assert.equal(bundleChallenge.extensions.bazaar.info.input.queryParams.operation, 'evidence-bundle');
-  assert.equal(bundleChallenge.extensions.bazaar.routeTemplate, undefined);
-  const accepted = bundleChallenge.accepts[0];
-  const paymentHeader = Buffer.from(JSON.stringify({ x402Version: 2, accepted, payload: { nonce: 'bundle' } })).toString('base64');
-  const paid = await request(server, bundlePath, { headers: { 'payment-signature': paymentHeader, 'x-priorseal-entry-source': 'docs' } });
-  assert.equal(paid.status, 200);
-  const bundle = paid.json() as unknown as { bundleHash: string; paymentEvidence: Record<string, unknown> & { service: { responseHash: string } } };
-  assert.notEqual(bundle.paymentEvidence.service.responseHash, bundle.bundleHash);
-  assert.deepEqual(verifyX402PaymentEvidence(bundle.paymentEvidence, publicKeyPem), { valid: true, code: 'OK', paymentEvidenceId: bundle.paymentEvidence.paymentEvidenceId });
-  const resourceUrl = 'https://api.example.test/v1/verified-action';
-  const ledgerContext = { payload: { x402Version: 2 as const, accepted, payload: { nonce: 'bundle' } }, requirement: accepted } as unknown as Parameters<typeof x402PaymentLedgerId>[0];
-  const ledger = await store.listX402PaymentLedgerEvents(x402PaymentLedgerId(ledgerContext, resourceUrl));
-  assert.deepEqual(ledger.map(event => event.type), ['PAYMENT_AUTHORIZED', 'DELIVERED']);
-  assert.equal(ledger.at(-1)?.paymentEvidenceId, bundle.paymentEvidence.paymentEvidenceId);
-  assert.deepEqual(metrics.map((entry) => entry.event), ['x402.challenge_issued', 'x402.payment_authorized', 'x402.settlement_succeeded', 'x402.delivery_completed']);
-  assert.ok(metrics.every((entry) => !('receiptId' in entry) && !('payer' in entry) && !('paymentPayload' in entry)));
-  assert.deepEqual(metrics.map((entry) => entry.entrySource), ['docs', 'docs', 'docs', 'docs']);
-  assert.deepEqual(metrics.map((entry) => entry.journeyStage), ['PAID_RESOURCE', 'PAID_RESOURCE', 'PAID_RESOURCE', 'PAID_RESOURCE']);
-
-  const evidencePath = `/v1/verified-action?operation=evidence&receiptId=${receiptId}`;
-  const unpaidEvidence = await request(server, evidencePath);
-  assert.equal(unpaidEvidence.status, 402);
-  const evidenceChallenge = paymentRequired(unpaidEvidence) as unknown as { accepts: Array<Record<string, unknown>>; extensions: { bazaar: { info: { input: { queryParams: Record<string, string> }; output: { format: string } }; routeTemplate?: string } } };
-  assert.equal(evidenceChallenge.extensions.bazaar.info.output.format, 'priorseal.verified-action.v1');
-  assert.equal(evidenceChallenge.extensions.bazaar.info.input.queryParams.operation, 'evidence');
-  assert.equal(evidenceChallenge.extensions.bazaar.routeTemplate, undefined);
-  const evidenceAccepted = evidenceChallenge.accepts[0];
-  const evidenceHeader = Buffer.from(JSON.stringify({ x402Version: 2, accepted: evidenceAccepted, payload: { nonce: 'evidence' } })).toString('base64');
-  const paidEvidence = await request(server, evidencePath, { headers: { 'payment-signature': evidenceHeader } });
-  assert.equal(paidEvidence.status, 200);
-  const evidence = paidEvidence.json() as unknown as { schema: string; bundle: { bundleHash: string; paymentEvidence: Record<string, unknown> & { service: { resourceUrl: string; responseHash: string } } } };
-  assert.equal(evidence.schema, 'priorseal.evidence.v1');
-  assert.equal(evidence.bundle.paymentEvidence.service.resourceUrl, resourceUrl);
-  assert.notEqual(evidence.bundle.paymentEvidence.service.responseHash, evidence.bundle.bundleHash);
-  assert.equal(verifyX402PaymentEvidence(evidence.bundle.paymentEvidence, publicKeyPem).valid, true);
-  const evidenceLedgerContext = { payload: { x402Version: 2 as const, accepted: evidenceAccepted, payload: { nonce: 'evidence' } }, requirement: evidenceAccepted } as unknown as Parameters<typeof x402PaymentLedgerId>[0];
-  const evidenceLedger = await store.listX402PaymentLedgerEvents(x402PaymentLedgerId(evidenceLedgerContext, resourceUrl));
-  assert.deepEqual(evidenceLedger.map(event => event.type), ['PAYMENT_AUTHORIZED', 'DELIVERED']);
-  assert.equal(evidenceLedger.at(-1)?.paymentEvidenceId, evidence.bundle.paymentEvidence.paymentEvidenceId);
-
 });
 test('request deadline terminates stalled bodies and rejects slow route work', async (t) => {
   const store = { async health() { await new Promise(resolve => setTimeout(resolve, 80)); return 'ok'; } };
@@ -809,21 +520,10 @@ test('API rejects unknown fields and unsafe JSON keys without exposing internals
   const health = await request(server, '/health/live');
   assert.equal(health.json().status, 'ok');
 });
-test('well-known agent8004 registration is served byte-stable with the x402 surface', async (t) => {
+test('retired Agent identity registration is not published as a PriorSeal product endpoint', async (t) => {
   const server = await serverFor(t);
-  const first = await request(server, '/.well-known/agent8004.json');
-  assert.equal(first.status, 200);
-  assert.equal((first.headers['content-type'] as string).startsWith('application/json'), true);
-  const record = first.json();
-  assert.equal(record.type, 'https://eips.ethereum.org/EIPS/eip-8004#registration-v1');
-  assert.equal(record.name, 'PriorSeal');
-  assert.equal(record.x402Support, true);
-  assert.equal(record.x402.payTo, '0x5FBbbCbF2Ade44F5c604E5E55f11945E1ADdD231');
-  assert.deepEqual(record.x402.networks, ['eip155:1', 'eip155:8453', 'eip155:56', 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp']);
-  assert.equal(record.active, true);
-  // No request-scoped fields: the registry agentURI points at this exact document.
-  const second = await request(server, '/.well-known/agent8004.json');
-  assert.equal(second.text() === first.text(), true);
+  const response = await request(server, '/.well-known/agent8004.json');
+  assert.equal(response.status, 404);
 });
 test('authorization preparation rejects unsupported intent and exact-call policy combinations before wallet signing', async (t) => {
   const account = `0x${'c'.repeat(40)}`;
@@ -894,23 +594,26 @@ test('observation writes honor Idempotency-Key and return a signed linked receip
   const included = first.json() as unknown as { includedEvidenceBundle: { schema: string; receipt: { receiptId: string } }; evidenceDelivery: { model: string } };
   assert.equal(included.includedEvidenceBundle.schema, 'priorseal.verification-bundle.v1');
   assert.equal(included.includedEvidenceBundle.receipt.receiptId, issued.receiptId);
-  assert.equal(included.evidenceDelivery.model, 'INCLUDED_WITH_METERED_EXECUTION_OBSERVATION');
+  assert.equal(included.evidenceDelivery.model, 'INCLUDED_WITH_AGENT_METERED_OBSERVATION');
   assert.equal((await meter.inspect(secret)).remainingCredits, '0');
   assert.equal(replay.headers['idempotency-replayed'], 'true');
   assert.equal(calls, 1);
   const fetched = await request(server, `/v1/receipts/${issued.receiptId}`);
   assert.deepEqual(fetched.json(), issued);
   assert.ok(fetched.headers['x-request-id']);
+  const evidenceBundle = await request(server, `/v1/receipts/${issued.receiptId}/evidence`);
+  assert.equal(evidenceBundle.status, 200);
+  assert.equal(evidenceBundle.json().schema, 'priorseal.verification-bundle.v1');
+  assert.equal(evidenceBundle.json().receipt.receiptId, issued.receiptId);
   const verified = await request(server, '/v1/receipts/verify', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ receipt: fetched.json() }) });
   assert.equal((await request(server, `/v1/receipts/${issued.receiptId}/bundle`)).status, 404);
   assert.equal((await request(server, `/v1/evidence/receipts/${issued.receiptId}`)).status, 404);
-  const mcpEvidence = await request(server, '/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 'evidence', method: 'tools/call', params: { name: 'priorseal_get_evidence', arguments: { receiptId: issued.receiptId } } }) });
-  const mcpEvidenceResult = mcpEvidence.json() as unknown as { result: { structuredContent: { status: string; risk: { reasonCode: string }; data: { schema: string; receiptId: string; payment: { availability: string } } } } };
-  assert.equal(mcpEvidenceResult.result.structuredContent.status, 'payment_handoff_ready');
-  assert.equal(mcpEvidenceResult.result.structuredContent.risk.reasonCode, 'PAID_EVIDENCE_HANDOFF');
-  assert.equal(mcpEvidenceResult.result.structuredContent.data.schema, 'priorseal.paid-resource-handoff.v1');
-  assert.equal(mcpEvidenceResult.result.structuredContent.data.receiptId, issued.receiptId);
-  assert.equal(mcpEvidenceResult.result.structuredContent.data.payment.availability, 'not_configured');
+  const mcpEvidence = await request(server, '/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 'evidence', method: 'tools/call', params: { name: 'priorseal_get_evidence_bundle', arguments: { receiptId: issued.receiptId } } }) });
+  const mcpEvidenceResult = mcpEvidence.json() as unknown as { result: { structuredContent: { status: string; risk: { reasonCode: string }; data: { schema: string; receipt: { receiptId: string } } } } };
+  assert.equal(mcpEvidenceResult.result.structuredContent.status, 'evidence_bundle_loaded');
+  assert.equal(mcpEvidenceResult.result.structuredContent.risk.reasonCode, 'RECEIPT_EVIDENCE_READ');
+  assert.equal(mcpEvidenceResult.result.structuredContent.data.schema, 'priorseal.verification-bundle.v1');
+  assert.equal(mcpEvidenceResult.result.structuredContent.data.receipt.receiptId, issued.receiptId);
   assert.equal(verified.json().result.valid, true);
 });
 test('pending observations return a durable job handle', async (t) => {

@@ -1,7 +1,7 @@
 import type { Intent, KeyEntry, Receipt, TimestampPolicy, VerificationResult } from './types.js'
 import { verifyTypedData } from 'viem'
 import { solanaAuthorizationMessage, SOLANA_MAINNET_CAIP2, SOLANA_TRANSACTION_PROFILE } from './solana-transaction.js'
-import { HYPERLIQUID_MAINNET_CHAIN_REF, HYPERLIQUID_MAX_SPOT_IOC_LIFETIME_MS, HYPERLIQUID_SPOT_IOC_ACTION, HYPERLIQUID_SPOT_IOC_PROFILE, HYPERLIQUID_PERP_IOC_ACTION, HYPERLIQUID_PERP_IOC_PROFILE } from './hyperliquid-spot.js'
+import { HYPERLIQUID_MAINNET_CHAIN_REF, HYPERLIQUID_MAX_SPOT_IOC_LIFETIME_MS, HYPERLIQUID_SPOT_IOC_ACTION, HYPERLIQUID_SPOT_IOC_PROFILE, HYPERLIQUID_PERP_IOC_ACTION, HYPERLIQUID_PERP_IOC_PROFILE } from './historical-profiles.js'
 
 // Read-only compatibility for existing signed HIP-4 receipts. Current SDK
 // builders and PriorSeal runtime no longer create or observe outcome orders.
@@ -109,7 +109,7 @@ async function verifyAuthorizedReceiptOffline(receipt: Receipt, key: KeyEntry, n
   const receiptV3 = receipt.schema === 'priorseal.execution-receipt.v3'
   if (receipt.domain !== (receiptV3 ? 'priorseal/execution-receipt/v3' : 'priorseal/execution-receipt/v2') || receipt.algorithm !== 'Ed25519') return fail('INVALID_DOMAIN')
   if (!receiptV3 && (receipt.executionStatus !== undefined || receipt.compliance !== undefined)) return fail('INVALID_RECEIPT')
-  if (!validAuthorizationShape(authorization)) return fail('INVALID_AUTHORIZATION')
+  if (!validAuthorizationShape(authorization, true)) return fail('INVALID_AUTHORIZATION')
   if (!validTemporalEvidence(authorization.intent, receipt.execution)) return fail('INVALID_TEMPORAL_EVIDENCE')
   if (authorization.audience !== expectedAudience) return fail('AUTHORIZATION_AUDIENCE_MISMATCH')
   if (authorization.notBefore < authorization.issuedAt || authorization.expiresAt < authorization.notBefore || authorization.expiresAt > authorization.intent.validUntil) return fail('INVALID_AUTHORIZATION')
@@ -175,14 +175,14 @@ function hasOnlyFields(value: unknown, allowed: readonly string[]): value is Rec
   return Boolean(value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every((key) => allowed.includes(key)))
 }
 
-function validAuthorizationShape(value: NonNullable<Receipt['authorizationEvidence']>['authorization']) {
+function validAuthorizationShape(value: NonNullable<Receipt['authorizationEvidence']>['authorization'], allowHistoricalOrganizationPrincipal = false) {
   if (!hasOnlyFields(value, authorizationFields) || !hasOnlyFields(value.principal, ['account', 'id', 'type']) || !hasOnlyFields(value.authorizer, ['address', 'type']) || !hasOnlyFields(value.delegate, ['agentId', 'executor'])) return false
   const legacy = value.schema === 'priorseal.authorization.v1'
   if (!legacy && value.schema !== 'priorseal.authorization.v2') return false
   const solana = value.authorizer.type === 'solana-ed25519'
-  if (value.domain !== (solana ? 'priorseal/authorization/solana/v2' : legacy ? 'priorseal/authorization/v1' : 'priorseal/authorization/v2') || !validIntentShape(value.intent)) return false
+  if (value.domain !== (solana ? 'priorseal/authorization/solana/v2' : legacy ? 'priorseal/authorization/v1' : 'priorseal/authorization/v2') || !validIntentShape(value.intent, allowHistoricalOrganizationPrincipal)) return false
   if (!hashPattern.test(value.intentHash) || !/^auth_[0-9a-f]{32}$/.test(value.authorizationId)) return false
-  if (value.principal.type !== 'user' || !identifierPattern.test(value.principal.id)) return false
+  if ((value.principal.type !== 'user' && !(allowHistoricalOrganizationPrincipal && value.principal.type === 'organization')) || !identifierPattern.test(value.principal.id)) return false
   if (solana) {
     if (value.domain !== 'priorseal/authorization/solana/v2' || value.intent.executionProfile !== SOLANA_TRANSACTION_PROFILE
       || !solanaPublicKey(value.principal.account) || !solanaPublicKey(value.authorizer.address) || value.principal.account !== value.authorizer.address
@@ -195,7 +195,7 @@ function validAuthorizationShape(value: NonNullable<Receipt['authorizationEviden
   return value.signature === undefined || typeof value.signature === 'string'
 }
 
-function validIntentShape(value: Intent) {
+function validIntentShape(value: Intent, allowHistoricalProfiles = false) {
   if (!hasOnlyFields(value, intentFields)) return false
   const record = value as unknown as Record<string, unknown>
   const exactCall = value.schema === 'priorseal.intent.v2'
@@ -206,6 +206,7 @@ function validIntentShape(value: Intent) {
   const hyperliquidPerpIoc = value.executionProfile === HYPERLIQUID_PERP_IOC_PROFILE
   const hyperliquidOutcomeIoc = value.executionProfile === LEGACY_HYPERLIQUID_OUTCOME_IOC_PROFILE
   const hyperliquidIoc = hyperliquidSpotIoc || hyperliquidPerpIoc || hyperliquidOutcomeIoc
+  if (!allowHistoricalProfiles && (erc4337 || hyperliquidIoc || value.eip7702 != null || value.accountCallProfile != null)) return false
   if (!exactCall && value.schema !== 'priorseal.intent.v1') return false
   if (exactCall !== (exactCallProfile || erc4337 || solanaTransaction || hyperliquidIoc) || (exactCallProfile && value.action !== 'CONTRACT_CALL') || (erc4337 && value.action !== 'ERC4337_USER_OPERATION') || (solanaTransaction && value.action !== 'SOLANA_TRANSACTION') || (hyperliquidSpotIoc && value.action !== HYPERLIQUID_SPOT_IOC_ACTION) || (hyperliquidPerpIoc && value.action !== HYPERLIQUID_PERP_IOC_ACTION) || (hyperliquidOutcomeIoc && value.action !== LEGACY_HYPERLIQUID_OUTCOME_IOC_ACTION)) return false
   if (!identifierPattern.test(value.intentId) || !identifierPattern.test(value.action) || !positiveUnixSeconds(value.validUntil)) return false

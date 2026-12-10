@@ -2,7 +2,7 @@ import { hashJson } from './hashing.mjs';
 import { PriorSealError } from './errors.mjs';
 import { assertOnlyFields, assertSafeJson } from '../shared/safe-json.mjs';
 import { chainId, evmAddress, protocolId, uintString, unixSeconds } from './values.mjs';
-import { normalizeSolanaTransactionMessage, SOLANA_TRANSACTION_PROFILE } from './solana.mjs';
+import { normalizeSolanaTransactionMessage, SOLANA_MAINNET_CAIP2, SOLANA_TRANSACTION_PROFILE } from './solana.mjs';
 import type { SolanaTransactionMessage } from './solana.mjs';
 import { HYPERLIQUID_MAINNET_CHAIN_REF, HYPERLIQUID_MAX_SPOT_IOC_LIFETIME_MS, HYPERLIQUID_SPOT_IOC_ACTION, HYPERLIQUID_SPOT_IOC_PROFILE, HYPERLIQUID_PERP_IOC_ACTION, HYPERLIQUID_PERP_IOC_PROFILE, hyperliquidSpotAssetId, normalizeHyperliquidAccount, normalizeHyperliquidNonce, normalizeHyperliquidSpotIocOrder, normalizeHyperliquidIocOrder } from './hyperliquid.mjs';
 import type { HyperliquidIocOrder } from './hyperliquid.mjs';
@@ -55,15 +55,48 @@ export type BuiltIntent = {
  * accepted by older releases.
  */
 export function assertIssuableIntentInput<T>(input: T): T {
-  const candidate = input as { chainIds?: unknown; nonce?: unknown; constraints?: { minConfirmations?: unknown; maxToleratedReorgDepth?: unknown } | null } | null | undefined;
-  if (candidate?.chainIds !== undefined) throw new PriorSealError('INVALID_INTENT', 'chainIds is not supported for new intents; use chainId');
-  if (candidate?.nonce == null) throw new PriorSealError('INVALID_INTENT', 'nonce is required for new intents');
-  if (candidate?.constraints?.minConfirmations != null && typeof candidate.constraints.minConfirmations !== 'number') throw new PriorSealError('INVALID_CONSTRAINT', 'minConfirmations must be a JSON number');
-  if (candidate?.constraints?.maxToleratedReorgDepth != null && typeof candidate.constraints.maxToleratedReorgDepth !== 'number') throw new PriorSealError('INVALID_CONSTRAINT', 'maxToleratedReorgDepth must be a JSON number');
+  const candidate = input as { schema?: unknown; executionProfile?: unknown; action?: unknown; chainId?: unknown; chainRef?: unknown; chainIds?: unknown; nonce?: unknown; entryPoint?: unknown; eip7702?: unknown; accountCallProfile?: unknown; hyperliquidOrder?: unknown; constraints?: { minConfirmations?: unknown; maxToleratedReorgDepth?: unknown; finalityRequirement?: unknown } | null } | null | undefined;
+  if (!candidate || typeof candidate !== 'object') throw new PriorSealError('INVALID_INTENT', 'intent must be an object');
+  if (candidate.chainIds !== undefined) throw new PriorSealError('INVALID_INTENT', 'chainIds is not supported for new intents; use chainId');
+  if (candidate.nonce == null) throw new PriorSealError('INVALID_INTENT', 'nonce is required for new intents');
+  const profile = candidate.executionProfile;
+  const action = String(candidate.action ?? '');
+  const supported = profile == null && action === 'TRANSFER'
+    || profile === EXACT_CALL_PROFILE && action === 'CONTRACT_CALL'
+    || profile === SOLANA_TRANSACTION_INTENT_PROFILE && action === 'SOLANA_TRANSACTION';
+  if (!supported) throw new PriorSealError('UNSUPPORTED_EXECUTION_PROFILE', 'New authorizations support EVM transfers, exact EVM calls, and compiled Solana transactions');
+  if (profile === SOLANA_TRANSACTION_INTENT_PROFILE) {
+    if (candidate.chainId !== 0 || candidate.chainRef !== SOLANA_MAINNET_CAIP2) throw new PriorSealError('INVALID_CHAIN_ID', 'Solana intents must identify the Solana mainnet-beta cluster');
+  } else {
+    const evmChainId = chainId(candidate.chainId);
+    if (candidate.chainRef != null && candidate.chainRef !== `eip155:${evmChainId}`) throw new PriorSealError('INVALID_CHAIN_ID', 'EVM intent chainRef must match its EIP-155 chainId');
+  }
+  if (candidate.entryPoint != null || candidate.eip7702 != null || candidate.accountCallProfile != null || candidate.hyperliquidOrder != null) {
+    throw new PriorSealError('UNSUPPORTED_EXECUTION_PROFILE', 'This execution profile is not available for new authorizations');
+  }
+  if (profile === SOLANA_TRANSACTION_INTENT_PROFILE) {
+    if (Number(candidate.constraints?.minConfirmations ?? 0) > 1
+      || Number(candidate.constraints?.maxToleratedReorgDepth ?? 0) > 0
+      || candidate.constraints?.finalityRequirement === 'RPC_FINALIZED') {
+      throw new PriorSealError('UNSUPPORTED_FINALITY_PROFILE', 'Solana authorizations support confirmed commitment only; finalized-block polling and reorg buffers are not enabled');
+    }
+  }
+  if (candidate.constraints?.minConfirmations != null && typeof candidate.constraints.minConfirmations !== 'number') throw new PriorSealError('INVALID_CONSTRAINT', 'minConfirmations must be a JSON number');
+  if (candidate.constraints?.maxToleratedReorgDepth != null && typeof candidate.constraints.maxToleratedReorgDepth !== 'number') throw new PriorSealError('INVALID_CONSTRAINT', 'maxToleratedReorgDepth must be a JSON number');
   return input;
 }
 
 export function buildIntent(inputValue: unknown): BuiltIntent {
+  assertIssuableIntentInput(inputValue);
+  return buildIntentData(inputValue);
+}
+
+/** Parse legacy receipt intents for verification only; this is not exported from the package root. */
+export function buildHistoricalIntent(inputValue: unknown): BuiltIntent {
+  return buildIntentData(inputValue);
+}
+
+function buildIntentData(inputValue: unknown): BuiltIntent {
   assertSafeJson(inputValue);
   const input = assertOnlyFields(inputValue, ['schema', 'executionProfile', 'intentId', 'chainId', 'chainRef', 'chainIds', 'action', 'asset', 'amount', 'sender', 'recipient', 'validUntil', 'nonce', 'callTarget', 'calldataHash', 'transactionValue', 'entryPoint', 'entryPointCodeHash', 'entryPointVersion', 'userOperationHash', 'accountCallProfile', 'accountCallTarget', 'accountCallValue', 'accountCallDataHash', 'eip7702', 'solanaTransaction', 'hyperliquidOrder', 'contextCommitments', 'constraints'], 'intent');
   if (required.some((key) => input[key] === undefined || input[key] === null)) throw new PriorSealError('INVALID_INTENT', `Missing intent field: ${required.find((key) => input[key] == null)}`);

@@ -1,7 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ComponentType } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigationType } from 'react-router-dom'
 import { PrivacyPreferences } from './PrivacyPreferences'
-import { LandingPage } from './landing/LandingPage'
 
 function lazyPage<K extends string>(load: () => Promise<Record<K, ComponentType>>, key: K) {
   return lazy(() => load().then((module) => ({ default: module[key] })))
@@ -11,7 +10,6 @@ const PrivacyPage = lazyPage(() => import('./pages/PrivacyPage'), 'PrivacyPage')
 const PublicTermsPage = lazyPage(() => import('./pages/PublicTermsPage'), 'PublicTermsPage')
 const SupportPage = lazyPage(() => import('./pages/SupportPage'), 'SupportPage')
 const McpPage = lazyPage(() => import('./pages/McpPage'), 'McpPage')
-const SolutionsPage = lazyPage(() => import('./pages/SolutionsPage'), 'SolutionsPage')
 const PublicNotFoundPage = lazyPage(() => import('./pages/OutcomePages'), 'PublicNotFoundPage')
 const ReceiptVerifierPage = lazyPage(() => import('./pages/VerifyPage'), 'VerifyPage')
 const ApiReferencePage = lazyPage(() => import('./pages/ApiReferencePage'), 'ApiReferencePage')
@@ -120,5 +118,5 @@ function RouteFallback() {
 }
 
 export default function RootApp() {
-  return <BrowserRouter><a className="skip-link" href="#main-content">Skip to main content</a><ScrollManager /><RouteAccessibility /><Suspense fallback={<RouteFallback />}><Routes><Route path="/" element={<LandingPage />} /><Route path="/solutions" element={<SolutionsPage />} /><Route path="/capabilities" element={<Navigate to="/developers#capabilities" replace />} /><Route path="/integrations/mcp" element={<McpPage />} /><Route path="/privacy" element={<PrivacyPage />} /><Route path="/terms" element={<PublicTermsPage />} /><Route path="/support" element={<SupportPage />} /><Route path="/verify" element={<ReceiptVerifierPage />} /><Route path="/api" element={<ApiReferencePage />} /><Route path="/sdk" element={<SdkPage />} /><Route path="/developers" element={<DeveloperHubPage />} /><Route path="/keys" element={<Navigate to="/verify#issuer-trust" replace />} /><Route path="*" element={<PublicNotFoundPage />} /></Routes></Suspense><PrivacyPreferences /></BrowserRouter>
+  return <BrowserRouter><a className="skip-link" href="#main-content">Skip to main content</a><ScrollManager /><RouteAccessibility /><Suspense fallback={<RouteFallback />}><Routes><Route path="/" element={<Navigate to="/developers" replace />} /><Route path="/capabilities" element={<Navigate to="/developers#capabilities" replace />} /><Route path="/integrations/mcp" element={<McpPage />} /><Route path="/privacy" element={<PrivacyPage />} /><Route path="/terms" element={<PublicTermsPage />} /><Route path="/support" element={<SupportPage />} /><Route path="/verify" element={<ReceiptVerifierPage />} /><Route path="/api" element={<ApiReferencePage />} /><Route path="/sdk" element={<SdkPage />} /><Route path="/developers" element={<DeveloperHubPage />} /><Route path="/keys" element={<Navigate to="/verify#issuer-trust" replace />} /><Route path="*" element={<PublicNotFoundPage />} /></Routes></Suspense><PrivacyPreferences /></BrowserRouter>
 }
