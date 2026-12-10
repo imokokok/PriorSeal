@@ -943,7 +943,7 @@ test('signed authorization is accepted before execution and produces a v3 compli
   const publicKeyPem = keys.publicKey.export({ type: 'spki', format: 'pem' });
   const account = privateKeyToAccount(`0x${'1'.repeat(64)}`);
   const executionIntent = { ...intent, intentId: 'intent-authorized-api', sender: account.address.toLowerCase(), validUntil: 2_000 };
-  const draft = buildAuthorization({ intent: executionIntent, principal: { type: 'organization', id: 'org-test', account: account.address }, authorizer: { type: 'eip712', address: account.address }, delegate: { agentId: 'agent-test', executor: account.address }, issuedAt: 1_000, expiresAt: 2_000, authorizationNonce: `0x${'2'.repeat(64)}`, maxUses: '1', audience: 'priorseal', policyHash: `0x${'0'.repeat(64)}` });
+  const draft = buildAuthorization({ intent: executionIntent, principal: { type: 'user', id: 'user-test', account: account.address }, authorizer: { type: 'eip712', address: account.address }, delegate: { agentId: 'agent-test', executor: account.address }, issuedAt: 1_000, expiresAt: 2_000, authorizationNonce: `0x${'2'.repeat(64)}`, maxUses: '1', audience: 'priorseal', policyHash: `0x${'0'.repeat(64)}` });
   const authorization = buildAuthorization({ ...draft, signature: await account.signTypedData(authorizationTypedData(draft)) });
   const txHash = `0x${'5'.repeat(64)}`;
   let clock = 1_001_000;

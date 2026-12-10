@@ -12,37 +12,28 @@ function PublicMark() {
 const paths = [
   {
     index: '01',
-    eyebrow: 'FLAGSHIP / INSIGHT + PRIORSEAL',
-    title: 'Trusted Agent Execution',
-    copy: 'For one consequential treasury, wallet or trading action where an optional decision input, human authority and observed outcome remain inspectable.',
-    steps: ['Optional decision input', 'Integrator-owned gate', 'Bounded authorization', 'Observed execution', 'Independent review'],
-    action: 'Explore the controlled workflow',
-    to: '/developers',
-  },
-  {
-    index: '02',
-    eyebrow: 'STANDALONE / PRIORSEAL',
+    eyebrow: 'PRIORSEAL / VERIFIED ACTION',
     title: 'Verified Action',
-    copy: 'For an Agent-involved onchain action that needs an explicit before-and-after record without making PriorSeal the signer, executor or custodian.',
-    steps: ['Agent proposal', 'Principal approval', 'Time evidence', 'Execution match', 'Portable receipt'],
+    copy: 'For an Agent action that needs an explicit user-approved boundary and a verifiable record of what happened.',
+    steps: ['Agent proposal', 'User authorization', 'Time evidence', 'Execution match', 'Portable receipt'],
     action: 'Run one Verified Action',
     to: '/sdk',
   },
   {
-    index: '03',
-    eyebrow: 'STANDALONE / INSIGHT',
-    title: 'Decision intelligence',
-    copy: 'For an application that needs oracle transparency, simulation or risk intelligence before it decides whether to present an action for approval.',
-    steps: ['Inspect inputs', 'Assess risk', 'Publish decision evidence', 'Apply your policy', 'Retain the assessment'],
-    action: 'Explore Insight',
-    href: 'https://www.oracleinsight.xyz/',
+    index: '02',
+    eyebrow: 'OPTIONAL / EXTERNAL DECISION EVIDENCE',
+    title: 'Agent action with decision context',
+    copy: 'For an Agent that uses a separate quote, simulation, risk assessment or policy result before presenting an action for user authorization.',
+    steps: ['Agent reads external evidence', 'Integrator applies its gate', 'User authorizes one action', 'Execution is observed', 'Evidence is reviewed'],
+    action: 'Review Agent integration',
+    to: '/developers',
   },
 ] as const
 
 const roles = [
-  { title: 'Wallet & Agent teams', copy: 'Give an Agent a legible proposal and one explicit approval boundary. Keep signing and submission infrastructure in the system you already operate.' },
-  { title: 'High-value operations', copy: 'Start with one payment, contract call or treasury route. Bind any external evidence, the approver and the observed execution into one reviewable trail.' },
-  { title: 'Reviewers & counterparties', copy: 'Receive portable artifacts instead of dashboard screenshots. Verify signed claims with independently selected keys and preserve uncertainty.' },
+  { title: 'Agent developers', copy: 'Give the Agent one explicit action boundary and keep transaction signing outside PriorSeal.' },
+  { title: 'Agent runtime operators', copy: 'Observe the submitted action and retain a portable receipt with clear uncertainty states.' },
+  { title: 'Agent integration owners', copy: 'Bind optional external evidence while keeping authorization, submission and review responsibilities clear.' },
 ] as const
 
 export function SolutionsPage() {
@@ -58,29 +49,29 @@ export function SolutionsPage() {
     <main id="main-content">
       <section className="solutions-hero">
         <div><p className="museum-kicker">PRIORSEAL / SOLUTIONS</p><h1 data-route-heading tabIndex={-1}>Bound one<br /><em>action</em>,<br />review its evidence.</h1></div>
-        <div className="solutions-hero__copy"><p>Every offer preserves a clear boundary between intelligence, authority, execution and review. Select the smallest path that solves the action you need to make trustworthy.</p><Link className="museum-button" to="/developers">Review Agent integration <span>→</span></Link></div>
+        <div className="solutions-hero__copy"><p>Verified Action links one Agent proposal, the user's approval, the observed execution and a receipt that can be checked independently.</p><Link className="museum-button" to="/developers">Review Agent integration <span>→</span></Link></div>
       </section>
 
       <section className="solution-register" aria-labelledby="solution-register-title">
-        <header><div className="museum-section-id"><span>01</span><p>Product paths</p></div><div><p className="museum-kicker">ONE PORTFOLIO / THREE OFFERS</p><h2 id="solution-register-title">Start where<br />the responsibility sits.</h2></div></header>
+        <header><div className="museum-section-id"><span>01</span><p>Agent workflow</p></div><div><p className="museum-kicker">ONE ACTION / ONE PROOF TRAIL</p><h2 id="solution-register-title">Keep the boundary.<br />Prove the result.</h2></div></header>
         <div className="solution-register__list">
           {paths.map((path) => <article key={path.title}>
             <span className="solution-register__index">{path.index}</span>
             <div><p className="museum-kicker">{path.eyebrow}</p><h3>{path.title}</h3><p>{path.copy}</p></div>
             <ol aria-label={`${path.title} path`}>{path.steps.map((step, index) => <li key={step}><span>{String(index + 1).padStart(2, '0')}</span>{step}</li>)}</ol>
-            {'to' in path ? <Link className="museum-text-link" to={path.to}>{path.action} <span>→</span></Link> : <a className="museum-text-link" href={path.href} target="_blank" rel="noreferrer">{path.action} <span>↗</span></a>}
+            <Link className="museum-text-link" to={path.to}>{path.action} <span>→</span></Link>
           </article>)}
         </div>
       </section>
 
       <section className="solution-roles">
-        <header><p className="museum-kicker">DESIGNED FOR A SINGLE HIGH-VALUE PATH</p><h2>Same action.<br /><em>Different responsibility.</em></h2></header>
+        <header><p className="museum-kicker">DESIGNED FOR AGENT RUNTIMES</p><h2>Same action.<br /><em>Clear responsibilities.</em></h2></header>
         <div>{roles.map((role, index) => <article key={role.title}><span>0{index + 1}</span><h3>{role.title}</h3><p>{role.copy}</p></article>)}</div>
       </section>
 
       <section className="solution-boundary">
         <div><p className="museum-kicker">THE OPERATING MODEL</p><h2>Evidence does not<br />replace enforcement.</h2></div>
-        <div><p>PriorSeal can establish a bounded authorization, record configured prior-proof evidence, observe an execution and produce a portable receipt. It does not route or block a transaction by itself.</p><p>When a deployment requires an Insight assessment or a PriorSeal authorization before execution, the wallet, Safe, policy service or Agent runtime must enforce those requirements on the submission path it owns.</p><Link className="museum-button" to="/developers">Design the integration <span>→</span></Link></div>
+        <div><p>PriorSeal records a user's bounded authorization, configured prior-proof evidence and an observed execution in a portable receipt. It does not route or block a transaction by itself.</p><p>When an Agent requires external decision evidence or authorization before execution, its wallet or runtime must enforce those requirements on the submission path it owns.</p><Link className="museum-button" to="/developers">Design the integration <span>→</span></Link></div>
       </section>
     </main>
   </div>

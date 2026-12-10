@@ -34,8 +34,8 @@ export function parsePolicyDocument(policy: unknown) {
     if (!Array.isArray(document.principals)) throw new TypeError('policy.principals must be an array');
     principals = document.principals.map((entry: unknown, index: number) => {
       const principal = assertOnlyFields(entry, ['id', 'type', 'account', 'authorizerType'], `policy.principals[${index}]`);
-      if (!['user', 'organization'].includes(String(principal.type)) || !['eip712', 'eip1271'].includes(String(principal.authorizerType))) throw new TypeError(`policy.principals[${index}] has an invalid type`);
-      return { id: protocolId(principal.id, `policy.principals[${index}].id`), type: principal.type as 'user' | 'organization', account: evmAddress(principal.account, `policy.principals[${index}].account`), authorizerType: principal.authorizerType as 'eip712' | 'eip1271' };
+      if (principal.type !== 'user' || !['eip712', 'eip1271'].includes(String(principal.authorizerType))) throw new TypeError(`policy.principals[${index}] must identify a user principal and a supported authorizer`);
+      return { id: protocolId(principal.id, `policy.principals[${index}].id`), type: 'user' as const, account: evmAddress(principal.account, `policy.principals[${index}].account`), authorizerType: principal.authorizerType as 'eip712' | 'eip1271' };
     });
     if (new Set(principals.map((principal) => principal.id)).size !== principals.length) throw new TypeError('policy.principals contains duplicate ids');
   }

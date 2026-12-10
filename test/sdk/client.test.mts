@@ -215,14 +215,14 @@ test('SDK builds canonical exact-call intents with external context commitments'
     amount: 1_000_000n,
     validUntil: 2_000_000_000,
     contextCommitments: [
-      { namespace: 'treasury.approval.v1', algorithm: 'sha256', digest: `0x${'2'.repeat(64)}` },
+      { namespace: 'agent.policy-approval.v1', algorithm: 'sha256', digest: `0x${'2'.repeat(64)}` },
       { namespace: 'insight.pretrade-pair.v1', algorithm: 'keccak256', digest: `0x${'1'.repeat(64)}` },
     ],
   });
   assert.equal(intent.calldataHash, keccak256(data));
   assert.equal(intent.transactionValue, '0');
   assert.equal(intent.nonce, '7');
-  assert.deepEqual(intent.contextCommitments?.map((entry) => entry.namespace), ['insight.pretrade-pair.v1', 'treasury.approval.v1']);
+  assert.deepEqual(intent.contextCommitments?.map((entry) => entry.namespace), ['agent.policy-approval.v1', 'insight.pretrade-pair.v1']);
 });
 
 test('imported exact-call JSON is checked before entering the typed intent builder', () => {

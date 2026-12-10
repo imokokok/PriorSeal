@@ -250,13 +250,16 @@ export type Binding = { bound: boolean; reasonCodes: string[]; [key: string]: un
 export type ComplianceStatus = 'COMPLIANT' | 'NON_COMPLIANT' | 'NOT_ASSESSABLE'
 export type ComplianceAssessment = { schema: 'priorseal.compliance-assessment.v1'; status: ComplianceStatus; reasonCodes: string[] }
 
+/** Retains the historical organization value so older signed artifacts remain verifiable. */
+export type AuthorizationPrincipalType = 'user' | 'organization'
+
 export type Authorization = {
   schema: 'priorseal.authorization.v1' | 'priorseal.authorization.v2'
   domain: string
   authorizationId: string
   intent: Intent
   intentHash: string
-  principal: { type: 'user' | 'organization'; id: string; account: string }
+  principal: { type: AuthorizationPrincipalType; id: string; account: string }
   authorizer: { type: 'eip712' | 'eip1271' | 'solana-ed25519'; address: string }
   delegate: { agentId: string; executor: string }
   issuedAt: number
@@ -394,7 +397,7 @@ export type SolanaMessageWallet = {
 
 export type WalletAuthorizationInput = {
   intent: Intent
-  principal: { type: 'user' | 'organization'; id: string }
+  principal: { type: 'user'; id: string }
   delegate: { agentId: string; executor: string }
   account?: string
   issuedAt?: number
@@ -421,7 +424,7 @@ export type ObservationResult = { observation: Execution; receipt: Receipt | nul
 
 export type ExactCallTransaction = { chainId: ChainId | number; from: string; to: string; data: `0x${string}`; value?: bigint | number | string; nonce: bigint | number | string }
 export type ExactCallIntentInput = { transaction: ExactCallTransaction; intentId: string; asset: string; amount: bigint | number | string; validUntil: number; contextCommitments?: ContextCommitment[]; constraints?: Intent['constraints'] }
-export type ExactCallWalletAuthorizationInput = ExactCallIntentInput & { principal: { type: 'user' | 'organization'; id: string }; agentId: string; account?: string; issuedAt?: number; notBefore?: number; expiresAt?: number; authorizationNonce?: string; audience?: string }
+export type ExactCallWalletAuthorizationInput = ExactCallIntentInput & { principal: { type: 'user'; id: string }; agentId: string; account?: string; issuedAt?: number; notBefore?: number; expiresAt?: number; authorizationNonce?: string; audience?: string }
 export type ObservationJob = {
   jobId: string
   input: ObserveExecutionInput

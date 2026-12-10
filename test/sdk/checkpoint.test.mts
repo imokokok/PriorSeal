@@ -81,6 +81,9 @@ test('imported checkpoints reject malformed nested state before reaching the wal
   for (const malformed of [null, { ...checkpoint, request: null }, { ...checkpoint, request: { ...checkpoint.request, intent: null } }, { ...checkpoint, prepared: { ...checkpoint.prepared, typedData: [] } }]) {
     assert.throws(() => parseAuthorizationCheckpoint(malformed));
   }
+  const organizationCheckpoint = JSON.parse(JSON.stringify(checkpoint));
+  organizationCheckpoint.request.principal.type = 'organization';
+  assert.throws(() => parseAuthorizationCheckpoint(organizationCheckpoint));
 });
 
 test('checkpoint recovery accepts a valid string chain ID and omitted optional nonce', async () => {

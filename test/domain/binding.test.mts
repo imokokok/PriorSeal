@@ -35,12 +35,12 @@ test('exact-call profile binds transaction bytes instead of ambiguous transfer s
     calldataHash,
     transactionValue: '0',
     contextCommitments: [
-      { namespace: 'treasury.approval.v1', algorithm: 'sha256', digest: `0x${'2'.repeat(64)}` },
+      { namespace: 'agent.policy-approval.v1', algorithm: 'sha256', digest: `0x${'2'.repeat(64)}` },
       { namespace: 'insight.pretrade-pair.v1', algorithm: 'keccak256', digest: `0x${'1'.repeat(64)}` },
     ],
     constraints: { minConfirmations: 3 },
   });
-  assert.deepEqual(exact.contextCommitments?.map((entry) => entry.namespace), ['insight.pretrade-pair.v1', 'treasury.approval.v1']);
+  assert.deepEqual(exact.contextCommitments?.map((entry) => entry.namespace), ['agent.policy-approval.v1', 'insight.pretrade-pair.v1']);
   const observed = {
     ...execution,
     sender: exact.sender,
