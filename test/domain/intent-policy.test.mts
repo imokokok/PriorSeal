@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { buildIntent } from '../../src/domain/intent.mjs';
 import { evaluateAuthorizationPolicy, evaluateIntentPolicy, evaluateNewIntentPolicyCompatibility } from '../../src/domain/intent-policy.mjs';
 import { parsePolicyDocument } from '../../src/infrastructure/policy/file-policy-provider.mjs';
 const intent = { chainId: 8453, action: 'TRANSFER', asset: 'native', amount: '100', sender: '0xaa', recipient: '0xbb', validUntil: 1100 };
@@ -59,6 +60,18 @@ test('new exact-call authorizations reject policies that imply unenforced transf
   assert.deepEqual(evaluateNewIntentPolicyCompatibility(exact, { allowedRecipients: [] }), { allowed: false, reasonCodes: ['POLICY_EXACT_CALL_SEMANTICS_UNSUPPORTED'] });
 });
 
+test('new authorization flows reject execution chains outside the deployment registry', () => {
+  assert.deepEqual(evaluateNewIntentPolicyCompatibility({ ...intent, chainId: 999 }, {}, [1, 8453]), { allowed: false, reasonCodes: ['POLICY_EXECUTION_CHAIN_UNSUPPORTED'] });
+  assert.deepEqual(evaluateNewIntentPolicyCompatibility({ ...intent, chainId: 8453 }, {}, [1, 8453]), { allowed: true, reasonCodes: [] });
+});
+
+test('new EVM and Solana intent profiles cannot cross chain-family boundaries', () => {
+  const evmIntent = { ...intent, intentId: 'chain-family-evm', nonce: '0' };
+  assert.throws(() => buildIntent({ ...evmIntent, chainId: 0 }), /positive EIP-155 chain ID/);
+  assert.throws(() => buildIntent({ ...evmIntent, chainRef: 'hyperliquid:mainnet' }), /chainRef must match its EIP-155 chainId/);
+  assert.throws(() => buildIntent({ ...evmIntent, executionProfile: 'priorseal.execution-profile.solana-transaction.v2', action: 'SOLANA_TRANSACTION', chainRef: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp' }), /Solana mainnet-beta cluster/);
+});
+
 test('solana transaction intents admit by CAIP-2 chain reference', () => {
   const solanaIntent = { ...intent, chainId: 0, chainRef: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', action: 'SOLANA_TRANSACTION', asset: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp/spl:EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' };
   const policy = { policyId: 'priorseal-public-beta-v2', allowedChainIds: ['solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp'], allowedActions: ['SOLANA_TRANSACTION'] };
@@ -71,11 +84,7 @@ test('solana transaction intents admit by CAIP-2 chain reference', () => {
   assert.throws(() => parsePolicyDocument({ ...policy, allowedChainIds: [0] }));
 });
 
-test('HyperCore spot IOC policies admit the explicit Hyperliquid network reference', () => {
-  const policy = {
-    policyId: 'priorseal-public-beta-v3',
-    allowedChainIds: [999, 'hyperliquid:mainnet'],
-    allowedActions: ['HYPERLIQUID_SPOT_IOC_ORDER'],
-  };
-  assert.deepEqual(parsePolicyDocument(policy), policy);
+test('new policy documents reject retired venue profiles', () => {
+  assert.throws(() => parsePolicyDocument({ allowedChainIds: ['hyperliquid:mainnet'] }), /chainId/);
+  assert.throws(() => parsePolicyDocument({ allowedActions: ['HYPERLIQUID_SPOT_IOC_ORDER'] }), /supported EVM or Solana action/);
 });

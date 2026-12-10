@@ -4,6 +4,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { privateKeyToAccount } from 'viem/accounts';
 import { authorizeIntent, authorizationTypedData, buildAuthorization, buildAuthorizedReceipt, createMemoryStore, hashJson, LEGACY_AUTHORIZED_RECEIPT_SCHEMA, verifyAuthorization, verifyAuthorizedReceipt } from '../../src/index.mjs';
 import { signReceipt } from '../../src/domain/receipt.mjs';
+import { authorizedReceiptId, buildAuthorizationReceipt, signAuthorizationReceipt } from '../../src/domain/authorization.mjs';
 import { observeExecution } from '../../src/application/observations/observe-execution.mjs';
 import { normalizeExecution } from '../../src/domain/execution.mjs';
 
@@ -34,13 +35,61 @@ test('legacy v1 authorizations remain verifiable', async () => {
   assert.equal((await verifyAuthorization(legacy, { now: 1_001 })).valid, true);
 });
 
-test('authorization issuance and verification reject organization principals', async () => {
-  const userDraft = buildAuthorization({ intent: intentInput, principal: { type: 'user', id: 'user-1', account: account.address }, authorizer: { type: 'eip712', address: account.address }, delegate: { agentId: 'agent-1', executor }, issuedAt: 1_000, notBefore: 1_000, expiresAt: 2_000, authorizationNonce: `0x${'4'.repeat(64)}`, maxUses: '1', audience: 'priorseal', policyHash: `0x${'0'.repeat(64)}` });
-  const organizationDraft = { ...userDraft, principal: { type: 'organization', id: 'org-1', account: account.address } };
-  assert.throws(() => buildAuthorization(organizationDraft), (error: unknown) => errorCodeIs(error, 'INVALID_AUTHORIZATION'));
-  const verified = await verifyAuthorization(organizationDraft, { now: 1_001 });
-  assert.equal(verified.valid, false);
-  assert.equal(verified.code, 'INVALID_AUTHORIZATION');
+test('new authorization APIs reject organization principals while signed legacy receipts remain verifiable', async () => {
+  const userAuthorization = await signedAuthorization();
+  const { authorizationId: _userId, signature: _userSignature, ...unsignedUserAuthorization } = userAuthorization;
+  const unsignedOrganizationAuthorization = { ...unsignedUserAuthorization, principal: { ...userAuthorization.principal, type: 'organization' as const } };
+  const typedData = authorizationTypedData(userAuthorization);
+  const organizationAuthorization = {
+    ...unsignedOrganizationAuthorization,
+    signature: await account.signTypedData({ ...typedData, message: { ...typedData.message, principalType: 'organization' } }),
+    authorizationId: `auth_${hashJson(unsignedOrganizationAuthorization).slice(0, 32)}`,
+  };
+
+  assert.throws(() => buildAuthorization(organizationAuthorization), (error: unknown) => errorCodeIs(error, 'INVALID_AUTHORIZATION'));
+  assert.equal((await verifyAuthorization(organizationAuthorization, { now: 1_001 })).code, 'INVALID_AUTHORIZATION');
+
+  const issuerKeys = generateKeyPairSync('ed25519');
+  const privateKeyPem = issuerKeys.privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const publicKeyPem = issuerKeys.publicKey.export({ type: 'spki', format: 'pem' });
+  const acceptedAt = 1_001;
+  const userAcceptance = signAuthorizationReceipt(buildAuthorizationReceipt({ authorization: userAuthorization, issuer: 'test', keyId: 'key-1', acceptedAt }), privateKeyPem);
+  const organizationAuthorizationHash = hashJson(organizationAuthorization);
+  const { signature: _acceptanceSignature, ...unsignedAcceptance } = userAcceptance;
+  const organizationAcceptance = signAuthorizationReceipt({
+    ...unsignedAcceptance,
+    authorizationId: organizationAuthorization.authorizationId,
+    authorizationHash: organizationAuthorizationHash,
+    entryHash: hashJson({ sequence: userAcceptance.sequence, authorizationHash: organizationAuthorizationHash, acceptedAt, previousEntryHash: userAcceptance.previousEntryHash }),
+  }, privateKeyPem);
+  const execution = { chainId: 8453, txHash: `0x${'5'.repeat(64)}`, status: 'CONFIRMED', action: 'TRANSFER', sender: executor, recipient: intentInput.recipient, asset: intentInput.asset, amount: intentInput.amount, nonce: intentInput.nonce, executedAt: 1_100, observedAt: 1_101, confirmations: 1, gasUsed: '21000', transfers: [], finalityState: 'CONFIRMED' };
+  const userReceipt = buildAuthorizedReceipt({ authorization: userAuthorization, acceptance: userAcceptance, execution, issuer: 'test', keyId: 'key-1', issuedAt: 1_101, schema: LEGACY_AUTHORIZED_RECEIPT_SCHEMA });
+  const organizationReceipt = {
+    ...userReceipt,
+    authorizationHash: organizationAuthorizationHash,
+    authorizationEvidence: { ...userReceipt.authorizationEvidence, authorization: organizationAuthorization, acceptance: organizationAcceptance },
+  };
+  organizationReceipt.receiptId = authorizedReceiptId(organizationReceipt);
+  const signedLegacyReceipt = signReceipt(organizationReceipt, privateKeyPem);
+  assert.equal((await verifyAuthorizedReceipt(signedLegacyReceipt, publicKeyPem)).valid, true);
+
+  await assert.rejects(
+    () => authorizeIntent({ input: organizationAuthorization as Parameters<typeof authorizeIntent>[0]['input'], store: createMemoryStore(), privateKeyPem, issuer: 'test', keyId: 'key-1', now: () => 1_001_000 }),
+    (error: unknown) => errorCodeIs(error, 'INVALID_AUTHORIZATION'),
+  );
+});
+
+test('new authorization construction rejects Hyperliquid, ERC-4337, Safe and EIP-7702 profiles', () => {
+  const base = { principal: { type: 'user', id: 'user-1', account: account.address }, authorizer: { type: 'eip712', address: account.address }, delegate: { agentId: 'agent-1', executor }, issuedAt: 1_000, notBefore: 1_000, expiresAt: 2_000, authorizationNonce: `0x${'6'.repeat(64)}`, maxUses: '1', audience: 'priorseal', policyHash: `0x${'0'.repeat(64)}` };
+  const unsupportedIntents = [
+    { ...intentInput, schema: 'priorseal.intent.v2', executionProfile: 'priorseal.execution-profile.erc4337-user-operation.v1', action: 'ERC4337_USER_OPERATION' },
+    { ...intentInput, schema: 'priorseal.intent.v2', executionProfile: 'priorseal.execution-profile.hyperliquid-spot-ioc.v1', action: 'HYPERLIQUID_SPOT_IOC_ORDER' },
+    { ...intentInput, schema: 'priorseal.intent.v2', executionProfile: 'priorseal.execution-profile.exact-call.v1', action: 'CONTRACT_CALL', eip7702: { delegateAddress: account.address, delegateCodeHash: `0x${'7'.repeat(64)}` } },
+    { ...intentInput, schema: 'priorseal.intent.v2', executionProfile: 'priorseal.execution-profile.exact-call.v1', action: 'CONTRACT_CALL', accountCallProfile: 'safe-4337.v1' },
+  ];
+  for (const intent of unsupportedIntents) {
+    assert.throws(() => buildAuthorization({ ...base, intent }), (error: unknown) => errorCodeIs(error, 'UNSUPPORTED_EXECUTION_PROFILE'));
+  }
 });
 
 test('new issuance rejects contradictory executor identity without changing historical verification', async () => {

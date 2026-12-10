@@ -121,9 +121,6 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            examples/aps-priorseal-decision-binding-v1/package-lock.json
       - name: Verify Node.js and workspace lock pins agree
         shell: bash
         run: |
@@ -152,10 +149,8 @@ jobs:
             exit 1
           fi
           echo "Node.js pins agree on $expected."
-      - name: Install root and maintenance example dependencies
-        run: |
-          npm ci
-          npm ci --prefix examples/aps-priorseal-decision-binding-v1 --ignore-scripts
+      - name: Install root dependencies
+        run: npm ci
       - name: Check the documented offline receipt example
         run: |
           # The example imports the HTTP boundary, which resolves the local
@@ -167,8 +162,6 @@ jobs:
           npm run verify:receipt
       - name: Run non-browser release gates against the prepared SDK
         run: npm run release:check:pre-browser:prepared
-      - name: Verify APS producer inputs and adapter boundaries
-        run: npm run test:aps-priorseal
       - name: Install isolated execution drill dependency
         run: npm install --prefix "$RUNNER_TEMP/local-evm" --ignore-scripts --no-audit --no-fund ganache@7.9.2
       - name: Exercise local execution and database recovery
@@ -190,15 +183,10 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            examples/aps-priorseal-decision-binding-v1/package-lock.json
       # preview:web rebuilds the checked-in core tools before starting the
-      # browser server, and those tools type-check the maintenance example.
-      - name: Install root and maintenance example dependencies
-        run: |
-          npm ci
-          npm ci --prefix examples/aps-priorseal-decision-binding-v1 --ignore-scripts
+      # browser server.
+      - name: Install root dependencies
+        run: npm ci
       # This bundle is deliberately built in the browser job so the E2E suite
       # cannot pass against a checked-in or stale distribution.
       - name: Build the web bundle for browser acceptance
@@ -270,20 +258,10 @@ jobs:
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
 
-      - name: Install maintenance example dependencies
-        run: |
-          npm ci --prefix examples/aps-priorseal-decision-binding-v1 \
-            --ignore-scripts \
-            --no-audit \
-            --no-fund
-
       - name: Regenerate SDK and core artifacts
         run: |
           npm run sdk:build
           npm run core:build
-
-      - name: Regenerate portable verifier fixture
-        run: node examples/402signal-eip3009-settlement-binding-v1/scripts/build.mjs
 
       - name: Regenerate Cloudflare Worker types
         run: npm exec -- wrangler types worker-configuration.d.ts

@@ -4,7 +4,7 @@ import { PriorSealApiError, buildExactCallIntent, createPriorSealClient, generat
 import { keccak256 } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { authorizationTypedData, buildAuthorization } from '../../src/index.mjs';
-import type { Eip1193Provider, Intent } from '../../sdk/dist/index.js';
+import type { Eip1193Provider, IssuableIntent } from '../../sdk/dist/index.js';
 
 function response(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -36,21 +36,21 @@ test('SDK maps typed methods to the PriorSeal API and sends stable idempotency k
   assert.deepEqual(parseRequestBody(call.init.body), { authorizationId: 'auth_1', chainId: 8453, txHash: '0x1', confirmations: 0 });
 });
 
-test('SDK retrieves a chain-neutral Evidence API envelope through the Verified Action resource', async () => {
+test('SDK retrieves the free portable Review bundle from its receipt', async () => {
   const client = createPriorSealClient({ baseUrl: 'https://priorseal.test', fetch: async (url) => {
-    assert.equal(String(url), 'https://priorseal.test/v1/verified-action?operation=evidence&receiptId=psr_1');
+    assert.equal(String(url), 'https://priorseal.test/v1/receipts/psr_1/evidence');
     return response({
-      schema: 'priorseal.evidence.v1', evidenceId: 'pse_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', evidenceHash: 'a'.repeat(64), kind: 'AUTHORIZATION_BOUND_EXECUTION',
-      subject: { receiptId: 'psr_1', authorizationId: 'auth_1', executionHash: 'b'.repeat(64), txHash: `0x${'1'.repeat(64)}` },
-      profile: { schema: 'priorseal.evidence-profile.v1', id: 'priorseal.evidence-profile.evm.v1', family: 'evm', network: 'eip155:143', chainId: 143, capabilities: ['signed_receipt'], limitations: ['Verify locally.'] },
-      claims: { authorizationBinding: { status: 'ASSERTED_BY_RECEIPT', authorizationHash: 'c'.repeat(64) }, execution: { status: 'CONFIRMED', finalityState: 'CONFIRMED', confirmations: 1, observationSource: 'fixture' }, receiptSignature: { status: 'PRESENT_NOT_VERIFIED', issuer: 'priorseal', keyId: 'default' } },
-      verification: { method: 'verification_bundle', bundleHash: 'd'.repeat(64), trust: 'PIN_ISSUER_KEY_OUT_OF_BAND', required: 'VERIFY_LOCALLY_WITH_INDEPENDENT_ISSUER_KEY_TRUST' },
-      bundle: { schema: 'priorseal.verification-bundle.v1', receipt: { receiptId: 'psr_1', execution: { status: 'CONFIRMED' } }, keyRegistry: { schema: 'priorseal.keys.v1', keys: [] }, assembledAt: 1, trust: { model: 'PIN_ISSUER_KEY_OUT_OF_BAND', notice: 'Fixture' }, bundleHash: 'd'.repeat(64) },
+      schema: 'priorseal.verification-bundle.v1',
+      receipt: { receiptId: 'psr_1', schema: 'priorseal.execution-receipt.v3', execution: {} },
+      keyRegistry: { schema: 'priorseal.keys.v1', issuer: 'priorseal', keys: [] },
+      assembledAt: 1,
+      trust: { model: 'PIN_ISSUER_KEY_OUT_OF_BAND', notice: 'Fixture' },
+      bundleHash: 'd'.repeat(64),
     });
   } });
-  const evidence = await client.getEvidence('psr_1');
-  assert.equal(evidence.profile.network, 'eip155:143');
-  assert.equal(evidence.claims.receiptSignature.status, 'PRESENT_NOT_VERIFIED');
+  const bundle = await client.verificationBundle('psr_1');
+  assert.equal(bundle.receipt.receiptId, 'psr_1');
+  assert.equal(bundle.trust.model, 'PIN_ISSUER_KEY_OUT_OF_BAND');
 });
 
 test('SDK rejects malformed successful API responses before exposing typed values', async () => {
@@ -90,11 +90,27 @@ test('SDK rejects malformed capability claims instead of exposing them as typed 
     maxToleratedReorgDepth: null, finalityRequirement: 'CONFIRMATIONS',
     dependencies: { issuer: 'configured', timestamp: 'not_required', rpc: 'configured', storage: 'available' },
     workflowReady: true, chainReadiness: [{ chainId: 8453, rpc: 'configured' }],
-    readinessScope: 'Configuration only', checkedAt: 1_800_000_000,
+    workflowReadinessScope: 'Configuration only', checkedAt: 1_800_000_000,
+    stageCoverage: [{ chainId: 8453, network: 'eip155:8453', family: 'evm', stages: {
+      seal: { status: 'configured', authorizers: ['eip712'], proofMode: 'issuer' },
+      witness: { status: 'configured', profile: 'evm_transaction_observation' },
+      match: { status: 'configured', profile: 'authorization_execution_field_match.v1' },
+      review: { status: 'configured', profile: 'priorseal.evidence-profile.evm.v1' },
+    } }],
+    review: { path: '/v1/receipts/{receiptId}/evidence', format: 'priorseal.verification-bundle.v1', verification: 'Pin issuer-key trust independently and verify locally.' },
   };
   const client = createPriorSealClient({ fetch: async () => response(valid) });
   assert.deepEqual(await client.capabilities(), valid);
-  const solana = { ...valid, chains: [0] };
+  const solana = {
+    ...valid,
+    chains: [0], authorizers: ['solana-ed25519'],
+    stageCoverage: [{ chainId: 0, network: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', family: 'svm', stages: {
+      seal: { status: 'configured', authorizers: ['solana-ed25519'], proofMode: 'issuer' },
+      witness: { status: 'configured', profile: 'solana_transaction_observation' },
+      match: { status: 'configured', profile: 'authorization_execution_field_match.v1' },
+      review: { status: 'configured', profile: 'priorseal.evidence-profile.solana-transaction.v1' },
+    } }],
+  };
   const solanaClient = createPriorSealClient({ fetch: async () => response(solana) });
   assert.deepEqual(await solanaClient.capabilities(), solana);
   for (const malformed of [
@@ -102,6 +118,9 @@ test('SDK rejects malformed capability claims instead of exposing them as typed 
     { ...valid, chains: ['8453'] },
     { ...valid, chains: [-1] },
     { ...valid, authorizers: [null] },
+    { ...valid, stageCoverage: [{ ...valid.stageCoverage[0], stages: { ...valid.stageCoverage[0].stages, witness: { status: 'configured', proofMode: 'issuer' } } }] },
+    { ...valid, stageCoverage: [{ ...valid.stageCoverage[0], stages: { ...valid.stageCoverage[0].stages, match: { status: 'configured', profile: 'evm_transaction_receipt' } } }] },
+    { ...valid, review: { ...valid.review, path: '/v1/receipts/{receiptId}/evidence-paid' } },
   ]) {
     const badClient = createPriorSealClient({ fetch: async () => response(malformed) });
     await assert.rejects(badClient.capabilities(), { code: 'INVALID_RESPONSE' });
@@ -147,7 +166,7 @@ test('SDK wallet helper prepares, signs and accepts an authorization', async (t)
   t.mock.timers.enable({ apis: ['Date'], now: 1_500_000 });
   const signer = privateKeyToAccount(generatePrivateKey());
   const account = signer.address.toLowerCase();
-  const authorization = buildAuthorization({ schema: 'priorseal.authorization.v2', domain: 'priorseal/authorization/v2', intent: { intentId: 'intent_1', chainId: 8453, action: 'TRANSFER', asset: 'eip155:8453/native', amount: '1', sender: account, recipient: `0x${'b'.repeat(40)}`, validUntil: 2_000 }, principal: { type: 'user', id: 'user:1', account }, authorizer: { type: 'eip712', address: account }, delegate: { agentId: 'agent:1', executor: account }, issuedAt: 1_000, notBefore: 1_000, expiresAt: 2_000, authorizationNonce: `0x${'1'.repeat(64)}`, maxUses: '1', audience: 'priorseal', policyHash: `0x${'0'.repeat(64)}` });
+  const authorization = buildAuthorization({ schema: 'priorseal.authorization.v2', domain: 'priorseal/authorization/v2', intent: { intentId: 'intent_1', chainId: 8453, action: 'TRANSFER', asset: 'eip155:8453/native', amount: '1', sender: account, recipient: `0x${'b'.repeat(40)}`, validUntil: 2_000, nonce: '1' }, principal: { type: 'user', id: 'user:1', account }, authorizer: { type: 'eip712', address: account }, delegate: { agentId: 'agent:1', executor: account }, issuedAt: 1_000, notBefore: 1_000, expiresAt: 2_000, authorizationNonce: `0x${'1'.repeat(64)}`, maxUses: '1', audience: 'priorseal', policyHash: `0x${'0'.repeat(64)}` });
   const requests: { url: string; body: Record<string, unknown> }[] = [];
   const client = createPriorSealClient({ fetch: async (url, init) => {
     requests.push({ url: String(url), body: parseRequestBody(init?.body) });
@@ -159,7 +178,7 @@ test('SDK wallet helper prepares, signs and accepts an authorization', async (t)
     if (typeof params?.[1] !== 'string') throw new TypeError('Expected serialized typed data');
     return signer.signTypedData(JSON.parse(params[1]));
   } };
-  const flow = await client.authorizeWithWallet({ intent: authorization.intent as Intent, principal: { type: 'user', id: 'user:1' }, delegate: authorization.delegate, issuedAt: 1_000, authorizationNonce: authorization.authorizationNonce }, provider);
+  const flow = await client.authorizeWithWallet({ intent: authorization.intent as IssuableIntent, principal: { type: 'user', id: 'user:1' }, delegate: authorization.delegate, issuedAt: 1_000, authorizationNonce: authorization.authorizationNonce }, provider);
   assert.equal(flow.account, account);
   assert.match(flow.signature, /^0x[0-9a-f]{130}$/);
   assert.equal(requests.length, 2);
@@ -172,7 +191,7 @@ test('SDK lets a headless agent use a principal-controlled EIP-712 signer and ob
   const signer = privateKeyToAccount(generatePrivateKey());
   const account = signer.address.toLowerCase();
   const txHash = `0x${'9'.repeat(64)}`;
-  const authorization = buildAuthorization({ schema: 'priorseal.authorization.v2', domain: 'priorseal/authorization/v2', intent: { intentId: 'agent-action-1', chainId: 8453, action: 'TRANSFER', asset: 'eip155:8453/native', amount: '1', sender: account, recipient: `0x${'b'.repeat(40)}`, validUntil: 2_000 }, principal: { type: 'user', id: 'user:agent', account }, authorizer: { type: 'eip712', address: account }, delegate: { agentId: 'agent:1', executor: account }, issuedAt: 1_000, notBefore: 1_000, expiresAt: 2_000, authorizationNonce: `0x${'3'.repeat(64)}`, maxUses: '1', audience: 'priorseal', policyHash: `0x${'0'.repeat(64)}` });
+  const authorization = buildAuthorization({ schema: 'priorseal.authorization.v2', domain: 'priorseal/authorization/v2', intent: { intentId: 'agent-action-1', chainId: 8453, action: 'TRANSFER', asset: 'eip155:8453/native', amount: '1', sender: account, recipient: `0x${'b'.repeat(40)}`, validUntil: 2_000, nonce: '1' }, principal: { type: 'user', id: 'user:agent', account }, authorizer: { type: 'eip712', address: account }, delegate: { agentId: 'agent:1', executor: account }, issuedAt: 1_000, notBefore: 1_000, expiresAt: 2_000, authorizationNonce: `0x${'3'.repeat(64)}`, maxUses: '1', audience: 'priorseal', policyHash: `0x${'0'.repeat(64)}` });
   const calls: { url: string; body: Record<string, unknown> }[] = [];
   let submissions = 0;
   const client = createPriorSealClient({ fetch: async (url, init) => {
@@ -183,7 +202,7 @@ test('SDK lets a headless agent use a principal-controlled EIP-712 signer and ob
     return response({ observation: { chainId: 8453, txHash, status: 'CONFIRMED' }, receipt: null });
   } });
   const result = await client.runAgentAction({
-    authorization: { intent: authorization.intent as Intent, principal: { type: 'user', id: 'user:agent' }, delegate: authorization.delegate, issuedAt: 1_000, authorizationNonce: authorization.authorizationNonce },
+    authorization: { intent: authorization.intent as IssuableIntent, principal: { type: 'user', id: 'user:agent' }, delegate: authorization.delegate, issuedAt: 1_000, authorizationNonce: authorization.authorizationNonce },
     signer: { account, signTypedData: typedData => signer.signTypedData(typedData as Parameters<typeof signer.signTypedData>[0]) },
     async submit({ authorization: accepted }) {
       submissions += 1;
@@ -203,7 +222,7 @@ test('SDK lets a headless agent use a principal-controlled EIP-712 signer and ob
 test('SDK does not let an agent substitute a signer account for the requested principal', async () => {
   const signer = privateKeyToAccount(generatePrivateKey());
   const client = createPriorSealClient({ fetch: async () => { throw new Error('No HTTP request should be made'); } });
-  await assert.rejects(client.authorizeWithEip712Signer({ intent: { intentId: 'mismatch', chainId: 8453, action: 'TRANSFER', asset: 'eip155:8453/native', amount: '1', sender: signer.address, recipient: `0x${'b'.repeat(40)}`, validUntil: 2_000 }, principal: { type: 'user', id: 'user:agent' }, delegate: { agentId: 'agent:1', executor: signer.address }, account: `0x${'c'.repeat(40)}` }, { account: signer.address, signTypedData: async () => '0x' }), { code: 'WALLET_ACCOUNT_MISMATCH' });
+  await assert.rejects(client.authorizeWithEip712Signer({ intent: { intentId: 'mismatch', chainId: 8453, action: 'TRANSFER', asset: 'eip155:8453/native', amount: '1', sender: signer.address, recipient: `0x${'b'.repeat(40)}`, validUntil: 2_000, nonce: '1' }, principal: { type: 'user', id: 'user:agent' }, delegate: { agentId: 'agent:1', executor: signer.address }, account: `0x${'c'.repeat(40)}` }, { account: signer.address, signTypedData: async () => '0x' }), { code: 'WALLET_ACCOUNT_MISMATCH' });
 });
 
 test('SDK builds canonical exact-call intents with external context commitments', () => {

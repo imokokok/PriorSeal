@@ -1,4 +1,4 @@
-import type { ContextCommitment, Intent, SolanaTransactionMessage } from './types.js'
+import type { ContextCommitment, Intent, IssuableIntent, SolanaTransactionMessage } from './types.js'
 
 export const SOLANA_MAINNET_CAIP2 = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp'
 export const SOLANA_TRANSACTION_PROFILE = 'priorseal.execution-profile.solana-transaction.v2'
@@ -21,7 +21,7 @@ export type SolanaTransactionIntentInput = {
  * intent. The caller must resolve every address lookup table before invoking
  * this helper; both lookup indexes and their resolved addresses are committed.
  */
-export function buildSolanaTransactionIntent(input: SolanaTransactionIntentInput): Intent {
+export function buildSolanaTransactionIntent(input: SolanaTransactionIntentInput): IssuableIntent {
   const transaction = normalizeMessage(input.transaction)
   if (typeof input.intentId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(input.intentId)) throw new TypeError('intentId is invalid')
   if (typeof input.amount !== 'string' || !/^(0|[1-9][0-9]*)$/.test(input.amount)) throw new TypeError('amount must be an unsigned decimal string')

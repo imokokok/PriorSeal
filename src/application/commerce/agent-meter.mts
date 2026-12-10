@@ -131,7 +131,12 @@ export function parseAgentMeterConfig(value: unknown): AgentMeterConfig | undefi
     routeIds.add(item.routeId);
     return { routeId: item.routeId, method: item.method as AgentMeterRoute['method'], path: item.path, credits: item.credits, priceUsd: creditPriceUsd(creditUnitUsd, item.credits) };
   });
-  return { schema: 'priorseal.agent-meter.v1', creditUnitUsd, operatorCredentialHash: root.operatorCredentialHash, accounts, routes };
+  const allowedRoutes = new Set([
+    'authorization-acceptance:POST:/v1/authorizations',
+    'execution-observation:POST:/v1/executions/observe',
+  ]);
+  const verifiedActionRoutes = routes.filter(route => allowedRoutes.has(`${route.routeId}:${route.method}:${route.path}`));
+  return { schema: 'priorseal.agent-meter.v1', creditUnitUsd, operatorCredentialHash: root.operatorCredentialHash, accounts, routes: verifiedActionRoutes };
 }
 
 /** Hash an agent secret before adding it to the operator secret configuration. */

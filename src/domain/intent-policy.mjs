@@ -13,7 +13,8 @@ const POLICY_CODES = Object.freeze({
   FINALIZED_BLOCK_REQUIRED: "POLICY_FINALIZED_BLOCK_REQUIRED",
   REORG_BUFFER_REQUIRED: "POLICY_REORG_BUFFER_REQUIRED",
   INVALID_POLICY: "POLICY_INVALID",
-  EXACT_CALL_SEMANTICS_UNSUPPORTED: "POLICY_EXACT_CALL_SEMANTICS_UNSUPPORTED"
+  EXACT_CALL_SEMANTICS_UNSUPPORTED: "POLICY_EXACT_CALL_SEMANTICS_UNSUPPORTED",
+  EXECUTION_CHAIN_UNSUPPORTED: "POLICY_EXECUTION_CHAIN_UNSUPPORTED"
 });
 const listHas = (list, value, caseSensitive = false) => Array.isArray(list) && !(caseSensitive ? list.map(String).includes(String(value)) : list.map(String).map((x) => x.toLowerCase()).includes(String(value).toLowerCase()));
 function evaluateIntentPolicy(intent, policy = {}, now = Math.floor(Date.now() / 1e3)) {
@@ -53,10 +54,13 @@ function evaluateAuthorizationPolicy(authorization, policy = {}, now = Math.floo
   }
   return { ...intentResult, allowed: reasonCodes.length === 0, reasonCodes: [...new Set(reasonCodes)] };
 }
-function evaluateNewIntentPolicyCompatibility(intent, policy = {}) {
-  const exactCall = ["priorseal.execution-profile.exact-call.v1", "priorseal.execution-profile.erc4337-user-operation.v1", "priorseal.execution-profile.solana-transaction.v2", "priorseal.execution-profile.hyperliquid-spot-ioc.v1"].includes(String(intent?.executionProfile ?? ""));
+function evaluateNewIntentPolicyCompatibility(intent, policy = {}, supportedChainIds) {
+  const exactCall = ["priorseal.execution-profile.exact-call.v1", "priorseal.execution-profile.solana-transaction.v2"].includes(String(intent?.executionProfile ?? ""));
   const semanticRestrictionsConfigured = policy.allowedAssets !== void 0 || policy.allowedRecipients !== void 0 || policy.maxAmount !== void 0;
-  return exactCall && semanticRestrictionsConfigured ? { allowed: false, reasonCodes: [POLICY_CODES.EXACT_CALL_SEMANTICS_UNSUPPORTED] } : { allowed: true, reasonCodes: [] };
+  const reasonCodes = [];
+  if (exactCall && semanticRestrictionsConfigured) reasonCodes.push(POLICY_CODES.EXACT_CALL_SEMANTICS_UNSUPPORTED);
+  if (supportedChainIds && intent?.chainId !== void 0 && !supportedChainIds.includes(Number(intent.chainId))) reasonCodes.push(POLICY_CODES.EXECUTION_CHAIN_UNSUPPORTED);
+  return { allowed: reasonCodes.length === 0, reasonCodes };
 }
 function validRuntimePolicy(policy) {
   if (!policy || typeof policy !== "object" || Array.isArray(policy)) return false;

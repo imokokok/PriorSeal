@@ -13,13 +13,6 @@ const generatedCompatibilityLaunchers = new Set<string>();
 
 // Each exception has a checked TypeScript source. Null is the pinned third-party file.
 const reviewedPortableJavaScript = new Map<string, string | null>([
-  ['examples/402signal-eip3009-settlement-binding-v1/vendor/route-guard-v0.7.3.mjs', null],
-  ['examples/402signal-eip3009-settlement-binding-v1/verify.mjs', 'examples/402signal-eip3009-settlement-binding-v1/src/verify-source.mts'],
-  ['examples/boundaryattest-paired-v0.2/jcs.mjs', 'examples/boundaryattest-paired-v0.2/jcs.reference.mts'],
-  ['examples/boundaryattest-paired-v0.2/verify.mjs', 'examples/boundaryattest-paired-v0.2/verify.reference.mts'],
-  ['examples/thoughtproof-sentinel-paired-v1/verify.mjs', 'examples/thoughtproof-sentinel-paired-v1/verify.reference.mts'],
-  ['examples/thoughtproof-sentinel-paired-v2/verify.mjs', 'examples/thoughtproof-sentinel-paired-v2/verify.reference.mts'],
-  ['examples/thoughtproof-sentinel-paired-v2-final/verify.mjs', 'examples/thoughtproof-sentinel-paired-v2-final/verify.reference.mts'],
 ]);
 
 const reviewedLegacyJavaScriptTests = new Set<string>();

@@ -13,9 +13,7 @@ import { chainObservationRetryPolicy, createObservationWorker } from '../applica
 import { observeExecution, type ExecutionObserver } from '../application/observations/observe-execution.mjs';
 import { createExecutionAdapterRegistry } from '../application/execution-adapters/registry.mjs';
 import { createEvmExecutionAdapter } from '../infrastructure/blockchain/evm/execution-adapter.mjs';
-import { createIntegrationReadinessInspector } from '../infrastructure/blockchain/evm/integration-readiness.mjs';
 import { createSolanaExecutionAdapter } from '../infrastructure/blockchain/solana/execution-adapter.mjs';
-import { createHyperliquidExecutionAdapter } from '../infrastructure/blockchain/hyperliquid/execution-adapter.mjs';
 import { parseTransparencyAnchor, readTransparencyAnchor, verifyTransparencyAnchor } from '../infrastructure/transparency/file-anchor-provider.mjs';
 import { buildMerkleTransparencyEvidence, buildTransparencyEvidence } from '../domain/transparency.mjs';
 import { createHttpWitnessProvider, parseWitnessEndpoints, readWitnessEndpoints } from '../infrastructure/witness/http-witness-client.mjs';
@@ -25,7 +23,6 @@ import { createContractSignatureVerifier } from '../infrastructure/blockchain/ev
 import { assertEd25519KeyPair } from '../domain/ed25519.mjs';
 import { loadRuntimeConfig } from './runtime-config.mjs';
 import { createAgentMeter } from '../application/commerce/agent-meter.mjs';
-import { createSelfserveClaim } from '../application/commerce/selfserve-claim.mjs';
 import type { PoolConfig } from 'pg';
 import type { ObservationJob, ObservationWorkInput } from '../application/observations/observation-worker.mjs';
 import type { AuthorizationAcceptance } from '../domain/authorization.mjs';
@@ -75,14 +72,10 @@ async function composeRuntime({ config, environment = process.env, database, d1,
     // sampled per request, so one observation can otherwise emit many events.
     // Retain terminal observation counts and failed-request signals.
     const rpcMetrics = logger ? {
-      count: (metric: string, tags: Record<string, string>) => {
-        if (metric === 'hyperliquid_observation' || (metric === 'hyperliquid_info_request' && tags.outcome === 'error')) logger.info?.({ event: 'rpc_metric', metric, ...tags });
-      },
       increment: (metric: string, tags: Record<string, string>) => logger.info?.({ event: 'rpc_metric', metric, ...tags }),
     } : null;
     const rpcClient = createRpcClient({ metrics: rpcMetrics });
     const rpcUrls = (chainId: number | string | undefined) => getRpcUrls(chainId ?? -1, environment) ?? [];
-    const selfserveClaim = store && config.selfserveClaim ? createSelfserveClaim(config.selfserveClaim, { store, rpc: rpcClient, rpcUrls: rpcUrls as (chainId: number | string) => string[] }) : null;
     const loadTransparencyAnchor = async () => {
       const candidate = config.transparencyAnchorJson ? parseTransparencyAnchor(config.transparencyAnchorJson) : readTransparencyAnchor(config.transparencyAnchorFile);
       return verifyTransparencyAnchor(candidate, { rpcClient, rpcUrls: rpcUrls(candidate?.chainId), minConfirmations: config.anchorConfirmations });
@@ -104,12 +97,10 @@ async function composeRuntime({ config, environment = process.env, database, d1,
       return evidence;
     } : null;
     const executionAdapters = createExecutionAdapterRegistry([
-      createEvmExecutionAdapter({ rpcUrls: (chainId) => rpcUrls(chainId), rpcClient, erc4337EntryPoints: config.erc4337EntryPoints, safe4337Trust: config.safe4337Trust, eip7702Delegates: config.eip7702Delegates }),
+      createEvmExecutionAdapter({ rpcUrls: (chainId) => rpcUrls(chainId), rpcClient }),
       createSolanaExecutionAdapter({ rpcUrls: (chainId) => rpcUrls(chainId), metrics: rpcMetrics }),
-      createHyperliquidExecutionAdapter({ infoUrl: config.hyperliquidInfoUrl, metrics: rpcMetrics }),
     ]);
     const observer: ExecutionObserver = (input) => executionAdapters.observe(input);
-    const integrationReadinessInspector = createIntegrationReadinessInspector({ rpcClient, rpcUrls: (chainId) => rpcUrls(chainId) });
     const baseObservationWorker = store ? createObservationWorker({ store, observerManagesEvidence: true, retryPolicy: chainObservationRetryPolicy, observe: async (input: ObservationWorkInput) => (await observeExecution({ input, store, observer, privateKeyPem, publicKeyPem, issuer: config.issuer, keyId: config.keyId, transparencyProvider, authorizationAudience: config.authorizationAudience, verifyContractSignature })).response, saveObservation: (observation) => store.saveObservation(observation as Parameters<typeof store.saveObservation>[0]) }) : null;
     const observationWorker = baseObservationWorker && dispatchObservationJob ? {
       ...baseObservationWorker,
@@ -119,7 +110,7 @@ async function composeRuntime({ config, environment = process.env, database, d1,
         return job;
       },
     } : baseObservationWorker;
-    const server = http ? createHttpServer({ proofMode: config.preExecutionProofMode, rpcChainIds: Object.keys(SUPPORTED_CHAINS).map(Number).filter(id => rpcUrls(id).length > 0), erc4337EntryPoints: config.erc4337EntryPoints, safe4337Trust: config.safe4337Trust, eip7702Delegates: config.eip7702Delegates, hyperliquidSpotIocConfigured: Boolean(config.hyperliquidInfoUrl), store, agentMeter, selfserveClaim, x402CreditPacks: config.x402CreditPacks, issuer: config.issuer, keyId: config.keyId, privateKeyPem, publicKeyPem, keyRegistry: registry, policy, authorizationAudience: config.authorizationAudience, verifyContractSignature, timestampProvider, requireTimestamp: config.preExecutionProofMode === 'rfc3161', witnessProvider, requireWitnessQuorum: config.preExecutionProofMode === 'witness-quorum', transparencyProvider, observationWorker, corsOrigins: config.corsOrigins, trustProxy: config.trustProxy, publicPaidCommerceEnabled: config.publicPaidCommerceEnabled, x402: config.x402, version: config.buildVersion, staticDir, observer, integrationReadinessInspector, rateLimiter, logger }) : undefined;
+    const server = http ? createHttpServer({ proofMode: config.preExecutionProofMode, rpcChainIds: Object.keys(SUPPORTED_CHAINS).map(Number).filter(id => rpcUrls(id).length > 0), store, agentMeter, x402CreditPacks: config.x402CreditPacks, issuer: config.issuer, keyId: config.keyId, privateKeyPem, publicKeyPem, keyRegistry: registry, policy, authorizationAudience: config.authorizationAudience, verifyContractSignature, timestampProvider, requireTimestamp: config.preExecutionProofMode === 'rfc3161', witnessProvider, requireWitnessQuorum: config.preExecutionProofMode === 'witness-quorum', transparencyProvider, observationWorker, corsOrigins: config.corsOrigins, trustProxy: config.trustProxy, publicPaidCommerceEnabled: config.publicPaidCommerceEnabled, x402: config.x402, version: config.buildVersion, staticDir, observer, rateLimiter, logger }) : undefined;
     if (http && (config.transparencyAnchorFile || config.transparencyAnchorJson)) await loadTransparencyAnchor();
     return { config, pool, store, server, observationWorker, baseObservationWorker };
   } catch (error) {

@@ -23,10 +23,6 @@ function createEvmExecutionAdapter(options) {
         confirmations: request.confirmations,
         finalityRequirement: request.finalityRequirement,
         maxToleratedReorgDepth: request.maxToleratedReorgDepth,
-        erc4337: request.erc4337,
-        erc4337EntryPoints: options.erc4337EntryPoints,
-        safe4337Trust: options.safe4337Trust,
-        eip7702Delegates: options.eip7702Delegates,
         rpcUrls: options.rpcUrls(request.chainId),
         rpcClient: options.rpcClient,
         signal: request.signal

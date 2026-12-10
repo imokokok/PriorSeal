@@ -2,8 +2,6 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import type {
   LocalVerificationResult,
-  ReviewManifest,
-  ReviewResult,
 } from "priorseal-sdk/verifier";
 import {
   PublicToolShell,
@@ -19,7 +17,6 @@ import { EvidenceRelationshipView } from "../EvidenceRelationshipView";
 import { api } from "../lib/api";
 import { downloadJson } from "../lib/download";
 import { dateTime, verificationText } from "../lib/format";
-import { trackConversion } from "../lib/conversion-measurement";
 import { trustProfilesClearedEvent } from "../lib/storage";
 import {
   getTrustProfiles,
@@ -60,15 +57,7 @@ export function VerifyPage() {
   const [fingerprints, setFingerprints] = useState<string[]>([]);
   const [verifiedWithTrust, setVerifiedWithTrust] = useState(false);
   const [result, setResult] = useState<LocalVerificationResult | null>(null);
-  const [review, setReview] = useState<ReviewResult | null>(null);
   const [reviewedReceipt, setReviewedReceipt] = useState<Receipt | null>(null);
-  const [reviewedManifest, setReviewedManifest] =
-    useState<ReviewManifest | null>(null);
-  const [passportTitle, setPassportTitle] = useState("");
-  const [passportPaymentRaw, setPassportPaymentRaw] = useState("");
-  const [passportServicePayment, setPassportServicePayment] = useState<
-    "ABSENT" | "UNVERIFIED_SERVICE_PAYMENT" | null
-  >(null);
   const [message, setMessage] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -129,11 +118,7 @@ export function VerifyPage() {
   useEffect(() => {
     verificationRun.current += 1;
     setResult(null);
-    setReview(null);
     setReviewedReceipt(null);
-    setReviewedManifest(null);
-    setPassportServicePayment(null);
-    setPassportPaymentRaw("");
     setVerifiedWithTrust(false);
   }, [
     raw,
@@ -211,34 +196,14 @@ export function VerifyPage() {
     setMessage("");
     setNotice("");
     setResult(null);
-    setReview(null);
     setReviewedReceipt(null);
-    setReviewedManifest(null);
-    setPassportServicePayment(null);
-    setPassportPaymentRaw("");
     const run = ++verificationRun.current;
     try {
       const parsed = JSON.parse(text);
-      const passport =
-        parsed.schema === "priorseal.action-evidence-passport.v1";
-      const manifest =
-        (passport ? parsed.reviewManifest : parsed).schema ===
-        "priorseal.review-manifest.v1";
       const bundle = parsed.schema === "priorseal.verification-bundle.v1";
-      const nativeManifest = (
-        passport ? parsed.reviewManifest : parsed
-      ) as ReviewManifest;
-      const receipt = (
-        manifest
-          ? nativeManifest.bundle?.receipt
-          : bundle
-            ? parsed.receipt
-            : parsed
-      ) as Receipt;
+      const receipt = (bundle ? parsed.receipt : parsed) as Receipt;
       if (!receipt?.receiptId)
-        throw new Error(
-          "Import a complete receipt, PriorSeal verification bundle, review manifest or Action Evidence Passport.",
-        );
+        throw new Error("Import a complete PriorSeal receipt or verification bundle.");
       let keys: KeyEntry[];
       if (profile) keys = profile.keys;
       else if (publicKey.trim()) {
@@ -269,49 +234,16 @@ export function VerifyPage() {
         throw new Error(
           "Specify the expected authorization audience from an independent source.",
         );
-      let verified: LocalVerificationResult;
-      if (passport) {
-        const evaluated = await verifier.verifyActionEvidencePassport(
-          parsed,
-          options,
-        );
-        if (run !== verificationRun.current) return;
-        setReview(evaluated.review);
-        setReviewedManifest(nativeManifest);
-        setPassportServicePayment(evaluated.servicePayment);
-        verified = evaluated.review?.priorSeal ?? {
-          valid: false,
-          code: evaluated.code,
-          verificationScope: "LOCAL_COMPLETE",
-          requiredExternalChecks: [],
-        };
-        setNotice(
-          evaluated.servicePayment === "UNVERIFIED_SERVICE_PAYMENT"
-            ? "Passport imported. Its x402 attachment is shown only as unverified service-payment metadata."
-            : "Passport imported. Native evidence remains locally verifiable with your independent trust configuration.",
-        );
-      } else if (manifest) {
-        const evaluated = await verifier.verifyReviewManifestLocally(
-          nativeManifest,
-          options,
-        );
-        if (run !== verificationRun.current) return;
-        setReview(evaluated);
-        setReviewedManifest(nativeManifest);
-        setPassportTitle(`Action Evidence Passport · ${receipt.receiptId}`);
-        verified = evaluated.priorSeal;
-      } else
-        verified = bundle
-          ? await verifier.verifyVerificationBundleLocally(
-              parsed as VerificationBundle,
-              options,
-            )
-          : await verifier.verifyReceiptLocally(receipt, options);
+      const verified: LocalVerificationResult = bundle
+        ? await verifier.verifyVerificationBundleLocally(
+            parsed as VerificationBundle,
+            options,
+          )
+        : await verifier.verifyReceiptLocally(receipt, options);
       if (run !== verificationRun.current) return;
       setVerifiedWithTrust(trusted);
       setResult(verified);
       setReviewedReceipt(receipt);
-      trackConversion("verification_completed");
     } catch (caught) {
       if (run === verificationRun.current)
         setMessage((caught as Error).message);
@@ -337,40 +269,11 @@ export function VerifyPage() {
         "Bundle retrieved. Its embedded registry is discovery material; select independent trust and verify locally.",
       );
       setResult(null);
-      setReview(null);
-      setReviewedReceipt(null);
-      setReviewedManifest(null);
-      setPassportServicePayment(null);
-    } catch (caught) {
+        setReviewedReceipt(null);
+        } catch (caught) {
       setMessage((caught as Error).message);
     } finally {
       setBusy(false);
-    }
-  }
-  async function exportPassport() {
-    if (!reviewedManifest) return;
-    try {
-      const verifier = await import("priorseal-sdk/verifier");
-      const passport = await verifier.createActionEvidencePassport({
-        title:
-          passportTitle.trim() ||
-          `Action Evidence Passport · ${reviewedReceipt?.receiptId ?? "review"}`,
-        reviewManifest: reviewedManifest,
-        ...(passportPaymentRaw.trim()
-          ? {
-              servicePayment: {
-                kind: "x402-service-payment" as const,
-                rawJson: passportPaymentRaw,
-              },
-            }
-          : {}),
-      });
-      downloadJson(passport, "action-evidence-passport.json");
-      setNotice(
-        "Action Evidence Passport exported. It contains the native review manifest; it does not add a new signature or trust root.",
-      );
-    } catch (caught) {
-      setMessage((caught as Error).message);
     }
   }
   const externalPending = Boolean(
@@ -381,8 +284,7 @@ export function VerifyPage() {
   const complete = Boolean(
     result?.valid &&
     !externalPending &&
-    verifiedWithTrust &&
-    (!review || (review.valid && !review.unverified.length)),
+    verifiedWithTrust
   );
   const displayStatus = complete
     ? "VALID"
@@ -401,7 +303,7 @@ export function VerifyPage() {
         ? "External checks remain."
         : !verifiedWithTrust
           ? "Confirm the trust source."
-          : "Review remains partial.";
+          : "Confirm the issuer trust source.";
   const verdictNext = complete
     ? "Keep the local report with the evidence and review the claim boundaries below."
     : !result?.valid
@@ -422,8 +324,7 @@ export function VerifyPage() {
         ref={evidenceExportLink}
       />
       <PageHeader eyebrow="VERIFIED ACTION / REVIEW" title="Verify receipt">
-        Finish the Review layer by importing a receipt, native verification
-        bundle or combined review manifest. Verification runs locally; pasted
+        Import a PriorSeal receipt or verification bundle. Verification runs locally; pasted
         evidence and trust profiles are not sent to the API.
       </PageHeader>
       <div className="verify-sequence" aria-label="Local review stages">
@@ -815,9 +716,7 @@ export function VerifyPage() {
                     ? "Invalid"
                     : externalPending
                       ? "Chain checks"
-                      : review
-                        ? "Combined review"
-                        : "Confirm trust"}
+                      : "Confirm trust"}
               </strong>
             </div>
           </div>
@@ -878,110 +777,6 @@ export function VerifyPage() {
                 : "Verify the contract-wallet authorization against the relevant chain state."}
             </Notice>
           )}
-          {review && (
-            <>
-              <h3>Combined evidence review</h3>
-              <p>
-                {review.code} · verification origin: {review.verificationOrigin}
-              </p>
-              {passportServicePayment === "UNVERIFIED_SERVICE_PAYMENT" && (
-                <Notice tone="warning" title="Service payment remains separate">
-                  An attached x402 record is unverified service-payment metadata.
-                  It does not authorize this action or prove its execution.
-                </Notice>
-              )}
-              {reviewedManifest && (
-                <div className="passport-export">
-                  <Field
-                    label="Passport title"
-                    hint="Convenience copy only; original evidence remains inside the native review manifest."
-                  >
-                    <input
-                      value={passportTitle}
-                      onChange={(event) => setPassportTitle(event.target.value)}
-                      placeholder={`Action Evidence Passport · ${result.receiptId ?? "review"}`}
-                    />
-                  </Field>
-                  <Field
-                    label="Optional x402 service-payment JSON"
-                    hint="Preserved as unverified service metadata. It cannot authorize the action or prove its execution."
-                  >
-                    <textarea
-                      value={passportPaymentRaw}
-                      onChange={(event) => setPassportPaymentRaw(event.target.value)}
-                      rows={3}
-                    />
-                  </Field>
-                  <button
-                    className="button secondary"
-                    onClick={() => void exportPassport()}
-                  >
-                    Export Action Evidence Passport
-                  </button>
-                </div>
-              )}
-              <div className="table-scroll">
-                <table className="evidence-table">
-                  <thead>
-                    <tr>
-                      <th>Artifact</th>
-                      <th>Integrity</th>
-                      <th>Signature</th>
-                      <th>Trust</th>
-                      <th>Result</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {review.artifacts.map((artifact) => (
-                      <tr key={artifact.id}>
-                        <td>
-                          {artifact.role}
-                          <small>{artifact.profile}</small>
-                        </td>
-                        <td>
-                          {artifact.integrityValid ? "Verified" : "Invalid"}
-                        </td>
-                        <td>
-                          {artifact.signatureValid === null
-                            ? "Not verified"
-                            : artifact.signatureValid
-                              ? "Verified"
-                              : "Invalid"}
-                        </td>
-                        <td>
-                          {artifact.trusted === null
-                            ? "Not established"
-                            : artifact.trusted
-                              ? "Configured registry"
-                              : "Untrusted"}
-                        </td>
-                        <td>{artifact.code}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <dl className="data-grid">
-                {Object.entries(review.relations).map(([name, value]) => (
-                  <div key={name}>
-                    <dt>{name}</dt>
-                    <dd>
-                      {value === null
-                        ? "Not established"
-                        : value
-                          ? "Matched"
-                          : "Mismatch"}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-              {review.unverified.length > 0 && (
-                <Notice tone="warning" title="Review remains partial">
-                  {review.unverified.join("; ")}
-                </Notice>
-              )}
-            </>
-          )}
           <div className="header-actions">
             <button
               className="button secondary"
@@ -993,7 +788,6 @@ export function VerifyPage() {
                     expectedAudience: audience,
                     trustedIssuer: verifiedWithTrust ? issuer : null,
                     result,
-                    review,
                     complete,
                     verificationOrigin: "local",
                   },
@@ -1031,10 +825,6 @@ export function VerifyPage() {
           receipt={reviewedReceipt}
           verification={{ valid: result.valid, code: result.code }}
           signerTrustConfirmed={verifiedWithTrust}
-          relations={review?.relations}
-          relationshipReviewComplete={Boolean(
-            review && review.unverified.length === 0,
-          )}
         />
       )}
     </PublicToolShell>

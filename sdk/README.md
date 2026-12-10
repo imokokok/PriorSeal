@@ -1,23 +1,22 @@
-# PriorSeal SDK
+# PriorSeal Agent SDK
 
-TypeScript helpers for building explicit authorization intents and verifying
-execution evidence. Install the published package with:
+The TypeScript SDK helps an Agent integration prepare one bounded authorization, collect a principal-controlled signature, record acceptance, submit through the integrator-owned executor, observe the resulting EVM or Solana transaction, and verify the resulting receipt.
+
+## Supported action profiles
+
+- EVM transfers.
+- Exact EVM calls, bound to chain, executor, nonce, target, calldata hash, and native value.
+- Full compiled Solana transactions, including v0 messages with resolved address-table inputs.
+
+PriorSeal does not hold the principal's key, sign or broadcast the subject transaction, or interpret arbitrary contract semantics. An Agent service payment is separate from authorization over the subject transaction.
+
+The primary package exports the client, supported intent builders, Agent proposal commitments, execution observation, and receipt verification helpers. The `priorseal-sdk/verifier` entry point supports local receipt and verification-bundle checks with independently selected issuer trust. It does not include Hyperliquid action builders, ERC-4337/Safe/EIP-7702 authorizers, Agent identity/reputation evaluation, wallet-guard state machines, or Evidence Passport packaging.
+
+Historical receipts can still be verified. That read-only compatibility does not enable new authorization or observation for retired profiles.
+
+## Build
 
 ```sh
-npm install priorseal-sdk
+npm install
+npm run build
 ```
-
-## Hyperliquid spot and perpetual orders
-
-The SDK builds unsigned IOC intents for Hyperliquid. It does not hold exchange
-credentials, sign exchange actions, or submit orders.
-
-- Spot and perpetual intents bind the account, market, price, size, IOC window,
-  and client order id. HIP-3 perpetual intents also bind the selected DEX and
-  market indexes.
-- The SDK prepares the authorization and verifies observed order and fill
-  evidence. The integrator retains exchange credentials, submits the order,
-  and enforces any external policy or evidence checks.
-
-See the [Hyperliquid integration guide](https://github.com/imokokok/PriorSeal/blob/main/docs/integrations/hyperliquid.md)
-for the complete flow and trust boundaries.

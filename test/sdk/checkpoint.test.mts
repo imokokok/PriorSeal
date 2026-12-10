@@ -28,11 +28,11 @@ const typedDataMessage = (checkpoint: AuthorizationCheckpoint): Record<string, u
   return message;
 };
 
-function setup({ expire = false, optionalNonce = false }: { expire?: boolean; optionalNonce?: boolean } = {}) {
+function setup({ expire = false, stringChainId = false }: { expire?: boolean; stringChainId?: boolean } = {}) {
   const signer = privateKeyToAccount(generatePrivateKey());
   const account = signer.address.toLowerCase();
   const now = Math.floor(Date.now() / 1000);
-  const intent: WalletAuthorizationInput['intent'] = { intentId: 'checkpoint-test', chainId: optionalNonce ? '8453' : 8453, action: 'TRANSFER', asset: 'eip155:8453/native', amount: '1', sender: account, recipient: `0x${'b'.repeat(40)}`, validUntil: expire ? now - 1 : now + 600, ...(optionalNonce ? {} : { nonce: '1' }) };
+  const intent: WalletAuthorizationInput['intent'] = { intentId: 'checkpoint-test', chainId: stringChainId ? '8453' : 8453, action: 'TRANSFER', asset: 'eip155:8453/native', amount: '1', sender: account, recipient: `0x${'b'.repeat(40)}`, validUntil: expire ? now - 1 : now + 600, nonce: '1' };
   const input: WalletAuthorizationInput = { intent, principal: { type: 'user', id: 'user:1' }, delegate: { agentId: 'agent:1', executor: account }, account, issuedAt: expire ? now - 600 : now, authorizationNonce: `0x${'4'.repeat(64)}` };
   let failAccept = true, signs = 0, prepares = 0;
   const acceptedKeys: Array<string | null> = [];
@@ -86,8 +86,8 @@ test('imported checkpoints reject malformed nested state before reaching the wal
   assert.throws(() => parseAuthorizationCheckpoint(organizationCheckpoint));
 });
 
-test('checkpoint recovery accepts a valid string chain ID and omitted optional nonce', async () => {
-  const f = setup({ optionalNonce: true }); let checkpoint: AuthorizationCheckpoint | undefined;
+test('checkpoint recovery accepts a valid string chain ID with a replay-protection nonce', async () => {
+  const f = setup({ stringChainId: true }); let checkpoint: AuthorizationCheckpoint | undefined;
   await assert.rejects(f.client.authorizeWithWallet(f.input, f.provider, { onCheckpoint: value => { checkpoint = value; } }));
   assert.ok(checkpoint);
   const imported = parseAuthorizationCheckpoint(JSON.parse(JSON.stringify(checkpoint)));

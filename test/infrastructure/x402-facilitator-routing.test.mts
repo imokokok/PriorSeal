@@ -3,7 +3,18 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { X402_EVM_NETWORKS, createX402PaymentService, parseX402Config } from '../../src/infrastructure/payments/x402-exact-evm.mjs';
 
-const route = { method: 'GET' as const, path: '/v1/receipts/:receiptId/bundle', description: 'Export an evidence bundle', price: '$0.01' };
+const route = {
+  method: 'GET' as const,
+  path: '/v1/verified-action',
+  description: 'PriorSeal Standard Action service-credit purchase',
+  operationParam: 'operation',
+  discoveryOperation: 'standard-action',
+  pricesByOperation: { 'standard-action': '$0.01' },
+  bazaar: {
+    input: { queryParams: { operation: 'standard-action' }, querySchema: { properties: { operation: { type: 'string' as const, pattern: '^standard-action$' } }, required: ['operation'] } },
+    output: { format: 'priorseal.verified-action.v1', example: { schema: 'priorseal.verified-action.v1' } },
+  },
+};
 const payTo = `0x${'b'.repeat(40)}`;
 
 const base = {
@@ -37,61 +48,6 @@ test('BNB Smart Chain is advertised by default and on explicit selection', () =>
   assert.deepEqual(defaulted?.networks, ['eip155:1', 'eip155:8453', 'eip155:56', 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp']);
   const explicit = parseX402Config({ ...base, PRIORSEAL_X402_NETWORKS: 'eip155:1,eip155:8453,eip155:56' });
   assert.deepEqual(explicit?.networks, ['eip155:1', 'eip155:8453', 'eip155:56']);
-});
-
-test('HyperCore native USDC remains disabled until its dedicated merchant rail is fully configured', () => {
-  assert.equal(parseX402Config(base)?.hypercore, undefined);
-  const config = parseX402Config({
-    ...base,
-    PRIORSEAL_HYPERCORE_X402_ENABLED: 'true',
-    PRIORSEAL_HYPERCORE_X402_FACILITATOR_URL: 'https://hypercore-facilitator.example',
-    PRIORSEAL_HYPERCORE_X402_MERCHANT_ID: 'priorseal',
-    PRIORSEAL_HYPERCORE_X402_MERCHANT_SECRET: 'a-merchant-secret-that-is-long-enough',
-    PRIORSEAL_HYPERCORE_X402_PAY_TO: '0xdef0000000000000000000000000000000000002',
-  });
-  assert.deepEqual(config?.hypercore && {
-    network: config.hypercore.network,
-    merchantId: config.hypercore.merchantId,
-    payTo: config.hypercore.payTo,
-  }, {
-    network: 'hyperliquid:mainnet',
-    merchantId: 'priorseal',
-    payTo: '0xDEF0000000000000000000000000000000000002',
-  });
-  assert.throws(() => parseX402Config({ ...base, PRIORSEAL_HYPERCORE_X402_ENABLED: 'yes' }), /must be true/);
-  assert.throws(() => parseX402Config({ ...base, PRIORSEAL_HYPERCORE_X402_ENABLED: 'true' }), /FACILITATOR_URL/);
-});
-
-test('a HyperCore-only rollout suppresses all ordinary facilitator rails', async (t) => {
-  const config = parseX402Config({
-    ...base,
-    PRIORSEAL_X402_STANDARD_RAILS_ENABLED: 'false',
-    PRIORSEAL_HYPERCORE_X402_ENABLED: 'true',
-    PRIORSEAL_HYPERCORE_X402_FACILITATOR_URL: 'https://hypercore-facilitator.example',
-    PRIORSEAL_HYPERCORE_X402_MERCHANT_ID: 'priorseal',
-    PRIORSEAL_HYPERCORE_X402_MERCHANT_SECRET: 'a-merchant-secret-that-is-long-enough',
-    PRIORSEAL_HYPERCORE_X402_PAY_TO: '0xdef0000000000000000000000000000000000002',
-  });
-  assert.deepEqual(config?.networks, []);
-  assert.throws(() => parseX402Config({ ...base, PRIORSEAL_X402_STANDARD_RAILS_ENABLED: 'no' }), /STANDARD_RAILS_ENABLED/);
-
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
-    const url = input instanceof URL ? input : new URL(typeof input === 'string' ? input : input.url);
-    throw new TypeError(`no facilitator may be contacted for a bare Core-only quote: ${url.toString()}`);
-  }) as typeof fetch;
-  t.after(() => { globalThis.fetch = originalFetch; });
-
-  // A bare discovery quote never fabricates a Core quote into accepts[]:
-  // `hyperliquid:mainnet` is an application protocol identifier, not CAIP-2,
-  // and one malformed entry fails CDP/Bazaar validation for the whole
-  // manifest (2026-11-15). With no standard rails configured the bare 402
-  // fails closed; Core payments still work when the client presents a
-  // requirement obtained from the dedicated C3 worker resource.
-  await assert.rejects(
-    () => createX402PaymentService(config!).prepare(config!.routes[0]!, 'https://api.example.test/v1/receipts/example/bundle', undefined),
-    /does not support exact payments on any locally configured network/
-  );
 });
 
 test('per-network facilitator overrides parse and validate strictly', () => {
@@ -132,7 +88,7 @@ test('CDP authentication coexists with per-network overrides; the JWT stays on t
   t.after(() => { globalThis.fetch = originalFetch; });
 
   const service = createX402PaymentService(config);
-  await service.prepare(config.routes[0], 'https://api.example.test/v1/receipts/probe/bundle', undefined);
+  await service.prepare(config.routes[0], 'https://api.example.test/v1/verified-action', undefined);
   assert.ok(headersByUrl.has('https://aeon.facilitator.test/supported'), 'override facilitator must be queried');
   assert.ok(headersByUrl.has('https://api.cdp.coinbase.com/platform/v2/x402/supported'), 'CDP facilitator must be queried');
 });
@@ -166,7 +122,7 @@ test('BNB requirements use 18-decimal amounts and route to the override facilita
   t.after(() => { globalThis.fetch = originalFetch; });
 
   const service = createX402PaymentService(config);
-  const resourceUrl = 'https://api.example.test/v1/receipts/probe/bundle';
+  const resourceUrl = 'https://api.example.test/v1/verified-action';
   const required = await service.prepare(config.routes[0], resourceUrl, undefined);
   assert.equal(required.kind, 'required');
   if (required.kind !== 'required') return;
@@ -211,7 +167,7 @@ test('every 402 quote carries the trust extension and the manifest stays bazaar-
   t.after(() => { globalThis.fetch = originalFetch; });
 
   const service = createX402PaymentService(config);
-  const required = await service.prepare(config.routes[0], 'https://api.example.test/v1/receipts/probe/bundle', undefined);
+  const required = await service.prepare(config.routes[0], 'https://api.example.test/v1/verified-action', undefined);
   assert.equal(required.kind, 'required');
   if (required.kind !== 'required') return;
   const extensions = (required.response as { extensions: Record<string, { info?: Record<string, unknown> }> }).extensions;

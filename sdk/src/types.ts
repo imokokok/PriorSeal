@@ -92,6 +92,7 @@ export type HyperliquidInfoObservationEvidence = {
   observedAtMillis: number
 }
 
+/** @deprecated Historical receipt shape only. Use IssuableIntent when preparing a new authorization. */
 export type Intent = {
   schema?: 'priorseal.intent.v1' | 'priorseal.intent.v2'
   executionProfile?: 'priorseal.execution-profile.exact-call.v1' | 'priorseal.execution-profile.erc4337-user-operation.v1' | 'priorseal.execution-profile.solana-transaction.v2' | 'priorseal.execution-profile.hyperliquid-spot-ioc.v1' | 'priorseal.execution-profile.hyperliquid-perp-ioc.v1' | 'priorseal.execution-profile.hyperliquid-outcome-ioc.v1'
@@ -124,9 +125,63 @@ export type Intent = {
   constraints?: { minConfirmations?: number; maxGasUsed?: string; maxToleratedReorgDepth?: number; finalityRequirement?: 'CONFIRMATIONS' | 'RPC_FINALIZED' }
 }
 
+/** New authorization requests support only the bounded action profiles PriorSeal currently ships. Historical Intent remains broad for receipt verification. */
+export type IssuableIntent =
+  | (Omit<Intent, 'action' | 'executionProfile' | 'chainRef' | 'callTarget' | 'calldataHash' | 'transactionValue' | 'entryPoint' | 'entryPointCodeHash' | 'entryPointVersion' | 'userOperationHash' | 'accountCallProfile' | 'accountCallTarget' | 'accountCallValue' | 'accountCallDataHash' | 'eip7702' | 'solanaTransaction' | 'hyperliquidOrder'> & {
+      action: 'TRANSFER'
+      executionProfile?: never
+      chainRef?: never
+      callTarget?: never
+      calldataHash?: never
+      transactionValue?: never
+      entryPoint?: never
+      entryPointCodeHash?: never
+      entryPointVersion?: never
+      userOperationHash?: never
+      accountCallProfile?: never
+      accountCallTarget?: never
+      accountCallValue?: never
+      accountCallDataHash?: never
+      eip7702?: never
+      solanaTransaction?: never
+      hyperliquidOrder?: never
+    })
+  | (Omit<Intent, 'action' | 'executionProfile' | 'callTarget' | 'calldataHash' | 'entryPoint' | 'entryPointCodeHash' | 'entryPointVersion' | 'userOperationHash' | 'accountCallProfile' | 'accountCallTarget' | 'accountCallValue' | 'accountCallDataHash' | 'eip7702' | 'solanaTransaction' | 'hyperliquidOrder'> & {
+      action: 'CONTRACT_CALL'
+      executionProfile: 'priorseal.execution-profile.exact-call.v1'
+      callTarget: string
+      calldataHash: string
+      entryPoint?: never
+      entryPointCodeHash?: never
+      entryPointVersion?: never
+      userOperationHash?: never
+      accountCallProfile?: never
+      accountCallTarget?: never
+      accountCallValue?: never
+      accountCallDataHash?: never
+      eip7702?: never
+      solanaTransaction?: never
+      hyperliquidOrder?: never
+    })
+  | (Omit<Intent, 'action' | 'executionProfile' | 'entryPoint' | 'entryPointCodeHash' | 'entryPointVersion' | 'userOperationHash' | 'accountCallProfile' | 'accountCallTarget' | 'accountCallValue' | 'accountCallDataHash' | 'eip7702' | 'solanaTransaction' | 'hyperliquidOrder'> & {
+      action: 'SOLANA_TRANSACTION'
+      executionProfile: 'priorseal.execution-profile.solana-transaction.v2'
+      solanaTransaction: SolanaTransactionMessage
+      entryPoint?: never
+      entryPointCodeHash?: never
+      entryPointVersion?: never
+      userOperationHash?: never
+      accountCallProfile?: never
+      accountCallTarget?: never
+      accountCallValue?: never
+      accountCallDataHash?: never
+      eip7702?: never
+      hyperliquidOrder?: never
+    })
+
 export type ExecutionStatus = 'PENDING' | 'CONFIRMED' | 'REVERTED' | 'REORGED' | 'NOT_FOUND' | 'RPC_ERROR' | 'RPC_TIMEOUT' | 'UNSUPPORTED_CHAIN'
 
-export type Execution = {
+type HistoricalExecution = {
   schema?: string
   chainId: number | string
   chainRef?: string
@@ -195,6 +250,14 @@ export type Execution = {
   hyperliquidInfoObservation?: HyperliquidInfoObservationEvidence
 }
 
+/** Runtime observation fields exposed for current EVM and Solana action profiles. */
+export type Execution = Omit<HistoricalExecution,
+  | 'userOperationHash' | 'entryPoint' | 'entryPointCodeHash' | 'entryPointVersion'
+  | 'userOperationSuccess' | 'actualGasCost' | 'accountCallProfile'
+  | 'accountCallTarget' | 'accountCallValue' | 'accountCallDataHash'
+  | 'eip7702Delegation' | 'hyperliquidOrder' | 'hyperliquidInfoObservation'
+>
+
 export type Binding = { bound: boolean; reasonCodes: string[]; [key: string]: unknown }
 export type ComplianceStatus = 'COMPLIANT' | 'NON_COMPLIANT' | 'NOT_ASSESSABLE'
 export type ComplianceAssessment = { schema: 'priorseal.compliance-assessment.v1'; status: ComplianceStatus; reasonCodes: string[] }
@@ -205,7 +268,7 @@ export type Authorization = {
   schema: 'priorseal.authorization.v1' | 'priorseal.authorization.v2'
   domain: string
   authorizationId: string
-  intent: Intent
+  intent: IssuableIntent
   intentHash: string
   principal: { type: AuthorizationPrincipalType; id: string; account: string }
   authorizer: { type: 'eip712' | 'eip1271' | 'solana-ed25519'; address: string }
@@ -218,6 +281,13 @@ export type Authorization = {
   audience: string
   policyHash: string
   signature?: string
+}
+
+/** Verification-only principal claim preserved for already-issued legacy receipts. Builders accept only user principals. */
+export type ReceiptAuthorization = Omit<Authorization, 'principal' | 'intent'> & {
+  /** Broad historical shape exists only to validate receipts issued before product narrowing. */
+  intent: Intent
+  principal: { type: 'user' | 'organization'; id: string; account: string }
 }
 
 export type AuthorizationReceipt = {
@@ -270,7 +340,7 @@ export type Receipt = {
   receiptId: string
   intentHash: string
   executionHash: string
-  execution: Execution
+  execution: HistoricalExecution
   issuer: string
   issuedAt: number
   validUntil: number
@@ -284,7 +354,7 @@ export type Receipt = {
   verifierVersion: string
   signature: string
   authorizationHash?: string
-  authorizationEvidence?: { authorization: Authorization; acceptance: AuthorizationReceipt; policy: PolicyEvidence; timestamp?: TimestampEvidence; witnesses?: WitnessEvidence; transparency?: TransparencyEvidence }
+  authorizationEvidence?: { authorization: ReceiptAuthorization; acceptance: AuthorizationReceipt; policy: PolicyEvidence; timestamp?: TimestampEvidence; witnesses?: WitnessEvidence; transparency?: TransparencyEvidence }
 }
 
 export type VerificationResult = { valid: boolean; code: string; outcome?: string; executionStatus?: ExecutionStatus; complianceStatus?: ComplianceStatus; receiptId?: string; authorizationId?: string }
@@ -299,36 +369,6 @@ export type VerificationBundle = {
   bundleHash: string
 }
 
-/**
- * Chain-neutral delivery envelope for an existing PriorSeal verification bundle.
- * The envelope itself does not assert that the embedded signature is valid;
- * independently pin issuer-key trust and verify `bundle` locally.
- */
-export type EvidenceProfile = {
-  schema: 'priorseal.evidence-profile.v1'
-  id: 'priorseal.evidence-profile.evm.v1' | 'priorseal.evidence-profile.solana-transaction.v1' | 'priorseal.evidence-profile.hyperliquid-spot-ioc.v1' | 'priorseal.evidence-profile.unsupported.v1'
-  family: 'evm' | 'svm' | 'hypercore' | 'unsupported'
-  network: string | null
-  chainId: number | null
-  capabilities: string[]
-  limitations: string[]
-}
-
-export type EvidenceEnvelope = {
-  schema: 'priorseal.evidence.v1'
-  evidenceId: string
-  evidenceHash: string
-  kind: 'AUTHORIZATION_BOUND_EXECUTION' | 'EXECUTION'
-  subject: { receiptId: string | null; authorizationId: string | null; executionHash: string | null; txHash: string | null }
-  profile: EvidenceProfile
-  claims: {
-    authorizationBinding: { status: 'ASSERTED_BY_RECEIPT' | 'NOT_INCLUDED_IN_RECEIPT'; authorizationHash: string | null }
-    execution: { status: string | null; finalityState: string | null; confirmations: number | null; observationSource: string | null }
-    receiptSignature: { status: 'PRESENT_NOT_VERIFIED' | 'MISSING'; issuer: string | null; keyId: string | null }
-  }
-  verification: { method: 'verification_bundle'; bundleHash: string; trust: 'PIN_ISSUER_KEY_OUT_OF_BAND'; required: 'VERIFY_LOCALLY_WITH_INDEPENDENT_ISSUER_KEY_TRUST' }
-  bundle: VerificationBundle
-}
 
 export type PrepareAuthorizationInput = Omit<Authorization, 'schema' | 'domain' | 'authorizationId' | 'intentHash' | 'signature' | 'policyHash'> & { policyHash?: string }
 export type ObserveExecutionInput = { intentId?: string; authorizationId?: string; chainId: number; txHash: string; confirmations?: number }
@@ -344,7 +384,7 @@ export type SolanaMessageWallet = {
 }
 
 export type WalletAuthorizationInput = {
-  intent: Intent
+  intent: IssuableIntent
   principal: { type: 'user'; id: string }
   delegate: { agentId: string; executor: string }
   account?: string
@@ -437,7 +477,6 @@ export type DeploymentCapabilities = {
   audience: string
   executionProfiles: string[]
   chains: number[]
-  /** Non-EVM network references for profiles that cannot use an EIP-155 id. */
   networks?: string[]
   authorizers: string[]
   proofMode: string
@@ -446,24 +485,25 @@ export type DeploymentCapabilities = {
   maxToleratedReorgDepth: number | null
   finalityRequirement: 'CONFIRMATIONS' | 'RPC_FINALIZED'
   dependencies: { issuer: string; timestamp: string; rpc: string; storage: string }
-  erc4337EntryPoints: { chainId: number; version: '0.6' | '0.7' | '0.8' | '0.9'; address: string; codeHash: string }[]
-  safe4337Trust: { chainId: number; version: '0.6' | '0.7' | '0.8' | '0.9'; entryPointAddress: string; moduleAddress: string; moduleCodeHash: string; safeProxyCodeHash: string; safeSingletonCodeHash: string }[]
-  eip7702Delegates: { chainId: number; address: string; codeHash: string }[]
   workflowReady: boolean
   chainReadiness: { chainId: number; rpc: 'configured' | 'unknown' | 'unavailable' }[]
-  readinessScope: string
+  workflowReadinessScope: string
   checkedAt: number
-  evidenceApi?: {
-    schema: 'priorseal.evidence.v1'
-    receiptPath: '/v1/verified-action?operation=evidence&receiptId={receiptId}'
-    profiles: EvidenceProfile[]
-    verification: string
-    boundaries: string[]
-    commerce: { x402: { enabled: true; product: 'verified_action'; resource: '/v1/verified-action'; operationParam: 'operation'; operations: { operation: 'evidence' | 'evidence-bundle'; price: string }[] } | { enabled: false } }
-  }
-  payments?: {
+  stageCoverage: {
+    chainId: number
+    network: string
+    family: 'evm' | 'svm'
+    stages: {
+      seal: { status: 'configured' | 'unavailable'; authorizers: string[]; proofMode: string }
+      witness: { status: 'configured' | 'unavailable' | 'unknown'; profile: 'evm_transaction_observation' | 'solana_transaction_observation' }
+      match: { status: 'configured' | 'unavailable' | 'unknown'; profile: 'authorization_execution_field_match.v1' }
+      review: { status: 'configured' | 'unavailable'; profile: 'priorseal.evidence-profile.evm.v1' | 'priorseal.evidence-profile.solana-transaction.v1' }
+    }
+  }[]
+  review: { path: '/v1/receipts/{receiptId}/evidence'; format: 'priorseal.verification-bundle.v1'; verification: string }
+  payments: {
+    publicPaidCommerce: { enabled: boolean; mode: 'PUBLIC_PAID' | 'PILOT_OPERATOR_MANAGED' }
     x402: { configured: boolean; networks: { family: string; network: string; chainId: number; name: string; asset: string; assetName: string }[]; routes: { method: string; path: string; description: string; price: string; operationParam?: string; discoveryOperation?: string; pricesByOperation?: Record<string, string> }[] }
-    agentCredits: { configured: boolean; creditUnitUsd: string | null; credentialHeader: 'x-priorseal-agent-key' | null; accountStatusPath: '/v1/agent-accounts/self' | null; usagePath: '/v1/agent-accounts/self/usage' | null; routes: { routeId: string; method: 'GET' | 'POST'; path: string; credits: string; priceUsd: string }[] }
-    selfserveClaim: { configured: true; method: 'POST'; path: string; chainId: number; asset: string; payTo: string; minPayUsd: string; creditUnitUsd: string } | { configured: false }
+    agentCredits: { configured: boolean; creditUnitUsd: string | null; credentialHeader: 'x-priorseal-agent-key' | null; accountStatusPath: '/v1/agent-accounts/self' | null; usagePath: '/v1/agent-accounts/self/usage' | null; products: unknown[]; creditPacks: unknown; routes: { routeId: string; method: 'GET' | 'POST'; path: string; credits: string; priceUsd: string }[] }
   }
 }

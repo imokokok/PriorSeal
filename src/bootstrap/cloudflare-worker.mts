@@ -8,7 +8,7 @@ import { errorMessage } from '../shared/error-code.mjs';
 import { createSchemaCapabilityGuard } from './cloudflare-schema.mjs';
 import { corsHeaders } from '../interfaces/http/cors-headers.mjs';
 import { versionPayload } from '../interfaces/http/http-metadata.mjs';
-import { AGENT8004_REGISTRATION, agentIntegrationManifest, openApiSpec } from '../interfaces/http/create-http-server.mjs';
+import { agentIntegrationManifest, openApiSpec } from '../interfaces/http/create-http-server.mjs';
 import { pruneExpiredIdempotencyRecords } from '../infrastructure/persistence/d1-store.mjs';
 import type { ObservationJob } from '../application/observations/observation-worker.mjs';
 import { handleMcpInitializedNotificationFastPath, isMcpInitializedNotificationCandidate } from './cloudflare-mcp-notification-fast-path.mjs';
@@ -35,11 +35,9 @@ function withSecurityHeaders(response: Response) {
 function isWorkerRoute(pathname: string) {
   // Static ownership-verification files are served from web/dist via ASSETS;
   // everything else under /.well-known/ belongs to the API router.
-  if (pathname === '/.well-known/sati-agent.json') return false;
   if (pathname === '/.well-known/mcp-registry-auth') return false;
   if (pathname === '/.well-known/glama.json') return false;
-  return pathname === '/i'
-    || pathname === '/mcp'
+  return pathname === '/mcp'
     || pathname.startsWith('/v1/')
     || pathname.startsWith('/health/')
     || pathname.startsWith('/.well-known/')
@@ -105,10 +103,6 @@ export default {
     if (redirect) return redirect;
     const pathname = new URL(request.url).pathname;
     if (!isWorkerRoute(pathname)) return withSecurityHeaders(await environment.ASSETS.fetch(request));
-    if (pathname === '/i' && ['GET', 'HEAD'].includes(request.method)) {
-      console.log(JSON.stringify({ level: 'info', event: 'experience.measurement', name: 'flagship_workflow' }));
-      return withSecurityHeaders(new Response(null, { status: 302, headers: { 'cache-control': 'no-store', location: 'https://priorseal.xyz/' } }));
-    }
     if (request.method === 'OPTIONS' && pathname !== '/mcp') {
       try {
         return withSecurityHeaders(new Response(null, { status: 204, headers: corsHeaders(request.headers.get('origin') ?? undefined, workerCorsOrigins(environment)) }));
@@ -152,21 +146,6 @@ export default {
     if (request.method === 'GET' && (pathname === '/openapi/v1.json' || pathname === '/openapi.json')) {
       try {
         return withSecurityHeaders(new Response(JSON.stringify(openApiSpec()), {
-          status: 200,
-          headers: {
-            ...workerCorsHeadersForRequest(request, environment),
-            'content-type': 'application/json; charset=utf-8',
-            'cache-control': 'public, max-age=300',
-            'x-request-id': requestId(request),
-          },
-        }));
-      } catch (error) {
-        return unavailable(error);
-      }
-    }
-    if (request.method === 'GET' && pathname === '/.well-known/agent8004.json') {
-      try {
-        return withSecurityHeaders(new Response(JSON.stringify(AGENT8004_REGISTRATION), {
           status: 200,
           headers: {
             ...workerCorsHeadersForRequest(request, environment),

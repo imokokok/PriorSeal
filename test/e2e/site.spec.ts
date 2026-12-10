@@ -38,24 +38,11 @@ test('the Agent path leads to focused integration and review surfaces', async ({
   await expect(page.locator('#issuer-trust summary')).toHaveText('Published issuer keys')
 })
 
-test('the homepage points to the Agent flow and keeps solutions secondary', async ({ page }) => {
+test('the homepage opens directly on the Agent integration flow', async ({ page }) => {
   await openPublicPage(page, '/')
-  const flagship = page.locator('#flagship')
-  await expect(flagship).toContainText('Agent action')
-  await expect(flagship).not.toContainText('Insight')
-  await expect(page.getByRole('link', { name: /Build an Agent integration/ })).toHaveAttribute('href', '/developers')
-  await expect(page.getByRole('link', { name: 'Review capabilities' })).toHaveCount(0)
-
-  await page.goto('/solutions')
-  await expect(page.getByRole('heading', { level: 1, name: /Bound one action, review its evidence\./ })).toBeVisible()
-  const paths = page.locator('.solution-register__list > article')
-  await expect(paths).toHaveCount(2)
-  await expect(paths.first()).toContainText('PRIORSEAL / VERIFIED ACTION')
-  await expect(paths.first()).toContainText('User authorization')
-  await expect(paths.nth(1)).toContainText('Agent action with decision context')
-  await expect(paths.nth(1)).toContainText('Agent reads external evidence')
-  await expect(paths.nth(0)).not.toContainText('Insight')
-  await expect(paths.nth(1)).not.toContainText('Insight')
+  await expect(page).toHaveURL(/\/developers$/)
+  await expect(page.getByRole('heading', { level: 1, name: 'One Agent action, from proposal to proof.' })).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'PriorSeal navigation' }).getByRole('link', { name: 'Integrate' })).toBeVisible()
 })
 
 test('retired pages redirect to their new home', async ({ page }) => {
@@ -75,7 +62,6 @@ test('the shared navigation stays available on the mobile MCP guide', async ({ p
   const navigation = page.getByRole('navigation', { name: 'PriorSeal navigation' })
   await expect(navigation.getByRole('link', { name: 'Integrate' })).toBeVisible()
   await expect(navigation.getByRole('link', { name: 'Verify' })).toBeVisible()
-  await expect(navigation.getByRole('link', { name: 'Solutions' })).toBeVisible()
 })
 
 test('support and terms expose the public service boundary', async ({ page }) => {
@@ -92,7 +78,7 @@ test('support and terms expose the public service boundary', async ({ page }) =>
 
 test('unknown public paths link back to Agent guidance and receipt verification', async ({ page }) => {
   await openPublicPage(page, '/missing-public-page')
-  await expect(page.getByRole('heading', { level: 1, name: 'This page is not in the collection.' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: 'This page is not available.' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Verify a receipt' })).toHaveAttribute('href', '/verify')
   await page.getByRole('link', { name: 'Agent developer guide' }).click()
   await expect(page).toHaveURL(/\/developers$/)

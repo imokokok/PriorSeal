@@ -29,7 +29,12 @@ function parseAgentMeterConfig(value) {
     routeIds.add(item.routeId);
     return { routeId: item.routeId, method: item.method, path: item.path, credits: item.credits, priceUsd: creditPriceUsd(creditUnitUsd, item.credits) };
   });
-  return { schema: "priorseal.agent-meter.v1", creditUnitUsd, operatorCredentialHash: root.operatorCredentialHash, accounts, routes };
+  const allowedRoutes = /* @__PURE__ */ new Set([
+    "authorization-acceptance:POST:/v1/authorizations",
+    "execution-observation:POST:/v1/executions/observe"
+  ]);
+  const verifiedActionRoutes = routes.filter((route) => allowedRoutes.has(`${route.routeId}:${route.method}:${route.path}`));
+  return { schema: "priorseal.agent-meter.v1", creditUnitUsd, operatorCredentialHash: root.operatorCredentialHash, accounts, routes: verifiedActionRoutes };
 }
 function agentCredentialHash(secret) {
   if (typeof secret !== "string" || secret.length < 24 || secret.length > 4096) throw new TypeError("Agent credential must contain 24 to 4096 characters");

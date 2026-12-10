@@ -4,6 +4,7 @@ export {
   createPriorSealClient,
   generateAuthorizationNonce,
 } from "./client.js";
+export type { PriorSealClientOptions } from "./client.js";
 export { createX402AgentFetch } from "./x402-agent-fetch.js";
 export type {
   X402ExactRequirement,
@@ -11,28 +12,8 @@ export type {
   X402PaymentPolicy,
   X402PaymentSigner,
 } from "./x402-agent-fetch.js";
-export { selfServeTopup, selfServeClaimMessage } from "./selfserve-topup.js";
-export type {
-  SelfServeTopupPayer,
-  SelfServeTopupResult,
-  SelfserveClaimCapabilities,
-} from "./selfserve-topup.js";
 export { parseAuthorizationCheckpoint } from "./checkpoint.js";
 export { validatePriorSealResponse } from "./response-validation.js";
-export {
-  WALLET_GUARDED_ACTION_SCHEMA,
-  createWalletGuardedAction,
-  summarizeWalletGuardedAction,
-  transitionWalletGuardedAction,
-} from "./wallet-guard.js";
-export type {
-  WalletGuardedAction,
-  WalletGuardedActionEvent,
-  WalletGuardedActionState,
-  WalletGuardedActionSummary,
-  WalletGuardedActionTransition,
-  WalletGuardRiskVerdict,
-} from "./wallet-guard.js";
 export {
   buildExactCallIntent,
   parseExactCallTransaction,
@@ -58,148 +39,76 @@ export {
 } from "./solana-transaction.js";
 export type { SolanaTransactionIntentInput } from "./solana-transaction.js";
 export {
-  buildHyperliquidBuilderFeeApproval,
-  buildHyperliquidIocSubmission,
-  buildHyperliquidPerpIocIntent,
-  buildHyperliquidSpotIocBuilderFeeSubmission,
-  buildHyperliquidSpotIocIntent,
-  buildHyperliquidSpotIocSubmission,
-  HYPERLIQUID_MAINNET_CHAIN_REF,
-  HYPERLIQUID_MAX_SPOT_BUILDER_FEE_TENTHS_BPS,
-  HYPERLIQUID_MAX_SPOT_IOC_LIFETIME_MS,
-  HYPERLIQUID_SPOT_IOC_ACTION,
-  HYPERLIQUID_SPOT_IOC_PROFILE,
-  hyperliquidSpotBuilderFeeTerms,
-} from "./hyperliquid-spot.js";
-export type {
-  HyperliquidBuilderFeeApproval,
-  HyperliquidSpotBuilderFeePolicy,
-  HyperliquidSpotIocBuilderFeeSubmission,
-  HyperliquidSpotIocIntentInput,
-  HyperliquidSpotIocSubmission,
-  HyperliquidPerpIocIntentInput,
-} from "./hyperliquid-spot.js";
-export {
-  EXECUTION_COMMERCE_NAMESPACE,
-  EXECUTION_COMMERCE_SCHEMA,
-  executionCommerceCommitment,
-  normalizeExecutionCommerceTerms,
-} from "./execution-commerce.js";
-export type { ExecutionCommerceTerms } from "./execution-commerce.js";
-export {
-  ERC4337_USER_OPERATION_NAMESPACE,
-  ERC4337_EXECUTION_EVENT_NAMESPACE,
-  ERC4337_EXECUTION_PROFILE,
-  ERC4337_EIP7702_FACTORY_MARKER,
-  computeERC4337EntryPointCodeHash,
-  computeEIP7702AuthorizationTupleHash,
-  decodeSafe4337CallData,
-  parseERC4337UserOperationInput,
-  bindERC4337UserOperation,
-  buildERC4337UserOperationIntent,
-  verifyERC4337ExecutionEvidence,
-} from "./erc4337.js";
-export type {
-  ERC4337Version,
-  ERC4337UserOperationInput,
-  ERC4337AuthorizationIntentInput,
-  ERC4337OperationBinding,
-  ERC4337ExecutionEvidence,
-  ERC4337EIP7702DelegationEvidence,
-} from "./erc4337.js";
-export {
   matchContextCommitment,
   matchUniqueContextCommitment,
 } from "./context-commitment.js";
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-export {
-  ERC8004_IDENTITY_COMMITMENT_NAMESPACE,
-  ERC8004_IDENTITY_REGISTRY_ABI,
-  ERC8004_IDENTITY_SNAPSHOT_SCHEMA,
-  ERC8004_REPUTATION_REGISTRY_ABI,
-  ERC8004_TRUST_DECISION_NAMESPACE,
-  ERC8004_VALIDATION_REGISTRY_ABI,
-  erc8004AgentId,
-  erc8004AgentRegistry,
-  erc8004IdentitySnapshotCommitment,
-  createERC8004TrustDecisionBundle,
-  evaluateERC8004Reputation,
-  evaluateERC8004Validations,
-  formatERC8004AgentRef,
-  hashERC8004ContentBytes,
-  hashERC8004Payload,
-  parseERC8004AgentRef,
-  readERC8004Reputation,
-  readERC8004Validations,
-  resolveERC8004Identity,
-  submitERC8004Feedback,
-  submitERC8004ValidationRequest,
-  submitERC8004ValidationResponse,
-  validateERC8004RegistrationFile,
-  verifyERC8004AgentIdentity,
-  verifyERC8004AuthorizationBinding,
-  verifyERC8004AuthorizationTrustDecision,
-  verifyERC8004IdentitySnapshot,
-  verifyERC8004ReputationSnapshot,
-  verifyERC8004ValidationSnapshot,
-  verifyERC8004TrustDecisionBundle,
-  verifyAndEvaluateERC8004Reputation,
-  verifyAndEvaluateERC8004Validations,
-} from "./erc8004.js";
 export type {
-  ERC8004AgentReference,
-  ERC8004FeedbackInput,
-  ERC8004IdentityBindingResult,
-  ERC8004IdentitySnapshot,
-  ERC8004RegistrationFile,
-  ERC8004RegistryTrust,
-  ERC8004ReputationFeedback,
-  ERC8004ReputationPolicy,
-  ERC8004ReputationSnapshot,
-  ERC8004ResolveOptions,
-  ERC8004TrustEvaluation,
-  ERC8004TrustDecisionBundle,
-  ERC8004TrustDecisionOptions,
-  ERC8004ValidationEvidence,
-  ERC8004ValidationPolicy,
-  ERC8004ValidationRequestInput,
-  ERC8004ValidationResponseInput,
-  ERC8004ValidationSnapshot,
-} from "./erc8004.js";
-export {
-  matchWeb3AgentKitCallEnvelope,
-  web3AgentKitContextCommitments,
-  WEB3_AGENT_KIT_CALL_ENVELOPE_NAMESPACE,
-  WEB3_AGENT_KIT_POLICY_DECISION_NAMESPACE,
-} from "./web3-agent-kit.js";
-export type { PriorSealClientOptions } from "./client.js";
-export type * from "./types.js";
+  AgentServiceAccount,
+  AgentUsage,
+  Authorization,
+  AuthorizationCheckpoint,
+  AuthorizationFlowOptions,
+  AuthorizationFlowResult,
+  AuthorizationPrincipalType,
+  AuthorizationReceipt,
+  AuthorizationRecord,
+  AcceptedAuthorization,
+  AgentActionInput,
+  AgentActionResult,
+  Binding,
+  ChainId,
+  ComplianceAssessment,
+  ComplianceStatus,
+  ContextCommitment,
+  ContextCommitmentMatch,
+  DeploymentCapabilities,
+  Eip1193Provider,
+  Eip712AuthorizationSigner,
+  Execution,
+  ExecutionStatus,
+  ExactCallIntentInput,
+  ExactCallTransaction,
+  ExactCallWalletAuthorizationInput,
+  Intent,
+  IssuableIntent,
+  KeyEntry,
+  KeyRegistry,
+  ObservationJob,
+  ObservationJobStatus,
+  ObservationResult,
+  ObserveExecutionInput,
+  PolicyEvidence,
+  PrepareAuthorizationInput,
+  Receipt,
+  ReceiptAuthorization,
+  RequestOptions,
+  SolanaMessageWallet,
+  SolanaTransactionMessage,
+  TimestampEvidence,
+  TimestampPolicy,
+  TransparencyEntry,
+  TransparencyEvidence,
+  VerificationBundle,
+  VerificationResult,
+  WalletAuthorizationInput,
+  WaitForObservationOptions,
+  WitnessAttestation,
+  WitnessEvidence,
+  WitnessPolicy,
+  WitnessRequest,
+} from "./types.js";
 export {
   verifyReceiptLocally,
+  verifyVerificationBundleLocally,
+  verifyTimestampProofLocally,
+  verifyReceiptSignature,
   buildReviewManifest,
   verifyReviewManifestLocally,
   parseTrustProfile,
+  authorizationSigningData,
 } from "./verifier.js";
 export type {
+  ExternalVerificationRequirement,
   LocalVerifierOptions,
   LocalVerificationResult,
   ReviewManifest,
@@ -207,17 +116,6 @@ export type {
   ReviewAttachmentInput,
   ReviewArtifactResult,
   ReviewResult,
+  TimestampProofResult,
   TrustProfile,
-} from "./verifier.js";
-export {
-  createActionEvidencePassport,
-  parseActionEvidencePassport,
-  summarizeActionEvidencePassport,
-  verifyActionEvidencePassport,
-} from "./verifier.js";
-export type {
-  ActionEvidencePassport,
-  ActionEvidencePassportSummary,
-  ActionEvidencePassportVerification,
-  ServicePaymentAttachment,
 } from "./verifier.js";

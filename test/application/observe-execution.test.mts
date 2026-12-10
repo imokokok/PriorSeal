@@ -205,7 +205,7 @@ test('a receipt that fails self-verification cannot consume an authorization dur
 
 test('signed confirmation constraints cannot be relaxed by the observer request', async () => {
   const store = createMemoryStore(); let confirmations: number | undefined;
-  const intent = buildIntent({ intentId: 'finality-floor', chainId: 8453, action: 'TRANSFER', asset: 'eip155:8453/native', amount: '1', sender, recipient, validUntil: 2_000, constraints: { minConfirmations: 12 } });
+  const intent = buildIntent({ intentId: 'finality-floor', chainId: 8453, action: 'TRANSFER', asset: 'eip155:8453/native', amount: '1', sender, recipient, validUntil: 2_000, nonce: '0', constraints: { minConfirmations: 12 } });
   await store.saveIntent(intent);
   await observeExecution({ input: { intentId: intent.intentId, txHash, confirmations: 0 }, store, observer: async (input) => { confirmations = input.confirmations; return { chainId: 8453, txHash, status: 'PENDING', executionDataAvailable: true, sender, nonce: '0', observedAt: 1_001 }; } });
   assert.equal(confirmations, 12);
@@ -241,7 +241,7 @@ test('an adapter cannot claim authorization with an under-finalized reverted obs
 
 test('observation idempotency rejects a reused key with different input', async () => {
   const store = createMemoryStore({ clock: () => 1_000 });
-  const intent = buildIntent({ intentId: 'observe-conflict', chainId: 8453, action: 'TRANSFER', asset: 'eip155:8453/native', amount: '1', sender, recipient, validUntil: 2_000 });
+  const intent = buildIntent({ intentId: 'observe-conflict', chainId: 8453, action: 'TRANSFER', asset: 'eip155:8453/native', amount: '1', sender, recipient, validUntil: 2_000, nonce: '0' });
   await store.saveIntent(intent);
   const observer = async ({ txHash: hash }: { txHash: string }) => ({ chainId: 8453, txHash: hash, status: 'PENDING', action: 'TRANSFER', observedAt: 1, sender, recipient, asset: intent.asset, amount: intent.amount, finalityState: 'PENDING' });
   const base = { store, observer, issuer: 'test', now: () => 1_000, idempotencyKey: 'same' };
@@ -250,7 +250,7 @@ test('observation idempotency rejects a reused key with different input', async 
 });
 
 test('intent rejects impossible confirmation floors and cross-chain assets', () => {
-  const base = { intentId: 'invalid-finality', chainId: 8453, action: 'TRANSFER', asset: 'eip155:8453/native', amount: '1', sender, recipient, validUntil: 2_000 };
+  const base = { intentId: 'invalid-finality', chainId: 8453, action: 'TRANSFER', asset: 'eip155:8453/native', amount: '1', sender, recipient, validUntil: 2_000, nonce: '0' };
   assert.throws(() => buildIntent({ ...base, constraints: { minConfirmations: 10_001 } }), (error) => hasCode(error, 'INVALID_CONSTRAINT'));
   assert.throws(() => buildIntent({ ...base, asset: 'eip155:1/native' }), (error) => hasCode(error, 'INVALID_ASSET'));
 });

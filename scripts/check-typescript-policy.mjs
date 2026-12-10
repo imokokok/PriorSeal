@@ -8,15 +8,7 @@ const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 const errors = [];
 const reviewedJavaScriptTools = /* @__PURE__ */ new Set();
 const generatedCompatibilityLaunchers = /* @__PURE__ */ new Set();
-const reviewedPortableJavaScript = /* @__PURE__ */ new Map([
-  ["examples/402signal-eip3009-settlement-binding-v1/vendor/route-guard-v0.7.3.mjs", null],
-  ["examples/402signal-eip3009-settlement-binding-v1/verify.mjs", "examples/402signal-eip3009-settlement-binding-v1/src/verify-source.mts"],
-  ["examples/boundaryattest-paired-v0.2/jcs.mjs", "examples/boundaryattest-paired-v0.2/jcs.reference.mts"],
-  ["examples/boundaryattest-paired-v0.2/verify.mjs", "examples/boundaryattest-paired-v0.2/verify.reference.mts"],
-  ["examples/thoughtproof-sentinel-paired-v1/verify.mjs", "examples/thoughtproof-sentinel-paired-v1/verify.reference.mts"],
-  ["examples/thoughtproof-sentinel-paired-v2/verify.mjs", "examples/thoughtproof-sentinel-paired-v2/verify.reference.mts"],
-  ["examples/thoughtproof-sentinel-paired-v2-final/verify.mjs", "examples/thoughtproof-sentinel-paired-v2-final/verify.reference.mts"]
-]);
+const reviewedPortableJavaScript = /* @__PURE__ */ new Map([]);
 const reviewedLegacyJavaScriptTests = /* @__PURE__ */ new Set();
 const trackedFiles = execFileSync("git", ["ls-files", "-z"], { cwd: projectRoot, encoding: "utf8" }).split("\0").filter((path) => path && existsSync(join(projectRoot, path)));
 const allowedRuntimeDirectories = ["src/", "scripts/", "sdk/scripts/", "examples/", "test/"];

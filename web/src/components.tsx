@@ -2,7 +2,6 @@ import { cloneElement, isValidElement, useId, useState, type ReactElement, type 
 import { Link } from 'react-router-dom'
 import { PriorSealMark } from './brand'
 import { short } from './lib/format'
-import { summarizeWalletGuardedAction, type WalletGuardedAction } from 'priorseal-sdk'
 
 export function Logo() { return <Link className="logo" to="/" aria-label="PriorSeal public home"><span className="logo-symbol"><PriorSealMark /></span><span className="logo-type">PriorSeal<small>Verified Action</small></span></Link> }
 export function CopyButton({ value, label = 'Copy' }: { value: string; label?: string }) { const [copied, setCopied] = useState(false); return <button type="button" className="copy-button" aria-live="polite" onClick={async () => { try { await navigator.clipboard?.writeText(value); setCopied(true); window.setTimeout(() => setCopied(false), 1600) } catch { setCopied(false) } }}>{copied ? 'Copied' : label}</button> }
@@ -29,29 +28,11 @@ export function Field({ label, hint, error, children }: { label: string; hint?: 
 }
 export function PageHeader({ eyebrow, title, children, actions }: { eyebrow?: string; title: string; children?: ReactNode; actions?: ReactNode }) { return <div className="page-header"><div className="page-heading">{eyebrow && <p className="eyebrow">{eyebrow}</p>}<h1 data-route-heading tabIndex={-1}>{title}</h1>{children && <p className="lede">{children}</p>}</div>{actions && <div className="header-actions">{actions}</div>}</div> }
 
-/** A reusable, presentation-only card. Integrators persist and transition the SDK record themselves. */
-export function GuardedActionCard({ action }: { action: WalletGuardedAction }) {
-  const summary = summarizeWalletGuardedAction(action)
-  return <article className="panel" aria-label={`Guarded action ${action.actionId}`}>
-    <span className="exact-index">GUARDED ACTION / {action.chainId}</span>
-    <div className="receipt-badges"><Status value={summary.state} /><Status value={summary.terminal ? 'TERMINAL' : 'IN PROGRESS'} small /></div>
-    <h2>{summary.title}</h2>
-    <p>{summary.detail}</p>
-    <dl className="data-grid">
-      <div><dt>Action</dt><dd><CodeValue value={action.actionId} /></dd></div>
-      <div><dt>Intent</dt><dd><CodeValue value={action.intentId} /></dd></div>
-      <div><dt>Transaction</dt><dd><CodeValue value={action.submission?.txHash} /></dd></div>
-      <div><dt>Receipt</dt><dd><CodeValue value={action.observation?.receiptId} /></dd></div>
-    </dl>
-    <Notice tone={summary.state === 'RISK_BLOCKED' || summary.state === 'FAILED' ? 'danger' : summary.state === 'UNKNOWN' ? 'warning' : 'info'} title="Next safe step">{summary.nextStep}</Notice>
-  </article>
-}
-
 export function PublicToolShell({ children }: { children: ReactNode }) {
   return <div className="public-tool-shell">
     <header className="public-tool-header">
       <Logo />
-      <nav aria-label="PriorSeal navigation"><Link to="/developers">Integrate</Link><Link to="/verify">Verify</Link><Link to="/solutions">Solutions</Link></nav>
+      <nav aria-label="PriorSeal navigation"><Link to="/developers">Integrate</Link><Link to="/verify">Verify</Link></nav>
     </header>
     <main id="main-content" className="public-tool-main">{children}</main>
   </div>
