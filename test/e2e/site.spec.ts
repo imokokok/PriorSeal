@@ -45,7 +45,12 @@ test('the homepage points to the Agent flow and keeps solutions secondary', asyn
 
   await page.goto('/solutions')
   await expect(page.getByRole('heading', { level: 1, name: /Bound one action, review its evidence\./ })).toBeVisible()
-  await expect(page.locator('.solution-register__list > article').first()).toContainText('optional decision input')
+  const paths = page.locator('.solution-register__list > article')
+  await expect(paths).toHaveCount(2)
+  await expect(paths.first()).toContainText('PRIORSEAL / VERIFIED ACTION')
+  await expect(paths.first()).toContainText('User authorization')
+  await expect(paths.nth(1)).toContainText('Agent action with decision context')
+  await expect(paths.nth(1)).toContainText('Agent reads external evidence')
 })
 
 test('retired pages redirect to their new home', async ({ page }) => {
