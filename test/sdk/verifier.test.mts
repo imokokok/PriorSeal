@@ -169,9 +169,9 @@ test('SDK verifier independently validates exact-call receipts with multi-transf
     callTarget: router,
     calldataHash,
     transactionValue: '0',
-    contextCommitments: [{ namespace: 'insight.pretrade-pair.v1', algorithm: 'keccak256', digest: `0x${'8'.repeat(64)}` }],
+    contextCommitments: [{ namespace: 'external.quote.v1', algorithm: 'keccak256', digest: `0x${'8'.repeat(64)}` }],
   };
-  const draft = buildAuthorization({ intent, principal: { type: 'user', id: 'user-1', account: account.address }, authorizer: { type: 'eip712', address: account.address }, delegate: { agentId: 'insight:swap-agent', executor }, issuedAt: 1_000, notBefore: 1_000, expiresAt: 2_000, authorizationNonce: `0x${'9'.repeat(64)}`, maxUses: '1', audience: 'priorseal', policyHash: `0x${'0'.repeat(64)}` });
+  const draft = buildAuthorization({ intent, principal: { type: 'user', id: 'user-1', account: account.address }, authorizer: { type: 'eip712', address: account.address }, delegate: { agentId: 'agent:swap-agent', executor }, issuedAt: 1_000, notBefore: 1_000, expiresAt: 2_000, authorizationNonce: `0x${'9'.repeat(64)}`, maxUses: '1', audience: 'priorseal', policyHash: `0x${'0'.repeat(64)}` });
   const authorization = buildAuthorization({ ...draft, signature: await account.signTypedData(authorizationTypedData(draft)) });
   const accepted = await authorizeIntent({ input: authorization, store: createMemoryStore({ clock: () => 1_001_000 }), privateKeyPem: keys.privateKey, issuer: 'test', keyId: 'key-1', now: () => 1_001_000 });
   const execution = { chainId: 8453, txHash: `0x${'6'.repeat(64)}`, status: 'CONFIRMED' as const, action: 'CONTRACT_CALL', sender: executor, recipient: `0x${'d'.repeat(40)}`, target: router, calldataHash, nativeValue: '0', asset: 'eip155:8453/erc20:0x2222222222222222222222222222222222222222', amount: '999', nonce: '7', executedAt: 1_100, observedAt: 1_101, confirmations: 12, gasUsed: '180000', transfers: [{}, {}], finalityState: 'CONFIRMED' };

@@ -99,7 +99,7 @@ function createHttpServer({ rpcChainIds, erc4337EntryPoints = [], safe4337Trust 
       if (path === "/mcp" && req.method !== "POST") return respond(405, errorBody("METHOD_NOT_ALLOWED", "PriorSeal MCP accepts POST requests", requestId), { allow: "POST, OPTIONS" });
       if (["GET", "HEAD"].includes(req.method ?? "") && path === "/i") {
         logger?.info?.({ event: "experience.measurement", name: "flagship_workflow" });
-        return res.writeHead(302, { location: "https://www.oracleinsight.xyz/", "cache-control": "no-store" }).end();
+        return res.writeHead(302, { location: "https://priorseal.xyz/", "cache-control": "no-store" }).end();
       }
       if (["GET", "HEAD"].includes(req.method ?? "") && path === "/health/live") return respond(200, { status: "ok", requestId });
       if (["GET", "HEAD"].includes(req.method ?? "") && path === "/health/ready") return respond(200, { status: "ready", storage: "health" in store ? await store.health() : "unknown", requestId });

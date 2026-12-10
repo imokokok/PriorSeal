@@ -62,32 +62,6 @@ The product hierarchy is **Verified Action → Seal, Witness, Match, and Review 
 
 PriorSeal is optimizing for **an Agent runtime or Agent application integrating one consequential onchain action and its portable proof trail**. Agent developers and operators are the only product customers and integration users. The wallet owner remains the individual principal who explicitly authorizes the bounded action and can inspect the receipt. Product priorities are a clear Agent API, reliable execution observation, one-time recovery, and evidence an independent reviewer can verify. The current roadmap stays focused on that path and does not expand into organization workflow software, SSO, RBAC, hosted team archives, approval chains, or enterprise retention.
 
-## Three independently selectable offers
-
-| Offer | Buyer need | Evidence scope |
-| --- | --- | --- |
-| Insight | Oracle transparency, monitoring, and risk assessment | Oracle observations and assessments; supported execution-price/fill evidence |
-| PriorSeal | Verified Action: explicit authorization and execution accountability | Principal-signed permission, ordering evidence, observed EVM or Solana execution, and supported authorization compliance |
-| Insight + PriorSeal — **Trusted Agent Execution** | Make one high-value Agent decision inspectable, explicitly authorized and independently provable | Linked original artifacts with separate keys, trust checks, and verification scopes |
-
-Combined description: **Trusted Agent Execution: oracle risk intelligence, explicit authorization, and verifiable execution evidence for high-value onchain Agent actions.**
-
-中文：**可信 Agent 执行：提供预言机风险评估、明确授权与可独立复核的执行证据，连接链上行动的依据、权限和结果。**
-
-### Integrated offer: Trusted Agent Execution
-
-This offer connects the independently selectable Insight and PriorSeal products around one buyer outcome while preserving their separate trust roots and verification scopes:
-
-`Insight assessment → integrator-owned execution boundary → principal's bounded authorization → observed execution → PriorSeal receipt → independent review`
-
-| Stage | Responsible party | What it establishes | What it does not establish |
-| --- | --- | --- | --- |
-| Decision | Insight | The signed assessment or simulation evidence for the proposed action | Authority to transact or proof that an application enforced the assessment |
-| Control | Wallet, Safe, policy service, or Agent runtime | Whether the integrator requires the named evidence and authorization before its own submission path proceeds | A PriorSeal claim that every execution path was gated |
-| Accountability | PriorSeal | The scope and timing of authorization, observed execution, and supported compliance | Economic safety, risk scoring, custody, or transaction submission |
-
-The buyer promise is: **do not merely trust an Agent's explanation—inspect what informed the action, who approved its exact boundary, and whether the observed execution stayed within it.** Start with one defined execution route, an identified evidence consumer, explicit assessment and authorization inputs, and a reproducible review of the exported evidence.
-
 ## External decision evidence
 
 An integration may bind the digest of an external assessment or other evidence to a Verified Action. PriorSeal records that commitment alongside the bounded authorization and observed execution; it does not interpret the external decision, enforce the integrator's policy, or merge trust roots. The integrator remains responsible for verifying required evidence and enforcing its submission gate.

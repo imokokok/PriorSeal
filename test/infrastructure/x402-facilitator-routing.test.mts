@@ -20,7 +20,7 @@ function bnbNetwork() {
 }
 
 
-test('BNB Smart Chain mirrors the Insight-validated exact v2 rail', () => {
+test('BNB Smart Chain supports the exact v2 payment rail', () => {
   const network = bnbNetwork();
   assert.equal(network.chainId, 56);
   assert.equal(network.name, 'BNB Smart Chain');

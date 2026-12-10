@@ -3,7 +3,7 @@ import { verifyReviewManifestLocally, type ReviewManifest, type ReviewResult } f
 
 const LIMITS = [
   'The native review manifest is the evidence object; this wrapper does not issue a signature or verdict.',
-  'Insight and PriorSeal retain separate trust roots and verification scopes.',
+  'The presentation wrapper preserves the original evidence and trust boundaries.',
   'A service payment, including x402, is not authorization for the subject action and is not execution evidence.',
 ] as const
 

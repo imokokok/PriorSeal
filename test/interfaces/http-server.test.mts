@@ -122,7 +122,7 @@ test('accepts only bounded, cookieless experience measurement events', async (t)
 
   const redirect = await request(server, '/i');
   assert.equal(redirect.status, 302);
-  assert.equal(redirect.headers.location, 'https://www.oracleinsight.xyz/');
+  assert.equal(redirect.headers.location, 'https://priorseal.xyz/');
   assert.deepEqual(metrics, [
     { event: 'experience.measurement', name: 'choose_path' },
     { event: 'experience.measurement', name: 'flagship_workflow' },
@@ -217,7 +217,7 @@ test('PriorSeal MCP maps metered mutations to the existing Agent credit route an
   const store = createMemoryStore();
   const meter = createAgentMeter(parseAgentMeterConfig({
     schema: 'priorseal.agent-meter.v1', creditUnitUsd: '0.01', operatorCredentialHash: agentCredentialHash('operator-secret-that-is-long-enough-for-a-commercial-service-boundary'),
-    accounts: [{ accountId: 'team:mcp', credentialHash: agentCredentialHash(secret), provisionedCredits: '1', status: 'active' }],
+    accounts: [{ accountId: 'agent:mcp', credentialHash: agentCredentialHash(secret), provisionedCredits: '1', status: 'active' }],
     routes: [{ routeId: 'authorization-acceptance', method: 'POST', path: '/v1/authorizations', credits: '1' }],
   }), store);
   const server = createHttpServer({ store, agentMeter: meter });
@@ -247,7 +247,7 @@ test('metered agent calls require a credential, consume only successful calls an
     schema: 'priorseal.agent-meter.v1',
     creditUnitUsd: '0.01',
     operatorCredentialHash: agentCredentialHash('operator-secret-that-is-long-enough-for-a-commercial-service-boundary'),
-    accounts: [{ accountId: 'team:alpha', credentialHash: agentCredentialHash(secret), provisionedCredits: '1', status: 'active' }],
+    accounts: [{ accountId: 'agent:alpha', credentialHash: agentCredentialHash(secret), provisionedCredits: '1', status: 'active' }],
     routes: [{ routeId: 'capabilities', method: 'GET', path: '/v1/capabilities', credits: '1' }],
   }), store);
   const server = createHttpServer({ store, agentMeter: meter });
@@ -286,7 +286,7 @@ test('an x402 fixed credit-pack checkout settles once, credits only its authenti
   const store = createMemoryStore();
   const meter = createAgentMeter(parseAgentMeterConfig({
     schema: 'priorseal.agent-meter.v1', creditUnitUsd: '0.01', operatorCredentialHash: agentCredentialHash('operator-secret-that-is-long-enough-for-a-commercial-service-boundary'),
-    accounts: [{ accountId: 'team:checkout', credentialHash: agentCredentialHash(secret), provisionedCredits: '2', status: 'active' }], routes: [
+    accounts: [{ accountId: 'agent:checkout', credentialHash: agentCredentialHash(secret), provisionedCredits: '2', status: 'active' }], routes: [
       { routeId: 'authorization-acceptance', method: 'POST', path: '/v1/authorizations', credits: '3' },
       { routeId: 'execution-observation', method: 'POST', path: '/v1/executions/observe', credits: '9' },
     ],
@@ -324,7 +324,7 @@ test('an x402 fixed credit-pack checkout settles once, credits only its authenti
   assert.equal(paid.status, 200);
   const body = paid.json() as unknown as { status: string; purchase: { purchaseId: string; state: string; credits: string; settlement: { transaction: string } }; account: { accountId: string; provisionedCredits: string; remainingCredits: string; status: string } };
   assert.equal(body.status, 'CREDITS_GRANTED');
-  assert.deepEqual(body.account, { accountId: 'team:checkout', provisionedCredits: '102', remainingCredits: '102', status: 'active' });
+  assert.deepEqual(body.account, { accountId: 'agent:checkout', provisionedCredits: '102', remainingCredits: '102', status: 'active' });
   assert.equal(body.purchase.state, 'CREDITED');
   assert.equal(body.purchase.credits, '100');
   assert.equal(body.purchase.settlement.transaction, `0x${'5'.repeat(64)}`);
@@ -345,26 +345,26 @@ test('operator endpoints issue, inspect, credit, and revoke a narrowly scoped Ag
   }), createMemoryStore());
   const server = createHttpServer({ agentMeter: meter });
   t.after(() => server.close());
-  const denied = await request(server, '/v1/agent-accounts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ accountId: 'team:issued', provisionedCredits: '2' }) });
+  const denied = await request(server, '/v1/agent-accounts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ accountId: 'agent:issued', provisionedCredits: '2' }) });
   assert.equal(denied.status, 403);
-  const issued = await request(server, '/v1/agent-accounts', { method: 'POST', headers: { 'content-type': 'application/json', 'x-priorseal-operator-key': operatorSecret }, body: JSON.stringify({ accountId: 'team:issued', provisionedCredits: '2' }) });
+  const issued = await request(server, '/v1/agent-accounts', { method: 'POST', headers: { 'content-type': 'application/json', 'x-priorseal-operator-key': operatorSecret }, body: JSON.stringify({ accountId: 'agent:issued', provisionedCredits: '2' }) });
   assert.equal(issued.status, 201);
   const credential = (issued.json() as unknown as { credential: string }).credential;
   assert.match(credential, /^psa_[A-Za-z0-9_-]{43}$/);
   const self = await request(server, '/v1/agent-accounts/self', { headers: { 'x-priorseal-agent-key': credential } });
   assert.equal(self.status, 200);
   assert.equal((self.json() as unknown as { account: { remainingCredits: string } }).account.remainingCredits, '2');
-  const missingIdempotency = await request(server, '/v1/agent-accounts/team:issued/credits', { method: 'POST', headers: { 'content-type': 'application/json', 'x-priorseal-operator-key': operatorSecret }, body: JSON.stringify({ credits: '3' }) });
+  const missingIdempotency = await request(server, '/v1/agent-accounts/agent:issued/credits', { method: 'POST', headers: { 'content-type': 'application/json', 'x-priorseal-operator-key': operatorSecret }, body: JSON.stringify({ credits: '3' }) });
   assert.equal(missingIdempotency.status, 400);
-  const credited = await request(server, '/v1/agent-accounts/team:issued/credits', { method: 'POST', headers: { 'content-type': 'application/json', 'x-priorseal-operator-key': operatorSecret, 'idempotency-key': 'credit-1' }, body: JSON.stringify({ credits: '3', reference: 'invoice:1' }) });
+  const credited = await request(server, '/v1/agent-accounts/agent:issued/credits', { method: 'POST', headers: { 'content-type': 'application/json', 'x-priorseal-operator-key': operatorSecret, 'idempotency-key': 'credit-1' }, body: JSON.stringify({ credits: '3', reference: 'invoice:1' }) });
   assert.equal(credited.status, 201);
   assert.equal((credited.json() as unknown as { account: { remainingCredits: string } }).account.remainingCredits, '5');
   assert.match((credited.json() as unknown as { operation: { operationId: string } }).operation.operationId, /^aco_[0-9a-f]{32}$/);
-  const replayedCredit = await request(server, '/v1/agent-accounts/team:issued/credits', { method: 'POST', headers: { 'content-type': 'application/json', 'x-priorseal-operator-key': operatorSecret, 'idempotency-key': 'credit-1' }, body: JSON.stringify({ credits: '3', reference: 'invoice:1' }) });
+  const replayedCredit = await request(server, '/v1/agent-accounts/agent:issued/credits', { method: 'POST', headers: { 'content-type': 'application/json', 'x-priorseal-operator-key': operatorSecret, 'idempotency-key': 'credit-1' }, body: JSON.stringify({ credits: '3', reference: 'invoice:1' }) });
   assert.equal(replayedCredit.status, 200);
   assert.equal(replayedCredit.headers['idempotency-replayed'], 'true');
   assert.equal((replayedCredit.json() as unknown as { account: { remainingCredits: string } }).account.remainingCredits, '5');
-  const revoked = await request(server, '/v1/agent-accounts/team:issued/revoke', { method: 'POST', headers: { 'content-type': 'application/json', 'x-priorseal-operator-key': operatorSecret }, body: '{}' });
+  const revoked = await request(server, '/v1/agent-accounts/agent:issued/revoke', { method: 'POST', headers: { 'content-type': 'application/json', 'x-priorseal-operator-key': operatorSecret }, body: '{}' });
   assert.equal(revoked.status, 200);
   assert.equal((revoked.json() as unknown as { account: { status: string } }).account.status, 'revoked');
   const rejectedSelf = await request(server, '/v1/agent-accounts/self', { headers: { 'x-priorseal-agent-key': credential } });
@@ -876,7 +876,7 @@ test('observation writes honor Idempotency-Key and return a signed linked receip
   const store = createMemoryStore();
   const meter = createAgentMeter(parseAgentMeterConfig({
     schema: 'priorseal.agent-meter.v1', creditUnitUsd: '0.01', operatorCredentialHash: agentCredentialHash('operator-secret-that-is-long-enough-for-a-commercial-service-boundary'),
-    accounts: [{ accountId: 'team:observation', credentialHash: agentCredentialHash(secret), provisionedCredits: '9', status: 'active' }],
+    accounts: [{ accountId: 'agent:observation', credentialHash: agentCredentialHash(secret), provisionedCredits: '9', status: 'active' }],
     routes: [{ routeId: 'execution-observation', method: 'POST', path: '/v1/executions/observe', credits: '9' }],
   }), store);
   assert.ok(meter);

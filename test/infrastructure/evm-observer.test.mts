@@ -20,7 +20,7 @@ test('Base Sepolia is an explicit optional observation network', () => {
   assert.deepEqual(getRpcUrls(84532, { PRIORSEAL_RPC_BASE_SEPOLIA: 'https://one.invalid, https://two.invalid' }), ['https://one.invalid', 'https://two.invalid']);
   assert.deepEqual(getRpcUrls(84532, {}), []);
 });
-test('production EVM observation network registry tracks Insight payment rails', () => {
+test('production EVM observation network registry tracks supported payment rails', () => {
   assert.deepEqual(Object.entries(SUPPORTED_CHAINS).filter(([chainId]) => !['0', '84532'].includes(chainId)).map(([chainId]) => Number(chainId)).sort((left, right) => left - right), [1, 10, 56, 137, 196, 999, 1329, 8453, 42161, 43114]);
   assert.equal(SUPPORTED_CHAINS[137].rpcEnv, 'PRIORSEAL_RPC_POLYGON');
   assert.equal(SUPPORTED_CHAINS[999].name, 'HyperEVM');

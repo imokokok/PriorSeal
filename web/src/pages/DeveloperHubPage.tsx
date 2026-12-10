@@ -47,7 +47,7 @@ export function DeveloperHubPage() {
 
     <section className="developer-optional panel" aria-labelledby="optional-decision-title">
       <div><span>OPTIONAL DECISION INPUT</span><h2 id="optional-decision-title">Bring the policy you already trust.</h2></div>
-      <p>PriorSeal works with or without Insight. If your policy requires an Insight assessment or another external decision, verify it and bind its digest to the action before asking a principal to sign. Your system enforces that requirement at the submission boundary.</p>
+      <p>If your Agent workflow depends on external evidence, verify it in your own system and bind its digest to the action before asking the user to sign. PriorSeal records the commitment but does not interpret the source or enforce your submission policy.</p>
     </section>
 
     <section className="developer-capabilities" id="capabilities" aria-labelledby="developer-capabilities-title">

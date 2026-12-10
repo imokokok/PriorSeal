@@ -100,10 +100,10 @@ test('HyperCore coordinator settles exactly once and returns a deterministic rec
       return { status: 'ok', response: { type: 'default' } };
     },
   }, () => timestamp + 500);
-  await coordinator.createQuote({ quoteId, merchantId: 'insight', resource: 'https://insight.example/api/v1/safety/pre-trade', network: HYPERCORE_X402_MAINNET, amount: '0.02', payTo, maxTimeoutSeconds: 60 });
-  assert.equal((await coordinator.verify(payment, 'insight')).isValid, true);
-  const first = await coordinator.settle(payment, 'insight');
-  const second = await coordinator.settle(payment, 'insight');
+  await coordinator.createQuote({ quoteId, merchantId: 'priorseal', resource: 'https://priorseal.example/v1/verified-action', network: HYPERCORE_X402_MAINNET, amount: '0.02', payTo, maxTimeoutSeconds: 60 });
+  assert.equal((await coordinator.verify(payment, 'priorseal')).isValid, true);
+  const first = await coordinator.settle(payment, 'priorseal');
+  const second = await coordinator.settle(payment, 'priorseal');
   assert.equal(first.success, true);
   assert.equal(second.success, true);
   assert.equal(first.transaction, second.transaction);
@@ -124,7 +124,7 @@ test('HyperCore coordinator rejects replaying one signed action against a second
   await coordinator.createQuote({ quoteId: secondQuote, merchantId: 'priorseal', resource: 'https://priorseal.example/v1/receipt', network: HYPERCORE_X402_MAINNET, amount: '0.02', payTo, maxTimeoutSeconds: 60 });
   assert.equal((await coordinator.verify(firstPayment, 'priorseal')).isValid, true);
   assert.deepEqual(await coordinator.verify(replayedPayment, 'priorseal'), { isValid: false, invalidReason: 'replayed_action' });
-  assert.deepEqual(await coordinator.verify(firstPayment, 'insight'), { isValid: false, invalidReason: 'merchant_mismatch' });
+  assert.deepEqual(await coordinator.verify(firstPayment, 'other-merchant'), { isValid: false, invalidReason: 'merchant_mismatch' });
 });
 
 test('HyperCore timeout after broadcast is terminally pending and is never retried automatically', async () => {

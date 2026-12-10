@@ -24,7 +24,6 @@ The Agent application or runtime is the primary customer and integration target.
 | Inspect or verify a receipt | [Public verifier](https://priorseal.xyz/verify); see the [offline example](#try-and-verify) to verify locally. |
 | Integrate a bounded action from TypeScript | [SDK guide](sdk/README.md) and [published SDK](https://www.npmjs.com/package/priorseal-sdk) |
 | Let an Agent discover PriorSeal or hand off to purchase | [MCP adoption guide](https://priorseal.xyz/integrations/mcp) |
-| Assess oracle inputs independently | [Insight](https://github.com/imokokok/Insight#readme); the products also have an optional combined workflow. |
 | Read PriorSeal's product scope and boundaries | [Product positioning](docs/product/positioning.md) |
 
 ## Try and verify
@@ -79,16 +78,6 @@ Advanced profiles—including witness quorum, EVM transparency anchoring, ERC-43
 
 A valid receipt is evidence of signed claims, not a guarantee of economic safety, token legitimacy, profitability, or an infallible RPC view. Reviewers must independently establish trust in the issuer key and expected audience. Some checks require external chain state and cannot be verified fully offline.
 
-## Insight and PriorSeal
-
-Insight and PriorSeal can each be used independently:
-
-- **Insight** assesses oracle and other supported decision inputs. Its assessment is advisory; the application owns any policy gate.
-- **PriorSeal** records the principal's bounded authorization, configured pre-execution evidence, observed execution, and supported match.
-- **Insight + PriorSeal** can link assessment evidence to one Verified Action while keeping each product's signing key, trust checks, and verification scope separate.
-
-An Insight assessment alone does not authorize an action. A PriorSeal compliance claim requires the linked principal authorization to exist before execution and the observed execution to match its supported fields.
-
 ## Public service and payment
 
 Public x402 discovery exposes one PriorSeal Verified Action resource at `GET /v1/verified-action`. Its `operation` selects a service: `readiness`, `evidence`, `evidence-bundle`, or `standard-action`. The server returns the quote for the selected operation; query `GET /v1/capabilities` and the live endpoint for current configuration and availability.
@@ -112,7 +101,6 @@ These examples have different evidence scopes. The labels distinguish synthetic 
 | Example | What it demonstrates |
 | --- | --- |
 | [Exact-call SDK integration](examples/web3-agent-kit-context-binding-v1/) | Binds a partner-owned call-envelope digest to principal authorization. |
-| [Base Sepolia evidence](examples/web3-agent-kit-base-sepolia-live-v1/) — **testnet** | One testnet transaction authorized before signing; it does not contain a live Insight attestation. |
 
 Browse [all examples](examples/) for additional fixtures and integration references.
 

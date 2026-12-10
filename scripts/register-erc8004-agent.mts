@@ -8,7 +8,7 @@
  * payment rails (Base + BNB Smart Chain, exact v2 USDC).
  *
  * Keys: uses ERC8004_REGISTRAR_PRIVATE_KEY from .env.local. This may be the
- * same registrar wallet as Insight's — the key OWNS the PriorSeal agentId NFT
+ * the key OWNS the PriorSeal agentId NFT
  * and can update the registration later (URIUpdated / MetadataSet). Anyone
  * holding it controls PriorSeal's on-chain agent identity. Never put it in
  * git.

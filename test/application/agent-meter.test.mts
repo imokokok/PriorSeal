@@ -10,7 +10,7 @@ const config = parseAgentMeterConfig({
   schema: 'priorseal.agent-meter.v1',
   creditUnitUsd: '0.01',
   operatorCredentialHash: agentCredentialHash('operator-secret-that-is-long-enough-for-a-commercial-service-boundary'),
-  accounts: [{ accountId: 'team:alpha', credentialHash: agentCredentialHash(secret), provisionedCredits: '2', status: 'active' }],
+  accounts: [{ accountId: 'agent:alpha', credentialHash: agentCredentialHash(secret), provisionedCredits: '2', status: 'active' }],
   routes: [{ routeId: 'prepare', method: 'POST', path: '/v1/authorizations/prepare', credits: '1' }],
 });
 
@@ -55,27 +55,27 @@ test('operator-issued accounts can be inspected, topped up, and revoked without 
     schema: 'priorseal.agent-meter.v1',
     creditUnitUsd: '0.01',
     operatorCredentialHash: agentCredentialHash(operatorSecret),
-    accounts: [{ accountId: 'team:bootstrap', credentialHash: agentCredentialHash(secret), provisionedCredits: '1', status: 'active' }],
+  accounts: [{ accountId: 'agent:bootstrap', credentialHash: agentCredentialHash(secret), provisionedCredits: '1', status: 'active' }],
     routes: [{ routeId: 'prepare', method: 'POST', path: '/v1/authorizations/prepare', credits: '1' }],
   }), createMemoryStore());
   assert.ok(meter);
-  const issued = await meter.operator.issue({ operatorCredential: operatorSecret, accountId: 'team:issued', provisionedCredits: '2' });
+  const issued = await meter.operator.issue({ operatorCredential: operatorSecret, accountId: 'agent:issued', provisionedCredits: '2' });
   assert.match(issued.credential, /^psa_[A-Za-z0-9_-]{43}$/);
   assert.deepEqual(await meter.inspect(issued.credential), issued.account);
-  const credited = await meter.operator.credit({ operatorCredential: operatorSecret, accountId: 'team:issued', credits: '3', requestKey: 'credit-1', reference: 'invoice:1', now: 1000 });
+  const credited = await meter.operator.credit({ operatorCredential: operatorSecret, accountId: 'agent:issued', credits: '3', requestKey: 'credit-1', reference: 'invoice:1', now: 1000 });
   assert.equal(credited.replay, false);
   assert.equal(credited.account.remainingCredits, '5');
   assert.equal(credited.operation.reference, 'invoice:1');
-  const replayedCredit = await meter.operator.credit({ operatorCredential: operatorSecret, accountId: 'team:issued', credits: '3', requestKey: 'credit-1', reference: 'invoice:1', now: 1001 });
+  const replayedCredit = await meter.operator.credit({ operatorCredential: operatorSecret, accountId: 'agent:issued', credits: '3', requestKey: 'credit-1', reference: 'invoice:1', now: 1001 });
   assert.equal(replayedCredit.replay, true);
   assert.equal(replayedCredit.account.remainingCredits, '5');
-  await assert.rejects(meter.operator.credit({ operatorCredential: operatorSecret, accountId: 'team:issued', credits: '3', requestKey: undefined, reference: null, now: 1001 }), { code: 'AGENT_IDEMPOTENCY_REQUIRED' });
-  await assert.rejects(meter.operator.credit({ operatorCredential: operatorSecret, accountId: 'team:issued', credits: '4', requestKey: 'credit-1', reference: 'invoice:1', now: 1001 }), { code: 'IDEMPOTENCY_CONFLICT' });
-  await assert.rejects(meter.operator.issue({ operatorCredential: operatorSecret, accountId: 'team:issued', provisionedCredits: '1' }), { code: 'AGENT_ACCOUNT_EXISTS' });
-  assert.equal((await meter.operator.revoke({ operatorCredential: operatorSecret, accountId: 'team:issued' })).status, 'revoked');
+  await assert.rejects(meter.operator.credit({ operatorCredential: operatorSecret, accountId: 'agent:issued', credits: '3', requestKey: undefined, reference: null, now: 1001 }), { code: 'AGENT_IDEMPOTENCY_REQUIRED' });
+  await assert.rejects(meter.operator.credit({ operatorCredential: operatorSecret, accountId: 'agent:issued', credits: '4', requestKey: 'credit-1', reference: 'invoice:1', now: 1001 }), { code: 'IDEMPOTENCY_CONFLICT' });
+  await assert.rejects(meter.operator.issue({ operatorCredential: operatorSecret, accountId: 'agent:issued', provisionedCredits: '1' }), { code: 'AGENT_ACCOUNT_EXISTS' });
+  assert.equal((await meter.operator.revoke({ operatorCredential: operatorSecret, accountId: 'agent:issued' })).status, 'revoked');
   await assert.rejects(meter.inspect(issued.credential), { code: 'AGENT_CREDENTIAL_INVALID' });
   await meter.authorize({ method: 'POST', pathname: '/v1/authorizations/prepare', credential: secret, requestKey: 'bootstrap-call-1', now: 1000 });
-  await meter.operator.revoke({ operatorCredential: operatorSecret, accountId: 'team:bootstrap' });
+  await meter.operator.revoke({ operatorCredential: operatorSecret, accountId: 'agent:bootstrap' });
   await assert.rejects(meter.authorize({ method: 'POST', pathname: '/v1/authorizations/prepare', credential: secret, requestKey: 'bootstrap-call-2', now: 1001 }), { code: 'AGENT_CREDENTIAL_INVALID' });
 });
 

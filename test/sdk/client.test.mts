@@ -65,7 +65,7 @@ test('SDK reads the Agent service account without turning it into execution auth
   const client = createPriorSealClient({ headers: { 'x-priorseal-agent-key': 'service-credential' }, fetch: async (url, init) => {
     calls.push(String(url));
     assert.equal(new Headers(init?.headers).get('x-priorseal-agent-key'), 'service-credential');
-    return response({ account: { accountId: 'team:alpha', provisionedCredits: '10', remainingCredits: '7', status: 'active' } });
+    return response({ account: { accountId: 'agent:alpha', provisionedCredits: '10', remainingCredits: '7', status: 'active' } });
   } });
   assert.equal((await client.agentAccount()).account.remainingCredits, '7');
   assert.deepEqual(calls, ['/v1/agent-accounts/self']);
@@ -74,11 +74,11 @@ test('SDK reads the Agent service account without turning it into execution auth
 test('SDK reads only the service credential usage ledger and validates every entry', async () => {
   const client = createPriorSealClient({ fetch: async (url) => {
     assert.equal(String(url), '/v1/agent-accounts/self/usage?limit=1');
-    return response({ items: [{ usageId: 'amu_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', accountId: 'team:alpha', routeId: 'prepare', requestKey: 'request-1', credits: '3', reservedAt: 1000, state: 'CONSUMED' }] });
+    return response({ items: [{ usageId: 'amu_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', accountId: 'agent:alpha', routeId: 'prepare', requestKey: 'request-1', credits: '3', reservedAt: 1000, state: 'CONSUMED' }] });
   } });
   assert.equal((await client.agentUsage(1)).items[0]?.state, 'CONSUMED');
   assert.throws(() => client.agentUsage(101), /1 through 100/);
-  const malformed = createPriorSealClient({ fetch: async () => response({ items: [{ usageId: 'amu_1', accountId: 'team:alpha', routeId: 'prepare', requestKey: 'request-1', credits: '3', reservedAt: 1000, state: 'BAD' }] }) });
+  const malformed = createPriorSealClient({ fetch: async () => response({ items: [{ usageId: 'amu_1', accountId: 'agent:alpha', routeId: 'prepare', requestKey: 'request-1', credits: '3', reservedAt: 1000, state: 'BAD' }] }) });
   await assert.rejects(malformed.agentUsage(), { code: 'INVALID_RESPONSE' });
 });
 
@@ -216,13 +216,13 @@ test('SDK builds canonical exact-call intents with external context commitments'
     validUntil: 2_000_000_000,
     contextCommitments: [
       { namespace: 'agent.policy-approval.v1', algorithm: 'sha256', digest: `0x${'2'.repeat(64)}` },
-      { namespace: 'insight.pretrade-pair.v1', algorithm: 'keccak256', digest: `0x${'1'.repeat(64)}` },
+      { namespace: 'external.quote.v1', algorithm: 'keccak256', digest: `0x${'1'.repeat(64)}` },
     ],
   });
   assert.equal(intent.calldataHash, keccak256(data));
   assert.equal(intent.transactionValue, '0');
   assert.equal(intent.nonce, '7');
-  assert.deepEqual(intent.contextCommitments?.map((entry) => entry.namespace), ['agent.policy-approval.v1', 'insight.pretrade-pair.v1']);
+  assert.deepEqual(intent.contextCommitments?.map((entry) => entry.namespace), ['agent.policy-approval.v1', 'external.quote.v1']);
 });
 
 test('imported exact-call JSON is checked before entering the typed intent builder', () => {

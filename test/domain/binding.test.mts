@@ -22,7 +22,7 @@ test('exact-call profile binds transaction bytes instead of ambiguous transfer s
   const exact = buildIntent({
     schema: 'priorseal.intent.v2',
     executionProfile: 'priorseal.execution-profile.exact-call.v1',
-    intentId: 'insight-swap-1',
+    intentId: 'agent-swap-1',
     chainId: 8453,
     action: 'CONTRACT_CALL',
     asset: 'eip155:8453/erc20:0x1111111111111111111111111111111111111111',
@@ -36,11 +36,11 @@ test('exact-call profile binds transaction bytes instead of ambiguous transfer s
     transactionValue: '0',
     contextCommitments: [
       { namespace: 'agent.policy-approval.v1', algorithm: 'sha256', digest: `0x${'2'.repeat(64)}` },
-      { namespace: 'insight.pretrade-pair.v1', algorithm: 'keccak256', digest: `0x${'1'.repeat(64)}` },
+      { namespace: 'external.quote.v1', algorithm: 'keccak256', digest: `0x${'1'.repeat(64)}` },
     ],
     constraints: { minConfirmations: 3 },
   });
-  assert.deepEqual(exact.contextCommitments?.map((entry) => entry.namespace), ['agent.policy-approval.v1', 'insight.pretrade-pair.v1']);
+  assert.deepEqual(exact.contextCommitments?.map((entry) => entry.namespace), ['agent.policy-approval.v1', 'external.quote.v1']);
   const observed = {
     ...execution,
     sender: exact.sender,

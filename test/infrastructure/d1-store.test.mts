@@ -48,9 +48,9 @@ test('D1 atomically reserves and settles prepaid Agent credits without duplicate
   const fixture = testD1();
   try {
     const store = createD1Store(fixture.database);
-    assert.equal(await store.createAgentMeterAccount({ accountId: 'team:alpha', credentialHash: 'a'.repeat(64), provisionedCredits: '2', status: 'active' }), true);
-    assert.equal(await store.createAgentMeterAccount({ accountId: 'team:alpha', credentialHash: 'b'.repeat(64), provisionedCredits: '2', status: 'active' }), false);
-    const credit = { operationId: 'aco_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', accountId: 'team:alpha', requestKey: 'credit-1', credits: '3', reference: 'invoice:1', creditedAt: 999 };
+    assert.equal(await store.createAgentMeterAccount({ accountId: 'agent:alpha', credentialHash: 'a'.repeat(64), provisionedCredits: '2', status: 'active' }), true);
+    assert.equal(await store.createAgentMeterAccount({ accountId: 'agent:alpha', credentialHash: 'b'.repeat(64), provisionedCredits: '2', status: 'active' }), false);
+    const credit = { operationId: 'aco_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', accountId: 'agent:alpha', requestKey: 'credit-1', credits: '3', reference: 'invoice:1', creditedAt: 999 };
     const credited = await store.creditAgentMeterAccount(credit);
     assert.equal(credited?.replay, false);
     assert.equal(credited?.account.remainingCredits, '5');
@@ -58,7 +58,7 @@ test('D1 atomically reserves and settles prepaid Agent credits without duplicate
     assert.equal(replayedCredit?.replay, true);
     assert.equal(replayedCredit?.account.remainingCredits, '5');
     await assert.rejects(store.creditAgentMeterAccount({ ...credit, credits: '4' }), { code: 'IDEMPOTENCY_CONFLICT' });
-    const input = { accountId: 'team:alpha', routeId: 'prepare', requestKey: 'agent-call-1', credits: '1', reservedAt: 1000 };
+    const input = { accountId: 'agent:alpha', routeId: 'prepare', requestKey: 'agent-call-1', credits: '1', reservedAt: 1000 };
     const reserved = await store.reserveAgentUsage(input);
     assert.equal(reserved.kind, 'reserved');
     const replay = await store.reserveAgentUsage(input);
