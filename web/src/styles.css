@@ -48,6 +48,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .public-tool-header nav { display: flex; align-items: center; flex-wrap: wrap; gap: clamp(12px,2vw,27px); }
 .public-tool-header nav a { padding: 8px 0; color: var(--muted); border-bottom: 1px solid transparent; font: 600 11px "JetBrains Mono", monospace; letter-spacing: .055em; text-transform: uppercase; }
 .public-tool-header nav a:hover { color: var(--wine); border-bottom-color: currentColor; }
+.public-tool-header nav a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--wine); }
 .public-tool-main { width: min(1490px, 100%); margin: 0 auto; padding: 44px clamp(24px, 3.6vw, 54px) 96px; animation: page-enter 160ms cubic-bezier(.22,1,.36,1); }
 
 /* Shared Agent integration page language */

@@ -20,9 +20,9 @@ async function openPublicPage(page: Page, path: string) {
 
 test('the Agent path leads to focused integration and review surfaces', async ({ page }) => {
   await openPublicPage(page, '/developers')
-  await expect(page.getByRole('heading', { level: 1, name: 'One Agent action, from proposal to proof.' })).toBeVisible()
-  await expect(page.getByRole('heading', { level: 2, name: 'Check what this service supports now.' })).toBeVisible()
-  await expect(page.getByText(/If your Agent workflow depends on external evidence/)).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: 'Add verifiable action evidence to your Agent flow.' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 2, name: 'Confirm what is supported now.' })).toBeVisible()
+  await expect(page.getByText(/Your wallet or signing service keeps the keys/)).toBeVisible()
 
   await page.goto('/integrations/mcp')
   await expect(page.getByRole('heading', { level: 1, name: /Controlled actions,.*ready for agents\./ })).toBeVisible()
@@ -34,26 +34,26 @@ test('the Agent path leads to focused integration and review surfaces', async ({
   await expect(page.getByRole('heading', { level: 1, name: 'Add evidence to the path you own.' })).toBeVisible()
 
   await page.goto('/verify')
-  await expect(page.getByRole('heading', { level: 1, name: 'Verify receipt' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: 'Verify a PriorSeal receipt.' })).toBeVisible()
   await expect(page.locator('#issuer-trust summary')).toHaveText('Published issuer keys')
 })
 
-test('the homepage opens directly on the Agent integration flow', async ({ page }) => {
+test('the homepage explains PriorSeal and links to verification and integration', async ({ page }) => {
   await openPublicPage(page, '/')
-  await expect(page).toHaveURL(/\/developers$/)
-  await expect(page.getByRole('heading', { level: 1, name: 'One Agent action, from proposal to proof.' })).toBeVisible()
-  await expect(page.getByRole('navigation', { name: 'PriorSeal navigation' }).getByRole('link', { name: 'Integrate' })).toBeVisible()
+  await expect(page).toHaveURL(/\/$/)
+  await expect(page.getByRole('heading', { level: 1, name: 'Check whether an Agent’s action matched what a person authorized.' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Verify a receipt' }).first()).toHaveAttribute('href', '/verify')
+  await expect(page.getByRole('navigation', { name: 'PriorSeal navigation' }).getByRole('link', { name: 'Developers' })).toBeVisible()
 })
 
-test('retired pages redirect to their new home', async ({ page }) => {
+test('retired frontend aliases are removed', async ({ page }) => {
   await openPublicPage(page, '/capabilities')
-  await expect(page).toHaveURL(/\/developers#capabilities$/)
-  await expect(page.getByRole('heading', { level: 2, name: 'Check what this service supports now.' })).toBeVisible()
+  await expect(page).toHaveURL(/\/capabilities$/)
+  await expect(page.getByRole('heading', { level: 1, name: 'This page is not available.' })).toBeVisible()
 
   await page.goto('/keys')
-  await expect(page).toHaveURL(/\/verify#issuer-trust$/)
-  await expect(page.locator('#issuer-trust summary')).toHaveText('Published issuer keys')
-  await expect(page.locator('#issuer-trust')).toHaveJSProperty('open', true)
+  await expect(page).toHaveURL(/\/keys$/)
+  await expect(page.getByRole('heading', { level: 1, name: 'This page is not available.' })).toBeVisible()
 })
 
 test('the shared navigation stays available on the mobile MCP guide', async ({ page }) => {
@@ -80,7 +80,7 @@ test('unknown public paths link back to Agent guidance and receipt verification'
   await openPublicPage(page, '/missing-public-page')
   await expect(page.getByRole('heading', { level: 1, name: 'This page is not available.' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Verify a receipt' })).toHaveAttribute('href', '/verify')
-  await page.getByRole('link', { name: 'Agent developer guide' }).click()
+  await page.getByRole('link', { name: 'Agent integration guide' }).click()
   await expect(page).toHaveURL(/\/developers$/)
-  await expect(page.getByRole('heading', { level: 1, name: 'One Agent action, from proposal to proof.' })).toBeFocused()
+  await expect(page.getByRole('heading', { level: 1, name: 'Add verifiable action evidence to your Agent flow.' })).toBeFocused()
 })
