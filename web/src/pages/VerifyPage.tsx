@@ -287,16 +287,16 @@ export function VerifyPage() {
     verifiedWithTrust
   );
   const displayStatus = complete
-    ? "VALID"
+    ? "LOCAL CHECKS PASSED"
     : !result?.valid
-      ? "INVALID"
+      ? "CHECKS FAILED"
       : externalPending
         ? "EXTERNAL CHECK REQUIRED"
         : !verifiedWithTrust
           ? "TRUST SOURCE REQUIRED"
-          : "PARTIAL REVIEW";
+          : "REVIEW INCOMPLETE";
   const verdictTitle = complete
-    ? "Verified within scope."
+    ? "Local checks passed within scope."
     : !result?.valid
       ? "Evidence did not verify."
       : externalPending
@@ -305,7 +305,7 @@ export function VerifyPage() {
           ? "Confirm the trust source."
           : "Confirm the issuer trust source.";
   const verdictNext = complete
-    ? "Keep the local report with the evidence and review the claim boundaries below."
+    ? "Review the claim boundaries below. This result does not assess transaction safety or Agent trust."
     : !result?.valid
       ? "Check the imported bytes and independently selected trust configuration before relying on this evidence."
       : externalPending
@@ -315,7 +315,7 @@ export function VerifyPage() {
           : "Review the remaining relationship or protocol checks before using this as a complete result.";
 
   return (
-    <PublicToolShell>
+    <PublicToolShell className="page-verify">
       <a
         aria-hidden="true"
         download={pendingEvidenceExport?.filename}
@@ -323,9 +323,8 @@ export function VerifyPage() {
         href={pendingEvidenceExport?.url}
         ref={evidenceExportLink}
       />
-      <PageHeader eyebrow="VERIFIED ACTION / REVIEW" title="Verify receipt">
-        Import a PriorSeal receipt or verification bundle. Verification runs locally; pasted
-        evidence and trust profiles are not sent to the API.
+      <PageHeader eyebrow="RECEIPT VERIFICATION / LOCAL" title="Verify a PriorSeal receipt.">
+        Import a receipt or verification bundle. Signature and evidence checks run in this browser; imported evidence and trust profiles are not sent to PriorSeal’s API.
       </PageHeader>
       <div className="verify-sequence" aria-label="Local review stages">
         <div>
@@ -711,7 +710,7 @@ export function VerifyPage() {
               <span>REMAINING SCOPE</span>
               <strong>
                 {complete
-                  ? "Local scope complete"
+                  ? "No external chain check pending"
                   : !result.valid
                     ? "Invalid"
                     : externalPending

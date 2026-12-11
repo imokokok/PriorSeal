@@ -1,5 +1,5 @@
 import { cloneElement, isValidElement, useId, useState, type ReactElement, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, NavLink } from 'react-router-dom'
 import { PriorSealMark } from './brand'
 import { short } from './lib/format'
 
@@ -28,12 +28,16 @@ export function Field({ label, hint, error, children }: { label: string; hint?: 
 }
 export function PageHeader({ eyebrow, title, children, actions }: { eyebrow?: string; title: string; children?: ReactNode; actions?: ReactNode }) { return <div className="page-header"><div className="page-heading">{eyebrow && <p className="eyebrow">{eyebrow}</p>}<h1 data-route-heading tabIndex={-1}>{title}</h1>{children && <p className="lede">{children}</p>}</div>{actions && <div className="header-actions">{actions}</div>}</div> }
 
-export function PublicToolShell({ children }: { children: ReactNode }) {
+export function PublicToolShell({ children, className = '' }: { children: ReactNode; className?: string }) {
   return <div className="public-tool-shell">
     <header className="public-tool-header">
       <Logo />
-      <nav aria-label="PriorSeal navigation"><Link to="/developers">Integrate</Link><Link to="/verify">Verify</Link></nav>
+      <nav aria-label="PriorSeal navigation">
+        <NavLink to="/" end>Overview</NavLink>
+        <NavLink to="/verify">Verify</NavLink>
+        <NavLink to="/developers">Developers</NavLink>
+      </nav>
     </header>
-    <main id="main-content" className="public-tool-main">{children}</main>
+    <main id="main-content" className={'public-tool-main ' + className}>{children}</main>
   </div>
 }

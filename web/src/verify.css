@@ -1,3 +1,9 @@
+.page-verify .verify-sequence { margin: 0 0 18px; padding: 14px 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--ink); }
+.page-verify .verify-sequence > div { min-width: 0; padding: 0 18px; display: grid; align-content: center; gap: 7px; border-right: 1px solid var(--rule); }
+.page-verify .verify-sequence > div:first-child { padding-left: 0; }
+.page-verify .verify-sequence > div:last-child { padding-right: 0; border-right: 0; }
+.page-verify .verify-sequence span { color: var(--wine); font: 600 9px "JetBrains Mono", monospace; letter-spacing: .08em; }
+.page-verify .verify-sequence strong { font: 400 19px/1.12 "Iowan Old Style", Baskerville, Georgia, serif; }
 .verifier-issuer-registry { scroll-margin-top: 24px; }
 .verifier-issuer-registry > summary { color: var(--wine); }
 .verifier-issuer-registry > .panel-copy { max-width: 720px; color: var(--muted); font-size: 12px; line-height: 1.6; }
@@ -11,5 +17,9 @@
 .verifier-registry-table .code-value { display: flex; }
 
 @media (max-width: 720px) {
+  .page-verify .verify-sequence { grid-template-columns: 1fr; }
+  .page-verify .verify-sequence > div, .page-verify .verify-sequence > div:first-child, .page-verify .verify-sequence > div:last-child { padding: 11px 0; border-right: 0; border-bottom: 1px solid var(--rule-soft); }
+  .page-verify .verify-sequence > div:last-child { border-bottom: 0; }
+  .page-verify .verify-sequence strong { font-size: 17px; }
   .verify-layout > .verify-trust .verifier-registry-summary { grid-template-columns: 1fr; }
 }

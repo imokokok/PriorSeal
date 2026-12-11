@@ -6,7 +6,7 @@ export function PublicNotFoundPage() {
   return <main id="main-content" className="public-document public-missing">
     <header className="public-document__nav">
       <Link className="logo" to="/" aria-label="PriorSeal home"><span className="logo-symbol"><PriorSealMark /></span><span className="logo-type">PriorSeal<small>Verified Action</small></span></Link>
-      <Link to="/developers">Agent developer guide</Link>
+      <Link to="/developers">Agent integration guide</Link>
     </header>
     <article>
       <span className="outcome-index">PRIORSEAL / 404</span>
