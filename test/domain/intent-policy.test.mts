@@ -84,7 +84,21 @@ test('solana transaction intents admit by CAIP-2 chain reference', () => {
   assert.throws(() => parsePolicyDocument({ ...policy, allowedChainIds: [0] }));
 });
 
-test('new policy documents reject retired venue profiles', () => {
-  assert.throws(() => parsePolicyDocument({ allowedChainIds: ['hyperliquid:mainnet'] }), /chainId/);
-  assert.throws(() => parsePolicyDocument({ allowedActions: ['HYPERLIQUID_SPOT_IOC_ORDER'] }), /supported EVM or Solana action/);
+test('legacy policy secrets discard retired HyperEVM and Hyperliquid entries while keeping supported restrictions', () => {
+  const solana = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
+  const policy = parsePolicyDocument({
+    policyId: 'priorseal-public-beta-v4',
+    allowedChainIds: [1, 56, 8453, 42161, 999, solana, 'hyperliquid:mainnet'],
+    allowedActions: ['TRANSFER', 'CONTRACT_CALL', 'SOLANA_TRANSACTION', 'HYPERLIQUID_SPOT_IOC_ORDER'],
+  });
+  assert.deepEqual(policy, {
+    policyId: 'priorseal-public-beta-v4',
+    allowedChainIds: [1, 56, 8453, 42161, solana],
+    allowedActions: ['TRANSFER', 'CONTRACT_CALL', 'SOLANA_TRANSACTION'],
+  });
+});
+
+test('legacy policy secrets fail closed when an allowlist contains only retired entries', () => {
+  assert.throws(() => parsePolicyDocument({ allowedChainIds: [999, 'hyperliquid:mainnet'] }), /contains only retired entries/);
+  assert.throws(() => parsePolicyDocument({ allowedActions: ['HYPERLIQUID_SPOT_IOC_ORDER'] }), /contains only retired entries/);
 });

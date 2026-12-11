@@ -5,6 +5,8 @@ import { chainId, evmAddress, protocolId, uintString } from "../../domain/values
 import { buildWitnessPolicy } from "../../domain/witness.mjs";
 import { buildTimestampPolicy } from "../../domain/rfc3161.mjs";
 import { SOLANA_MAINNET_CAIP2 } from "../../domain/solana.mjs";
+const RETIRED_POLICY_CHAIN_REFERENCES = /* @__PURE__ */ new Set([999, "999", "eip155:999", "hyperliquid:mainnet"]);
+const RETIRED_POLICY_ACTIONS = /* @__PURE__ */ new Set(["HYPERLIQUID_SPOT_IOC_ORDER"]);
 function readPolicyFile(file) {
   if (!file) return null;
   return parsePolicyDocument(JSON.parse(readFileSync(file, "utf8")));
@@ -15,8 +17,8 @@ function parsePolicyDocument(policy) {
   policy = assertOnlyFields(policy, ["policyId", "principals", "allowedChainIds", "allowedActions", "allowedAssets", "allowedSenders", "allowedRecipients", "maxAmount", "maxValiditySeconds", "minConfirmations", "maxToleratedReorgDepth", "finalityRequirement", "requireDistinctAuthorizerAndExecutor", "witnessQuorum", "timestampPolicy"], "policy");
   const document = policy;
   const policyId = document.policyId == null ? void 0 : protocolId(document.policyId, "policy.policyId");
-  const allowedChainIds = normalizeList(document.allowedChainIds, "policy.allowedChainIds", policyChainReference);
-  const allowedActions = normalizeList(document.allowedActions, "policy.allowedActions", policyAction);
+  const allowedChainIds = normalizePolicyList(document.allowedChainIds, "policy.allowedChainIds", policyChainReference, RETIRED_POLICY_CHAIN_REFERENCES);
+  const allowedActions = normalizePolicyList(document.allowedActions, "policy.allowedActions", policyAction, RETIRED_POLICY_ACTIONS);
   const allowedAssets = normalizeList(document.allowedAssets, "policy.allowedAssets", assetId);
   const allowedSenders = normalizeList(document.allowedSenders, "policy.allowedSenders", (value) => evmAddress(value, "policy.allowedSenders entry"));
   const allowedRecipients = normalizeList(document.allowedRecipients, "policy.allowedRecipients", (value) => evmAddress(value, "policy.allowedRecipients entry"));
@@ -60,6 +62,16 @@ function normalizeList(value, field, normalize) {
   if (value === void 0) return void 0;
   if (!Array.isArray(value)) throw new TypeError(`${field} must be an array`);
   const normalized = value.map(normalize);
+  const identities = normalized.map((entry) => String(entry).toLowerCase());
+  if (new Set(identities).size !== identities.length) throw new TypeError(`${field} contains duplicate entries`);
+  return normalized;
+}
+function normalizePolicyList(value, field, normalize, retired) {
+  if (value === void 0) return void 0;
+  if (!Array.isArray(value)) throw new TypeError(`${field} must be an array`);
+  const active = value.filter((entry) => !retired.has(entry));
+  if (value.length > 0 && active.length === 0) throw new TypeError(`${field} contains only retired entries`);
+  const normalized = active.map(normalize);
   const identities = normalized.map((entry) => String(entry).toLowerCase());
   if (new Set(identities).size !== identities.length) throw new TypeError(`${field} contains duplicate entries`);
   return normalized;
