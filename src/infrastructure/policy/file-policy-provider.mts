@@ -5,6 +5,12 @@ import { buildWitnessPolicy } from '../../domain/witness.mjs';
 import { buildTimestampPolicy } from '../../domain/rfc3161.mjs';
 import { SOLANA_MAINNET_CAIP2 } from '../../domain/solana.mjs';
 
+// Worker policy is write-only and survives code-only deploys. Strip known retired
+// HyperEVM/Hyperliquid allowlist entries from mixed legacy policies; reject a
+// list made only of retired entries so removing a restriction can never widen it.
+const RETIRED_POLICY_CHAIN_REFERENCES = new Set<unknown>([999, '999', 'eip155:999', 'hyperliquid:mainnet']);
+const RETIRED_POLICY_ACTIONS = new Set<unknown>(['HYPERLIQUID_SPOT_IOC_ORDER']);
+
 export function readPolicyFile(file: string | null | undefined) {
   if (!file) return null;
   return parsePolicyDocument(JSON.parse(readFileSync(file, 'utf8')));
@@ -16,8 +22,8 @@ export function parsePolicyDocument(policy: unknown) {
   policy = assertOnlyFields(policy, ['policyId', 'principals', 'allowedChainIds', 'allowedActions', 'allowedAssets', 'allowedSenders', 'allowedRecipients', 'maxAmount', 'maxValiditySeconds', 'minConfirmations', 'maxToleratedReorgDepth', 'finalityRequirement', 'requireDistinctAuthorizerAndExecutor', 'witnessQuorum', 'timestampPolicy'], 'policy');
   const document = policy as Record<string, unknown>;
   const policyId = document.policyId == null ? undefined : protocolId(document.policyId, 'policy.policyId');
-  const allowedChainIds = normalizeList(document.allowedChainIds, 'policy.allowedChainIds', policyChainReference);
-  const allowedActions = normalizeList(document.allowedActions, 'policy.allowedActions', policyAction);
+  const allowedChainIds = normalizePolicyList(document.allowedChainIds, 'policy.allowedChainIds', policyChainReference, RETIRED_POLICY_CHAIN_REFERENCES);
+  const allowedActions = normalizePolicyList(document.allowedActions, 'policy.allowedActions', policyAction, RETIRED_POLICY_ACTIONS);
   const allowedAssets = normalizeList(document.allowedAssets, 'policy.allowedAssets', assetId);
   const allowedSenders = normalizeList(document.allowedSenders, 'policy.allowedSenders', (value) => evmAddress(value, 'policy.allowedSenders entry'));
   const allowedRecipients = normalizeList(document.allowedRecipients, 'policy.allowedRecipients', (value) => evmAddress(value, 'policy.allowedRecipients entry'));
@@ -62,6 +68,17 @@ function normalizeList<T>(value: unknown, field: string, normalize: (entry: unkn
   if (value === undefined) return undefined;
   if (!Array.isArray(value)) throw new TypeError(`${field} must be an array`);
   const normalized = value.map(normalize);
+  const identities = normalized.map((entry) => String(entry).toLowerCase());
+  if (new Set(identities).size !== identities.length) throw new TypeError(`${field} contains duplicate entries`);
+  return normalized;
+}
+
+function normalizePolicyList<T>(value: unknown, field: string, normalize: (entry: unknown) => T, retired: ReadonlySet<unknown>): T[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw new TypeError(`${field} must be an array`);
+  const active = value.filter((entry: unknown) => !retired.has(entry));
+  if (value.length > 0 && active.length === 0) throw new TypeError(`${field} contains only retired entries`);
+  const normalized = active.map(normalize);
   const identities = normalized.map((entry) => String(entry).toLowerCase());
   if (new Set(identities).size !== identities.length) throw new TypeError(`${field} contains duplicate entries`);
   return normalized;
