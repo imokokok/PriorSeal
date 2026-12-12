@@ -94,10 +94,10 @@ function createHttpServer({ rpcChainIds, proofMode, store = createMemoryStore(),
             accept: typeof req.headers.accept === "string" ? req.headers.accept : void 0
           },
           execute: async ({ name, arguments: toolArguments }) => {
-            const metered = async (meteredPath, operation) => {
+            const metered = async (meteredPath, operation, requestKeyOverride) => {
               if (agentMeter) {
                 const credential = typeof req.headers["x-priorseal-agent-key"] === "string" ? req.headers["x-priorseal-agent-key"] : void 0;
-                const requestKey = typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : void 0;
+                const requestKey = requestKeyOverride ?? (typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : void 0);
                 const authorized = await agentMeter.authorize({ method: "POST", pathname: meteredPath, credential, requestKey, now: now() });
                 meterReservation = authorized?.reservation;
                 meterOutcome = false;
@@ -130,11 +130,12 @@ function createHttpServer({ rpcChainIds, proofMode, store = createMemoryStore(),
               return { authorization, typedData };
             }
             if (name === "priorseal_accept_authorization") {
-              const input = mcpInput(toolArguments, "authorization acceptance");
+              const { input, idempotencyKey } = mcpStatefulInput(toolArguments, "authorization acceptance");
+              const requestKey = idempotencyKey ?? (typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : void 0);
               return metered("/v1/authorizations", async () => {
-                const result = await authorizeIntent({ input, idempotencyKey: typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : void 0, store, privateKeyPem, issuer, keyId, policy, audience: authorizationAudience, verifyContractSignature, timestampProvider, requireTimestamp, witnessProvider, requireWitnessQuorum, now });
+                const result = await authorizeIntent({ input, idempotencyKey: requestKey, store, privateKeyPem, issuer, keyId, policy, audience: authorizationAudience, verifyContractSignature, timestampProvider, requireTimestamp, witnessProvider, requireWitnessQuorum, now });
                 return result.response;
-              });
+              }, requestKey);
             }
             if (name === "priorseal_get_authorization") {
               const authorizationId = mcpIdentifier(toolArguments, "authorizationId", "authorization");
@@ -143,19 +144,20 @@ function createHttpServer({ rpcChainIds, proofMode, store = createMemoryStore(),
               return record;
             }
             if (name === "priorseal_observe_execution") {
-              const input = mcpInput(toolArguments, "execution observation");
+              const { input, idempotencyKey } = mcpStatefulInput(toolArguments, "execution observation");
+              const requestKey = idempotencyKey ?? (typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : void 0);
               return metered("/v1/executions/observe", async () => {
-                const result = await observeExecution({ input, store, observer, signal: deadline.signal, privateKeyPem, issuer, keyId, publicKeyPem, idempotencyKey: typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : void 0, transparencyProvider, authorizationAudience, verifyContractSignature, now });
+                const result = await observeExecution({ input, store, observer, signal: deadline.signal, privateKeyPem, issuer, keyId, publicKeyPem, idempotencyKey: requestKey, transparencyProvider, authorizationAudience, verifyContractSignature, now });
                 const response2 = result.response;
                 let observationJob = null;
                 if (observationWorker && ["PENDING", "NOT_FOUND", "RPC_ERROR", "RPC_TIMEOUT"].includes(response2.observation.status)) {
                   if (typeof input.txHash !== "string") throw new PriorSealError("INVALID_REQUEST", "Observation transaction hash is required");
-                  const observationCycle = typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : requestId;
+                  const observationCycle = requestKey ?? requestId;
                   const observationFingerprint = hashJson(input);
                   observationJob = await observationWorker.enqueuePersistent({ ...input, txHash: input.txHash, idempotencyKey: `observation:${observationFingerprint}:${observationCycle}`, coalesceKey: `observation:${observationFingerprint}` });
                 }
                 return includeEvidenceBundleForMeteredObservation({ ...response2, ...observationJob ? { observationJob } : {} }, meterReservation, issuer, keyRegistry, Math.floor(now() / 1e3));
-              });
+              }, requestKey);
             }
             if (name === "priorseal_get_observation_job") {
               const jobId = mcpIdentifier(toolArguments, "jobId", "observation job");
@@ -656,6 +658,15 @@ function mcpInput(argumentsValue, context) {
   assertOnlyFields(argumentsValue, ["input"], `PriorSeal MCP ${context} arguments`);
   if (!isRecord(argumentsValue.input)) throw new PriorSealError("INVALID_REQUEST", `PriorSeal MCP ${context} requires an input object`);
   return argumentsValue.input;
+}
+function mcpStatefulInput(argumentsValue, context) {
+  assertOnlyFields(argumentsValue, ["input", "idempotencyKey"], `PriorSeal MCP ${context} arguments`);
+  if (!isRecord(argumentsValue.input)) throw new PriorSealError("INVALID_REQUEST", `PriorSeal MCP ${context} requires an input object`);
+  const idempotencyKey = argumentsValue.idempotencyKey;
+  if (idempotencyKey !== void 0 && (typeof idempotencyKey !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(idempotencyKey))) {
+    throw new PriorSealError("INVALID_REQUEST", `PriorSeal MCP ${context} requires a valid idempotencyKey`);
+  }
+  return { input: argumentsValue.input, idempotencyKey };
 }
 function mcpIdentifier(argumentsValue, field, context) {
   assertOnlyFields(argumentsValue, [field], `PriorSeal MCP ${context} arguments`);

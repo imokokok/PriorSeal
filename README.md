@@ -20,6 +20,7 @@ The Agent application or runtime is the primary customer and integration target.
 
 | Goal | Where to go |
 | --- | --- |
+| Install PriorSeal in an Agent | [Verified Action plugin and installation guide](docs/integrations/priorseal-verified-action.md) |
 | Integrate an Agent workflow | [Developer guide](https://priorseal.xyz/developers), [MCP guide](https://priorseal.xyz/integrations/mcp), and [SDK guide](sdk/README.md) |
 | Inspect or verify a receipt | [Public verifier](https://priorseal.xyz/verify); see the [offline example](#try-and-verify) to verify locally. |
 | Integrate a bounded action from TypeScript | [SDK guide](sdk/README.md) and [published SDK](https://www.npmjs.com/package/priorseal-sdk) |
