@@ -1,0 +1,32 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "priorseal-verified-action",
+  "version": "0.1.0",
+  "description": "Prepare bounded authorization for onchain Agent actions and retrieve portable execution evidence through PriorSeal.",
+  "author": {
+    "name": "PriorSeal",
+    "url": "https://priorseal.xyz"
+  },
+  "homepage": "https://priorseal.xyz/integrations/mcp",
+  "repository": "https://github.com/imokokok/PriorSeal",
+  "license": "MIT",
+  "keywords": ["agent", "onchain", "authorization", "evidence", "mcp"],
+  "extensions": {
+    "com.openai": {
+      "onboardingSkill": "./skills/priorseal-verified-action/SKILL.md",
+      "interface": {
+        "displayName": "PriorSeal Verified Action",
+        "shortDescription": "Authorize exact onchain actions and review execution evidence.",
+        "longDescription": "Connect an Agent to PriorSeal for bounded principal authorization, execution observation, and portable receipt verification. The principal controls signing and the Agent integrator controls transaction execution.",
+        "developerName": "PriorSeal",
+        "category": "Productivity",
+        "capabilities": ["Read", "Write"],
+        "websiteURL": "https://priorseal.xyz",
+        "defaultPrompt": [
+          "Use PriorSeal to prepare a bounded authorization for this onchain action and explain exactly what the principal would sign.",
+          "Help me inspect and independently verify this PriorSeal execution receipt."
+        ]
+      }
+    }
+  }
+}

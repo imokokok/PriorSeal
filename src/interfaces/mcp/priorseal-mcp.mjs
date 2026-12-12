@@ -10,9 +10,9 @@ const TOOLS = Object.freeze([
   tool("priorseal_get_capabilities", "Read the live PriorSeal deployment capabilities before preparing one bounded Agent action.", { type: "object", additionalProperties: false }, READ_ONLY_ANNOTATIONS),
   tool("priorseal_prepare_authorization", "Canonicalize a bounded authorization and return the exact EIP-712 typed data or Solana message for a human-controlled principal to sign. This is read-only and never signs, submits, or executes a transaction.", inputSchema("The complete PriorSeal authorization preparation request."), PREPARATION_ANNOTATIONS),
   tool("priorseal_prepare_controlled_execution", "Prepare the Seal stage of one Verified Action together with deployment capabilities and a safe handoff plan for Witness, Match, and Review. A human-controlled principal must still sign; this never accepts an authorization, signs, submits, or executes a transaction.", inputSchema("The complete Verified Action preparation request."), PREPARATION_ANNOTATIONS),
-  tool("priorseal_accept_authorization", "Verify and persist a principal-signed authorization. This can consume configured Agent credits and changes service state; send an idempotency key. It never signs, submits, or executes a transaction.", inputSchema("The complete signed PriorSeal authorization request."), STATE_CHANGE_ANNOTATIONS),
+  tool("priorseal_accept_authorization", "Verify and persist a principal-signed authorization. This can consume configured Agent credits and changes service state; provide a unique idempotencyKey for this logical operation and reuse it only when retrying the same operation. It never signs, submits, or executes a transaction.", statefulInputSchema("The complete signed PriorSeal authorization request."), STATE_CHANGE_ANNOTATIONS),
   tool("priorseal_get_authorization", "Read an accepted authorization by its identifier.", identifierSchema("authorizationId", "PriorSeal authorization identifier."), READ_ONLY_ANNOTATIONS),
-  tool("priorseal_observe_execution", "Persist an observation request for an already-submitted EVM or Solana transaction, then issue evidence when configured observation completes. A successful metered observation includes its first portable evidence bundle. This can consume configured Agent credits; send an idempotency key. It never broadcasts a transaction.", inputSchema("The complete PriorSeal execution-observation request."), STATE_CHANGE_ANNOTATIONS),
+  tool("priorseal_observe_execution", "Persist an observation request for an already-submitted EVM or Solana transaction, then issue evidence when configured observation completes. A successful metered observation includes its first portable evidence bundle. This can consume configured Agent credits; provide a unique idempotencyKey for this logical operation and reuse it only when retrying the same operation. It never broadcasts a transaction.", statefulInputSchema("The complete PriorSeal execution-observation request."), STATE_CHANGE_ANNOTATIONS),
   tool("priorseal_get_observation_job", "Read the durable status of an automatic finality-observation job.", identifierSchema("jobId", "PriorSeal observation job identifier."), READ_ONLY_ANNOTATIONS),
   tool("priorseal_get_receipt", "Read a signed execution receipt by its identifier.", identifierSchema("receiptId", "PriorSeal receipt identifier."), READ_ONLY_ANNOTATIONS),
   tool("priorseal_get_evidence_bundle", "Read the portable Review evidence bundle for a receipt. The bundle is evidence only; verify it locally with issuer-key trust established through a separate source.", identifierSchema("receiptId", "PriorSeal receipt identifier."), READ_ONLY_ANNOTATIONS),
@@ -73,6 +73,17 @@ function tool(name, description, inputSchema2, annotations) {
 }
 function inputSchema(description) {
   return { type: "object", properties: { input: { type: "object", description } }, required: ["input"], additionalProperties: false };
+}
+function statefulInputSchema(description) {
+  return {
+    type: "object",
+    properties: {
+      input: { type: "object", description },
+      idempotencyKey: { type: "string", minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$", description: "Unique key for this logical action. Reuse it only when retrying that same action. Required when the deployment meters this operation." }
+    },
+    required: ["input"],
+    additionalProperties: false
+  };
 }
 function identifierSchema(name, description) {
   return { type: "object", properties: { [name]: { type: "string", minLength: 1, description } }, required: [name], additionalProperties: false };

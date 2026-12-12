@@ -1,0 +1,20 @@
+{
+  "name": "priorseal-agents",
+  "interface": {
+    "displayName": "PriorSeal"
+  },
+  "plugins": [
+    {
+      "name": "priorseal-verified-action",
+      "source": {
+        "source": "local",
+        "path": "./plugins/priorseal-verified-action"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_USE"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
