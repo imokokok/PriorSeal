@@ -1,0 +1,30 @@
+.page-pricing .pricing-pack { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(220px, .7fr); align-items: end; gap: 28px; }
+.pricing-label { margin: 0; color: var(--wine); font: 600 10px/1.5 "JetBrains Mono", monospace; letter-spacing: .09em; text-transform: uppercase; }
+.pricing-pack h2 { margin: 12px 0 0; font: 400 clamp(34px, 4vw, 50px)/1.02 "Iowan Old Style", Baskerville, Georgia, serif; letter-spacing: -.04em; }
+.pricing-pack > div:first-child > p:last-child { max-width: 590px; margin: 10px 0 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.pricing-pack__amount { display: flex; flex-direction: column; align-items: flex-start; gap: 7px; }
+.pricing-pack__amount > span { color: var(--muted); font: 600 10px "JetBrains Mono", monospace; letter-spacing: .08em; }
+.pricing-pack__amount strong { font: 400 40px/1 "Iowan Old Style", Baskerville, Georgia, serif; }
+.pricing-pack__amount small { color: var(--muted); font-size: 11px; }
+.pricing-section { margin-top: 50px; }
+.pricing-section__header { margin-bottom: 18px; display: grid; grid-template-columns: minmax(260px, .8fr) minmax(300px, 1.2fr); align-items: end; gap: 30px; }
+.pricing-section__header h2, .pricing-included h2, .pricing-boundary h2 { margin: 9px 0 0; font: 400 clamp(30px, 3.3vw, 44px)/1.04 "Iowan Old Style", Baskerville, Georgia, serif; letter-spacing: -.04em; }
+.pricing-section__header > p, .pricing-included p, .pricing-boundary p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.65; }
+.pricing-operations { margin: 0; border-top: 1px solid var(--ink); }
+.pricing-operation { padding: 18px 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(135px, auto); gap: 20px; border-bottom: 1px solid var(--rule); }
+.pricing-operation dt, .pricing-operation dd { margin: 0; }
+.pricing-operation dt strong, .pricing-operation dd strong { display: block; font-size: 13px; font-weight: 650; }
+.pricing-operation dt span { display: block; margin-top: 5px; color: var(--muted); font-size: 11px; line-height: 1.55; }
+.pricing-operation dd { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; text-align: right; white-space: nowrap; }
+.pricing-operation dd span { color: var(--muted); font-size: 11px; }
+.pricing-included { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, .8fr); gap: 30px; }
+.pricing-included ul { margin: 0; padding-left: 18px; display: grid; gap: 10px; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.pricing-boundary { margin-top: 50px; padding: 23px 0 0; display: grid; grid-template-columns: minmax(260px, .8fr) minmax(300px, 1.2fr); gap: 30px; border-top: 1px solid var(--wine); }
+.pricing-boundary p + p { margin-top: 12px; }
+@media (max-width: 720px) {
+  .page-pricing .pricing-pack, .pricing-section__header, .pricing-included, .pricing-boundary { grid-template-columns: 1fr; }
+  .pricing-pack__amount { padding-top: 10px; }
+  .pricing-section__header { gap: 13px; }
+  .pricing-operation { grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
+  .pricing-operation dd { min-width: 100px; }
+}
