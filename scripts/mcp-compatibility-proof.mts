@@ -13,7 +13,7 @@ function exitForFailure(error: unknown): number {
 
 const endpointPath = '/mcp';
 const expectedTools = [
-  'priorseal_get_capabilities', 'priorseal_prepare_authorization', 'priorseal_prepare_controlled_execution', 'priorseal_accept_authorization', 'priorseal_get_authorization',
+  'priorseal_get_capabilities', 'priorseal_prepare_authorization', 'priorseal_prepare_controlled_execution', 'priorseal_get_service_credits', 'priorseal_accept_authorization', 'priorseal_get_authorization',
   'priorseal_observe_execution', 'priorseal_get_observation_job', 'priorseal_get_receipt', 'priorseal_get_evidence_bundle', 'priorseal_verify_receipt',
 ];
 
