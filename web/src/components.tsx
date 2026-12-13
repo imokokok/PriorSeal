@@ -36,6 +36,7 @@ export function PublicToolShell({ children, className = '' }: { children: ReactN
         <NavLink to="/" end>Overview</NavLink>
         <NavLink to="/verify">Verify</NavLink>
         <NavLink to="/developers">Developers</NavLink>
+        <NavLink to="/pricing">Pricing</NavLink>
       </nav>
     </header>
     <main id="main-content" className={'public-tool-main ' + className}>{children}</main>
