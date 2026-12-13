@@ -12,6 +12,7 @@ const expectedTools = [
   "priorseal_get_capabilities",
   "priorseal_prepare_authorization",
   "priorseal_prepare_controlled_execution",
+  "priorseal_get_service_credits",
   "priorseal_accept_authorization",
   "priorseal_get_authorization",
   "priorseal_observe_execution",
