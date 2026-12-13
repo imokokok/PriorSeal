@@ -147,7 +147,7 @@ export function createHttpServer({ rpcChainIds, proofMode, store = createMemoryS
       }
       const bearer = bearerToken(req.headers.authorization);
       const oauthPrincipal = bearer && walletOAuth ? await walletOAuth.authenticateAccessToken(bearer) : null;
-      if (bearer && walletOAuth && !oauthPrincipal && path !== '/mcp') return respond(401, { error: 'invalid_token', error_description: 'PriorSeal access token is invalid or expired' }, { 'www-authenticate': 'Bearer resource_metadata="https://priorseal.xyz/.well-known/oauth-protected-resource", error="invalid_token"' });
+      if (bearer && walletOAuth && !oauthPrincipal) return respond(401, { error: 'invalid_token', error_description: 'PriorSeal access token is invalid or expired' }, { 'www-authenticate': 'Bearer resource_metadata="https://priorseal.xyz/.well-known/oauth-protected-resource", error="invalid_token"' });
       const body = req.method === 'POST' ? await readJsonBody(req, maxBodyBytes, deadline.signal) : {};
       if (req.method === 'POST' && path === '/mcp') {
         const response = await handlePriorSealMcpRequest(body, {

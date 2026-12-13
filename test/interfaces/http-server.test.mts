@@ -13,6 +13,8 @@ import { authorizationTypedData, buildAuthorization } from '../../src/index.mjs'
 import { parseX402Config } from '../../src/infrastructure/payments/x402-exact-evm.mjs';
 import { parseX402CreditPacks } from '../../src/application/commerce/x402-credit-packs.mjs';
 import { agentCredentialHash, createAgentMeter, parseAgentMeterConfig } from '../../src/application/commerce/agent-meter.mjs';
+import { createD1McpOAuthStore } from '../../src/infrastructure/persistence/d1-mcp-oauth-store.mjs';
+import { testD1 } from '../support/d1.mjs';
 import { privateKeyToAccount } from 'viem/accounts';
 
 const sender = `0x${'a'.repeat(40)}`;
@@ -88,8 +90,8 @@ type MockResponse = EventEmitter & {
   end(value?: string | Buffer): void;
 };
 
-async function serverFor(testContext: TestContext) {
-  const server = createHttpServer({ observer: async () => ({ chainId: 8453, txHash: `0x${'1'.repeat(64)}`, status: 'PENDING', sender, recipient, finalityState: 'PENDING' }) as unknown as ObserverResult });
+async function serverFor(testContext: TestContext, options: ServerOptions = {}) {
+  const server = createHttpServer({ observer: async () => ({ chainId: 8453, txHash: `0x${'1'.repeat(64)}`, status: 'PENDING', sender, recipient, finalityState: 'PENDING' }) as unknown as ObserverResult, ...options });
   testContext.after(() => server.close()); return server;
 }
 async function request(server: TestServer, path: string, { method = 'GET', headers = {}, body, stream }: RequestOptions = {}) {
@@ -125,6 +127,25 @@ test('MCP service-credit reads return the required wallet OAuth scope challenge'
   assert.equal(response.status, 200);
   assert.match(body.result._meta['mcp/www_authenticate'][0]!, /resource_metadata="https:\/\/priorseal\.xyz\/\.well-known\/oauth-protected-resource"/);
   assert.match(body.result._meta['mcp/www_authenticate'][0]!, /scope="priorseal:read"/);
+});
+
+test('MCP rejects an invalid bearer token before dispatching any request', async (t) => {
+  const fixture = testD1();
+  t.after(() => fixture.sqlite.close());
+  const meterConfig = parseAgentMeterConfig({
+    schema: 'priorseal.agent-meter.v1', creditUnitUsd: '0.01',
+    operatorCredentialHash: agentCredentialHash('oauth-http-test-operator-secret-with-sufficient-length'), accounts: [], routes: [],
+  });
+  assert.ok(meterConfig);
+  const agentMeter = createAgentMeter(meterConfig, createMemoryStore());
+  assert.ok(agentMeter);
+  const server = await serverFor(t, { oauthStore: createD1McpOAuthStore(fixture.database), agentMeter });
+  const response = await request(server, '/mcp', {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer psat_${'x'.repeat(43)}` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+  });
+  assert.equal(response.status, 401);
+  assert.match(response.headers['www-authenticate']!, /error="invalid_token"/);
 });
 
 function paymentRequired(response: { headers: Record<string, string> }): Record<string, unknown> {
