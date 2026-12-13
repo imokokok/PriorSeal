@@ -7,9 +7,13 @@
       "extensions": {
         "com.openai": {
           "auth": {
-            "type": "api_key",
-            "headerScheme": "custom_header",
-            "headerName": "x-priorseal-agent-key"
+            "type": "mixed",
+            "authorizationUrl": "https://priorseal.xyz/oauth/authorize",
+            "tokenUrl": "https://priorseal.xyz/oauth/token",
+            "registrationUrl": "https://priorseal.xyz/oauth/register",
+            "client": { "mode": "dcr" },
+            "resource": "https://priorseal.xyz/mcp",
+            "baseScopes": ["priorseal:read", "priorseal:act"]
           }
         }
       }

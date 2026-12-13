@@ -24,9 +24,10 @@ const TOOLS = Object.freeze([
   tool('priorseal_get_capabilities', 'Read the live PriorSeal deployment capabilities before preparing one bounded Agent action.', { type: 'object', additionalProperties: false }, READ_ONLY_ANNOTATIONS),
   tool('priorseal_prepare_authorization', 'Canonicalize a bounded authorization and return the exact EIP-712 typed data or Solana message for a human-controlled principal to sign. This is read-only and never signs, submits, or executes a transaction.', inputSchema('The complete PriorSeal authorization preparation request.'), PREPARATION_ANNOTATIONS),
   tool('priorseal_prepare_controlled_execution', 'Prepare the Seal stage of one Verified Action together with deployment capabilities and a safe handoff plan for Witness, Match, and Review. A human-controlled principal must still sign; this never accepts an authorization, signs, submits, or executes a transaction.', inputSchema('The complete Verified Action preparation request.'), PREPARATION_ANNOTATIONS),
-  tool('priorseal_accept_authorization', 'Verify and persist a principal-signed authorization. This can consume configured Agent credits and changes service state; provide a unique idempotencyKey for this logical operation and reuse it only when retrying the same operation. It never signs, submits, or executes a transaction.', statefulInputSchema('The complete signed PriorSeal authorization request.'), STATE_CHANGE_ANNOTATIONS),
+  oauthToolWithScope('priorseal_get_service_credits', 'Read the connected PriorSeal service-credit balance and the fixed x402 credit pack. This does not start a payment.', { type: 'object', properties: {}, additionalProperties: false }, READ_ONLY_ANNOTATIONS, 'priorseal:read'),
+  oauthTool('priorseal_accept_authorization', 'Verify and persist a principal-signed authorization. This can consume configured Agent credits and changes service state; provide a unique idempotencyKey for this logical operation and reuse it only when retrying the same operation. It never signs, submits, or executes a transaction.', statefulInputSchema('The complete signed PriorSeal authorization request.'), STATE_CHANGE_ANNOTATIONS),
   tool('priorseal_get_authorization', 'Read an accepted authorization by its identifier.', identifierSchema('authorizationId', 'PriorSeal authorization identifier.'), READ_ONLY_ANNOTATIONS),
-  tool('priorseal_observe_execution', 'Persist an observation request for an already-submitted EVM or Solana transaction, then issue evidence when configured observation completes. A successful metered observation includes its first portable evidence bundle. This can consume configured Agent credits; provide a unique idempotencyKey for this logical operation and reuse it only when retrying the same operation. It never broadcasts a transaction.', statefulInputSchema('The complete PriorSeal execution-observation request.'), STATE_CHANGE_ANNOTATIONS),
+  oauthTool('priorseal_observe_execution', 'Persist an observation request for an already-submitted EVM or Solana transaction, then issue evidence when configured observation completes. A successful metered observation includes its first portable evidence bundle. This can consume configured Agent credits; provide a unique idempotencyKey for this logical operation and reuse it only when retrying the same operation. It never broadcasts a transaction.', statefulInputSchema('The complete PriorSeal execution-observation request.'), STATE_CHANGE_ANNOTATIONS),
   tool('priorseal_get_observation_job', 'Read the durable status of an automatic finality-observation job.', identifierSchema('jobId', 'PriorSeal observation job identifier.'), READ_ONLY_ANNOTATIONS),
   tool('priorseal_get_receipt', 'Read a signed execution receipt by its identifier.', identifierSchema('receiptId', 'PriorSeal receipt identifier.'), READ_ONLY_ANNOTATIONS),
   tool('priorseal_get_evidence_bundle', 'Read the portable Review evidence bundle for a receipt. The bundle is evidence only; verify it locally with issuer-key trust established through a separate source.', identifierSchema('receiptId', 'PriorSeal receipt identifier.'), READ_ONLY_ANNOTATIONS),
@@ -80,11 +81,20 @@ export async function handlePriorSealMcpRequest(body: unknown, { version, execut
     const code = errorCode(error) || 'INTERNAL_ERROR';
     const message = code === 'INTERNAL_ERROR' ? 'Internal server error' : errorMessage(error);
     const result = toolErrorResult(name, code, message);
+    if (error instanceof Error && 'oauthError' in error) {
+      const oauthError = (error as Error & { oauthError: string }).oauthError;
+      const scopes = 'scopes' in error && Array.isArray((error as Error & { scopes?: unknown }).scopes) ? (error as Error & { scopes: string[] }).scopes : [];
+      const metadata = new URL('https://priorseal.xyz/.well-known/oauth-protected-resource');
+      const scopeParameter = scopes.length ? `, scope="${scopes.join(' ')}"` : '';
+      result._meta = { 'mcp/www_authenticate': [`Bearer resource_metadata="${metadata.toString()}", error="${oauthError}", error_description="${message.replace(/["\\]/g, '')}"${scopeParameter}`] };
+    }
     return success(id, modern ? modernResult(result, version) : result, headers);
   }
 }
 
-function tool(name: string, description: string, inputSchema: JsonRecord, annotations: JsonRecord) { return { name, description, inputSchema, outputSchema: toolOutputSchema(name), annotations }; }
+function tool(name: string, description: string, inputSchema: JsonRecord, annotations: JsonRecord) { return { name, description, inputSchema, outputSchema: toolOutputSchema(name), annotations, _meta: { securitySchemes: [{ type: 'noauth' }] } }; }
+function oauthTool(name: string, description: string, inputSchema: JsonRecord, annotations: JsonRecord) { return oauthToolWithScope(name, description, inputSchema, annotations, 'priorseal:act'); }
+function oauthToolWithScope(name: string, description: string, inputSchema: JsonRecord, annotations: JsonRecord, scope: string) { return { ...tool(name, description, inputSchema, annotations), _meta: { securitySchemes: [{ type: 'oauth2', scopes: [scope] }] } }; }
 function inputSchema(description: string) { return { type: 'object', properties: { input: { type: 'object', description } }, required: ['input'], additionalProperties: false }; }
 function statefulInputSchema(description: string) {
   return {
@@ -124,7 +134,7 @@ function toolResult(name: string, result: unknown) {
   const structuredContent = structuredToolResult(name, result);
   return { content: [{ type: 'text', text: JSON.stringify(structuredContent) }], structuredContent };
 }
-function toolErrorResult(name: string, code: string, message: string) {
+function toolErrorResult(name: string, code: string, message: string): JsonRecord {
   const structuredContent = {
     schema: 'priorseal.mcp.tool-result.v1', tool: name, status: 'error', nextAction: errorNextAction(code), requiresHumanSignature: false, mayBroadcastTransaction: false,
     risk: { level: 'input_or_service_error', reasonCode: code }, data: { error: { code, message } },
@@ -138,6 +148,7 @@ function structuredToolResult(name: string, result: unknown) {
 }
 function workflowResponse(name: string, result: JsonRecord) {
   if (name === 'priorseal_get_capabilities') return { status: 'capabilities_loaded', nextAction: 'select_supported_workflow', requiresHumanSignature: false, risk: { level: 'read_only', reasonCode: 'CAPABILITIES_READ' } };
+  if (name === 'priorseal_get_service_credits') return { status: 'credits_loaded', nextAction: 'review_service_credits', requiresHumanSignature: false, risk: { level: 'read_only', reasonCode: 'SERVICE_CREDITS_READ' } };
   if (name === 'priorseal_prepare_authorization') return { status: 'authorization_prepared', nextAction: 'request_principal_signature', requiresHumanSignature: true, risk: { level: 'human_signature_required', reasonCode: 'PRINCIPAL_SIGNATURE_REQUIRED' } };
   if (name === 'priorseal_prepare_controlled_execution') return { status: 'controlled_execution_prepared', nextAction: 'request_principal_signature', requiresHumanSignature: true, risk: { level: 'human_signature_required', reasonCode: 'PRINCIPAL_SIGNATURE_REQUIRED' } };
   if (name === 'priorseal_accept_authorization') return { status: 'authorization_accepted', nextAction: 'handoff_exact_authorized_action', requiresHumanSignature: false, risk: { level: 'service_state_change', reasonCode: 'AUTHORIZATION_PERSISTED' } };
@@ -166,10 +177,11 @@ function errorNextAction(code: string) {
   if (code === 'RECEIPT_NOT_FOUND') return 'check_receipt_id';
   if (code === 'AGENT_CREDITS_EXHAUSTED') return 'fund_agent_account';
   if (code === 'AGENT_CREDENTIAL_REQUIRED') return 'configure_agent_credential';
+  if (code === 'invalid_token' || code === 'insufficient_scope') return 'connect_priorseal_wallet';
   if (code.startsWith('INVALID_')) return 'correct_input';
   return 'review_error';
 }
-function modernResult(result: JsonRecord, version: string) { return { resultType: 'complete', ...result, _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'priorseal', version } } }; }
+function modernResult(result: JsonRecord, version: string) { return { resultType: 'complete', ...result, _meta: { ...(isRecord(result._meta) ? result._meta : {}), 'io.modelcontextprotocol/serverInfo': { name: 'priorseal', version } } }; }
 function instructions() { return 'PriorSeal delivers one Verified Action through four responsibilities: Seal a bounded authorization, record the deployment-configured Witness proof, Match an observed execution to supported authorization fields, and Review portable evidence. It never holds wallet keys, signs for a principal, or broadcasts a transaction. These labels do not create separate authority: a signed authorization is not permission to execute a changed, expired, or unmatched transaction.'; }
 function isModernRequest(params: JsonRecord, headers: NonNullable<PriorSealMcpOptions['requestHeaders']>) { return headers.protocolVersion === MCP_STATELESS_PROTOCOL_VERSION || (isRecord(params._meta) && params._meta['io.modelcontextprotocol/protocolVersion'] === MCP_STATELESS_PROTOCOL_VERSION); }
 function validModernHeaders(body: JsonRecord, headers: NonNullable<PriorSealMcpOptions['requestHeaders']>) { return headers.protocolVersion === MCP_STATELESS_PROTOCOL_VERSION && headers.method === body.method && Boolean(headers.accept?.includes('application/json')) && Boolean(headers.accept?.includes('text/event-stream')) && (body.method !== 'tools/call' || (isRecord(body.params) && typeof body.params.name === 'string' && headers.name === body.params.name)); }

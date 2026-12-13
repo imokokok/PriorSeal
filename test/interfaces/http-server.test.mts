@@ -98,6 +98,35 @@ async function request(server: TestServer, path: string, { method = 'GET', heade
   const done = new Promise<void>((resolve) => res.once('finish', resolve)); server.emit('request', req, res); await done; return { status: res.status, headers: res.headers ?? {}, buffer: () => Buffer.from(res.body ?? ''), json: (): HttpTestResponse => JSON.parse(Buffer.from(res.body ?? '').toString('utf8')) as HttpTestResponse, text: () => Buffer.from(res.body ?? '').toString('utf8') };
 }
 
+test('OAuth discovery publishes PriorSeal resource, issuer, DCR, PKCE and issuer-bound callbacks', async (t) => {
+  const server = await serverFor(t);
+  const resource = await request(server, '/.well-known/oauth-protected-resource');
+  assert.equal(resource.status, 200);
+  const resourceMetadata = resource.json() as unknown as { resource: string; authorization_servers: string[]; scopes_supported: string[] };
+  assert.equal(resourceMetadata.resource, 'https://priorseal.xyz/mcp');
+  assert.deepEqual(resourceMetadata.authorization_servers, ['https://priorseal.xyz']);
+  assert.deepEqual(resourceMetadata.scopes_supported, ['priorseal:read', 'priorseal:act']);
+  const authorization = await request(server, '/.well-known/oauth-authorization-server');
+  assert.equal(authorization.status, 200);
+  const authorizationMetadata = authorization.json() as unknown as { issuer: string; registration_endpoint: string; code_challenge_methods_supported: string[]; authorization_response_iss_parameter_supported: boolean };
+  assert.equal(authorizationMetadata.issuer, 'https://priorseal.xyz');
+  assert.equal(authorizationMetadata.registration_endpoint, 'https://priorseal.xyz/oauth/register');
+  assert.deepEqual(authorizationMetadata.code_challenge_methods_supported, ['S256']);
+  assert.equal(authorizationMetadata.authorization_response_iss_parameter_supported, true);
+});
+
+test('MCP service-credit reads return the required wallet OAuth scope challenge', async (t) => {
+  const server = await serverFor(t);
+  const response = await request(server, '/mcp', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'priorseal_get_service_credits', arguments: {} } }),
+  });
+  const body = response.json() as unknown as { result: { _meta: { 'mcp/www_authenticate': string[] } } };
+  assert.equal(response.status, 200);
+  assert.match(body.result._meta['mcp/www_authenticate'][0]!, /resource_metadata="https:\/\/priorseal\.xyz\/\.well-known\/oauth-protected-resource"/);
+  assert.match(body.result._meta['mcp/www_authenticate'][0]!, /scope="priorseal:read"/);
+});
+
 function paymentRequired(response: { headers: Record<string, string> }): Record<string, unknown> {
   const encoded = response.headers['payment-required'];
   if (typeof encoded !== 'string') assert.fail('x402 v2 challenges must be carried by PAYMENT-REQUIRED');
@@ -123,7 +152,7 @@ test('PriorSeal MCP exposes stateless discovery, deterministic tools, and a JSON
   });
   const listedResult = listed.json() as unknown as { result: { tools: { name: string; annotations: Record<string, unknown>; outputSchema: { required: string[] } }[] } };
   const toolNames = listedResult.result.tools.map(tool => tool.name);
-  assert.deepEqual(toolNames, ['priorseal_get_capabilities', 'priorseal_prepare_authorization', 'priorseal_prepare_controlled_execution', 'priorseal_accept_authorization', 'priorseal_get_authorization', 'priorseal_observe_execution', 'priorseal_get_observation_job', 'priorseal_get_receipt', 'priorseal_get_evidence_bundle', 'priorseal_verify_receipt']);
+  assert.deepEqual(toolNames, ['priorseal_get_capabilities', 'priorseal_prepare_authorization', 'priorseal_prepare_controlled_execution', 'priorseal_get_service_credits', 'priorseal_accept_authorization', 'priorseal_get_authorization', 'priorseal_observe_execution', 'priorseal_get_observation_job', 'priorseal_get_receipt', 'priorseal_get_evidence_bundle', 'priorseal_verify_receipt']);
   const byName = new Map(listedResult.result.tools.map(tool => [tool.name, tool]));
   assert.deepEqual(byName.get('priorseal_get_receipt')!.annotations, { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
   assert.deepEqual(byName.get('priorseal_accept_authorization')!.annotations, { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true });

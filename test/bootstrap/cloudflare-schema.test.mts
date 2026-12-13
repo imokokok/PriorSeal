@@ -22,8 +22,8 @@ test('a missing schema capability fails closed and is never treated as ready', a
   try {
     fixture.sqlite.exec("DELETE FROM priorseal_schema_capabilities WHERE capability='cloudflare-runtime'");
     const guard = createSchemaCapabilityGuard();
-    await assert.rejects(() => guard(fixture.database), /schema capability 12 is required/);
-    await assert.rejects(() => guard(fixture.database), /schema capability 12 is required/);
+    await assert.rejects(() => guard(fixture.database), /schema capability 12 or newer is required/);
+    await assert.rejects(() => guard(fixture.database), /schema capability 12 or newer is required/);
     assert.equal(fixture.calls.length, 2);
   } finally { fixture.sqlite.close(); }
 });
@@ -32,6 +32,14 @@ test('a stale schema capability fails closed', async () => {
   const fixture = testD1();
   try {
     fixture.sqlite.exec("UPDATE priorseal_schema_capabilities SET version=10 WHERE capability='cloudflare-runtime'");
-    await assert.rejects(() => createSchemaCapabilityGuard()(fixture.database), /schema capability 12 is required/);
+    await assert.rejects(() => createSchemaCapabilityGuard()(fixture.database), /schema capability 12 or newer is required/);
+  } finally { fixture.sqlite.close(); }
+});
+
+test('the current runtime remains compatible while an additive feature migration is pending', async () => {
+  const fixture = testD1();
+  try {
+    fixture.sqlite.exec("UPDATE priorseal_schema_capabilities SET version=12 WHERE capability='cloudflare-runtime'");
+    await createSchemaCapabilityGuard()(fixture.database);
   } finally { fixture.sqlite.close(); }
 });

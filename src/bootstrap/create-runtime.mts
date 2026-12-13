@@ -5,6 +5,7 @@ import { createFileKeyProvider } from '../infrastructure/keys/file-key-provider.
 import { parseKeyRegistryDocument, readFileKeyRegistry } from '../infrastructure/keys/file-key-registry.mjs';
 import { createPostgresStore } from '../infrastructure/persistence/postgres-store.mjs';
 import { createD1Store } from '../infrastructure/persistence/d1-store.mjs';
+import { createD1McpOAuthStore } from '../infrastructure/persistence/d1-mcp-oauth-store.mjs';
 import { createRpcClient } from '../infrastructure/blockchain/evm/rpc-client.mjs';
 import { getRpcUrls, SUPPORTED_CHAINS } from '../infrastructure/blockchain/evm/chains.mjs';
 import { PriorSealError } from '../domain/errors.mjs';
@@ -50,6 +51,7 @@ async function composeRuntime({ config, environment = process.env, database, d1,
     if (assertSchema && config.environment === 'production' && !d1) await assertProductionSchema(pool, { preExecutionProofMode: config.preExecutionProofMode, x402Enabled: Boolean(config.x402), agentMeterEnabled: Boolean(config.agentMeter), x402CreditPacksEnabled: Boolean(config.x402CreditPacks) });
     const store = d1 ? createD1Store(d1) : pool ? createPostgresStore(pool) : undefined;
     const agentMeter = store ? createAgentMeter(config.agentMeter, store) : null;
+    const oauthStore = d1 ? createD1McpOAuthStore(d1) : undefined;
     const fileKeys = createFileKeyProvider({ privateKeyFile: config.privateKeyFile, publicKeyFile: config.publicKeyFile });
     const privateKeyPem = config.privateKeyPem ?? fileKeys.getPrivateKey();
     const publicKeyPem = config.publicKeyPem ?? fileKeys.getPublicKey();
@@ -110,7 +112,7 @@ async function composeRuntime({ config, environment = process.env, database, d1,
         return job;
       },
     } : baseObservationWorker;
-    const server = http ? createHttpServer({ proofMode: config.preExecutionProofMode, rpcChainIds: Object.keys(SUPPORTED_CHAINS).map(Number).filter(id => rpcUrls(id).length > 0), store, agentMeter, x402CreditPacks: config.x402CreditPacks, issuer: config.issuer, keyId: config.keyId, privateKeyPem, publicKeyPem, keyRegistry: registry, policy, authorizationAudience: config.authorizationAudience, verifyContractSignature, timestampProvider, requireTimestamp: config.preExecutionProofMode === 'rfc3161', witnessProvider, requireWitnessQuorum: config.preExecutionProofMode === 'witness-quorum', transparencyProvider, observationWorker, corsOrigins: config.corsOrigins, trustProxy: config.trustProxy, publicPaidCommerceEnabled: config.publicPaidCommerceEnabled, x402: config.x402, version: config.buildVersion, staticDir, observer, rateLimiter, logger }) : undefined;
+    const server = http ? createHttpServer({ proofMode: config.preExecutionProofMode, rpcChainIds: Object.keys(SUPPORTED_CHAINS).map(Number).filter(id => rpcUrls(id).length > 0), store, agentMeter, oauthStore, x402CreditPacks: config.x402CreditPacks, issuer: config.issuer, keyId: config.keyId, privateKeyPem, publicKeyPem, keyRegistry: registry, policy, authorizationAudience: config.authorizationAudience, verifyContractSignature, timestampProvider, requireTimestamp: config.preExecutionProofMode === 'rfc3161', witnessProvider, requireWitnessQuorum: config.preExecutionProofMode === 'witness-quorum', transparencyProvider, observationWorker, corsOrigins: config.corsOrigins, trustProxy: config.trustProxy, publicPaidCommerceEnabled: config.publicPaidCommerceEnabled, x402: config.x402, version: config.buildVersion, staticDir, observer, rateLimiter, logger }) : undefined;
     if (http && (config.transparencyAnchorFile || config.transparencyAnchorJson)) await loadTransparencyAnchor();
     return { config, pool, store, server, observationWorker, baseObservationWorker };
   } catch (error) {

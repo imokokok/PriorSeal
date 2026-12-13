@@ -12,7 +12,9 @@ With the Codex CLI installed, add PriorSeal's repository marketplace:
 codex plugin marketplace add imokokok/PriorSeal --ref main
 ```
 
-Then open the Plugins Directory in the ChatGPT desktop app, choose the **PriorSeal** marketplace, and install **PriorSeal Verified Action**. If you have an Agent service credential, enter it only when the client requests it. The package sends it as the `x-priorseal-agent-key` header and does not store a key in the repository. The remote service permits read-only discovery and preparation without that header; metered state changes require a credential when the deployment is configured to meter them. A plugin host may still request the credential when it first connects because the bundled server definition supports protected header authentication.
+Then open the Plugins Directory in the ChatGPT desktop app, choose the **PriorSeal** marketplace, and install **PriorSeal Verified Action**. On the first accept or observe operation, the host opens PriorSeal's OAuth page. Connect an EVM or Solana wallet and sign the displayed one-time login message. That signature creates or opens a PriorSeal service account; it never authorizes an onchain action. The OAuth access token stays in the host's credential store.
+
+New accounts start at **0 service credits**. PriorSeal does not grant free credits or charge a wallet automatically. Acceptance and observation require the configured service credits; the current production Standard Action pack is 12 credits for $0.12 through x402. The account and service credit purchase are separate from the user's transaction authorization. Use an x402-capable payment client with the connected account's OAuth token to acquire credits; the public plugin itself does not initiate a payment or transaction. Read-only capability discovery, action preparation, and receipt verification remain available without credits.
 
 For a local clone, run this from the PriorSeal repository root instead:
 
@@ -36,9 +38,9 @@ Choose the Agent and installation scope when prompted. Then add a remote MCP ser
 - Transport: remote Streamable HTTP
 - URL: `https://priorseal.xyz/mcp`
 
-If the client supports custom HTTP headers, keep the Agent service credential in its protected secret store and send it as `x-priorseal-agent-key`. Do not put the credential in a skill, configuration file committed to a repository, or prompt. The client must also pass a unique `idempotencyKey` argument to each `priorseal_accept_authorization` and `priorseal_observe_execution` call. Reuse the same key only when retrying that same logical operation.
+If the client supports MCP OAuth, connect the wallet through PriorSeal's hosted authorization page and keep the returned token in the client's protected credential store. Do not copy a token into a skill, committed configuration, or prompt. Custom clients can continue to use the legacy `x-priorseal-agent-key` header when an operator has issued one. Every `priorseal_accept_authorization` and `priorseal_observe_execution` call must include a unique `idempotencyKey`; reuse it only when retrying that same logical operation.
 
-Clients differ in how they configure remote MCP and secret headers. Check that the chosen client supports remote Streamable HTTP and protected custom headers before using metered operations. Read-only discovery and preparation can be used to inspect capabilities before configuring an Agent account.
+Clients differ in how they configure remote MCP and OAuth. Check that the chosen client supports remote Streamable HTTP and OAuth authorization-code flow with S256 PKCE before using metered operations. Read-only discovery and preparation can be used before connecting a wallet.
 
 ## What the Agent does
 
@@ -50,4 +52,4 @@ Clients differ in how they configure remote MCP and secret headers. Check that t
 
 Acceptance and observation persist state and may consume configured Agent credits. The principal's signature is the action's authorization; any PriorSeal service charge pays only for the PriorSeal service. The Agent runtime owns policy enforcement, wallet signing, transaction construction, and broadcast.
 
-This package is self-installed from PriorSeal's GitHub plugin marketplace; it is not currently listed in the universal public plugin directory. The current package includes no Bankr `PreparedAction` adapter. To learn more about package structure and current host-specific installation behavior, see the [Agent Plugin format](https://developers.openai.com/plugins/build/plugins) and [Agent Skills installer](https://github.com/vercel-labs/skills).
+This repository includes a portable, self-installable Agent Plugin package. Public directory availability depends on OpenAI's review and a separate publication step. The package includes no Bankr `PreparedAction` adapter. To learn more about package structure and current host-specific installation behavior, see the [Agent Plugin format](https://developers.openai.com/plugins/build/plugins) and [Agent Skills installer](https://github.com/vercel-labs/skills).
