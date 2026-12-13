@@ -1,6 +1,7 @@
 // Generated from auto-rollback-cloudflare.mts by npm run core:build:operations. Do not edit directly.
 import { appendFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { activeVersionIdFromLatestDeployment } from "./cloudflare-deployment-utils.mjs";
 const expectedReleaseSha = process.env.PRIORSEAL_EXPECTED_VERSION;
 const deployedVersionId = process.env.PRIORSEAL_DEPLOYED_WORKER_VERSION_ID;
 const previousVersionId = process.env.PRIORSEAL_PREVIOUS_WORKER_VERSION_ID;
@@ -20,9 +21,11 @@ function parseWorkerDeployments(value) {
   if (!Array.isArray(value)) throw new Error("Cloudflare returned an invalid Worker deployment list.");
   return value.map((item, index) => {
     if (item === null || typeof item !== "object" || Array.isArray(item)) throw new Error(`Cloudflare deployment ${index + 1} is not an object.`);
+    const createdOn = item.created_on;
+    if (typeof createdOn !== "string" || !Number.isFinite(Date.parse(createdOn))) throw new Error(`Cloudflare deployment ${index + 1} has an invalid creation timestamp.`);
     const versions = item.versions;
     if (!Array.isArray(versions)) throw new Error(`Cloudflare deployment ${index + 1} has no versions list.`);
-    return { versions: versions.map((version, versionIndex) => {
+    return { created_on: createdOn, versions: versions.map((version, versionIndex) => {
       if (version === null || typeof version !== "object" || Array.isArray(version)) throw new Error(`Cloudflare deployment ${index + 1} version ${versionIndex + 1} is not an object.`);
       const entry = version;
       if (typeof entry.version_id !== "string" || !/^[0-9a-f-]{36}$/i.test(entry.version_id) || typeof entry.percentage !== "number" || !Number.isFinite(entry.percentage) || entry.percentage < 0 || entry.percentage > 100) {
@@ -65,8 +68,8 @@ function readActiveVersionId() {
   } catch {
     return null;
   }
-  const activeVersions = deployments[0]?.versions?.filter((version) => version.percentage === 100) ?? [];
-  return activeVersions.length === 1 && /^[0-9a-f-]{36}$/i.test(activeVersions[0].version_id) ? activeVersions[0].version_id : null;
+  const activeVersionId = activeVersionIdFromLatestDeployment(deployments);
+  return activeVersionId && /^[0-9a-f-]{36}$/i.test(activeVersionId) ? activeVersionId : null;
 }
 async function main() {
   if (!expectedReleaseSha || !/^[0-9a-f]{40}$/.test(expectedReleaseSha) || !deployedVersionId || !/^[0-9a-f-]{36}$/i.test(deployedVersionId)) {
@@ -115,8 +118,7 @@ async function main() {
       throw new Error("Wrangler returned invalid JSON while verifying the restored Worker deployment.");
     }
     const deployments = parseWorkerDeployments(deploymentData);
-    const activeVersions = deployments[0]?.versions?.filter((version) => version.percentage === 100) ?? [];
-    const active = activeVersions.length === 1 && activeVersions[0].version_id === previousVersionId;
+    const active = activeVersionIdFromLatestDeployment(deployments) === previousVersionId;
     if (active && lastSha === previousReleaseSha) {
       restored = true;
       break;
