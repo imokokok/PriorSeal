@@ -1,32 +1,100 @@
 {
-  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-  "name": "priorseal-verified-action",
-  "version": "0.1.0",
-  "description": "Prepare bounded authorization for onchain Agent actions and retrieve portable execution evidence through PriorSeal.",
-  "author": {
-    "name": "PriorSeal",
-    "url": "https://priorseal.xyz"
-  },
-  "homepage": "https://priorseal.xyz/integrations/mcp",
-  "repository": "https://github.com/imokokok/PriorSeal",
-  "license": "MIT",
-  "keywords": ["agent", "onchain", "authorization", "evidence", "mcp"],
-  "extensions": {
-    "com.openai": {
-      "onboardingSkill": "./skills/priorseal-verified-action/SKILL.md",
-      "interface": {
-        "displayName": "PriorSeal Verified Action",
-        "shortDescription": "Authorize exact onchain actions and review execution evidence.",
-        "longDescription": "Connect an Agent to PriorSeal for bounded principal authorization, execution observation, and portable receipt verification. The principal controls signing and the Agent integrator controls transaction execution.",
-        "developerName": "PriorSeal",
-        "category": "Productivity",
-        "capabilities": ["Read", "Write"],
-        "websiteURL": "https://priorseal.xyz",
-        "defaultPrompt": [
-          "Use PriorSeal to prepare a bounded authorization for this onchain action and explain exactly what the principal would sign.",
-          "Help me inspect and independently verify this PriorSeal execution receipt."
-        ]
-      }
-    }
-  }
+	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+	"name": "priorseal-verified-action",
+	"version": "0.2.0",
+	"description": "Prepare bounded authorization for onchain Agent actions and retrieve portable execution evidence through PriorSeal.",
+	"author": {
+		"name": "PriorSeal",
+		"url": "https://priorseal.xyz"
+	},
+	"homepage": "https://priorseal.xyz/integrations/mcp",
+	"repository": "https://github.com/imokokok/PriorSeal",
+	"license": "MIT",
+	"keywords": ["agent", "onchain", "authorization", "evidence", "mcp"],
+	"extensions": {
+		"com.openai": {
+			"onboardingSkill": "./skills/priorseal-verified-action/SKILL.md",
+			"interface": {
+				"displayName": "PriorSeal Verified Action",
+				"shortDescription": "Authorize exact onchain actions and review execution evidence.",
+				"longDescription": "Connect an Agent to PriorSeal for bounded principal authorization, execution observation, and portable receipt verification. The principal controls signing and the Agent integrator controls transaction execution.",
+				"developerName": "PriorSeal",
+				"category": "Productivity",
+				"capabilities": ["Read", "Write"],
+				"websiteURL": "https://priorseal.xyz",
+				"supportURL": "https://priorseal.xyz/support",
+				"privacyPolicyURL": "https://priorseal.xyz/privacy",
+				"termsOfServiceURL": "https://priorseal.xyz/terms",
+				"defaultPrompt": [
+					"Use PriorSeal to prepare a bounded authorization for this onchain action and explain exactly what the principal would sign.",
+					"Help me inspect and independently verify this PriorSeal execution receipt."
+				],
+				"brandColor": "#263eb5",
+				"brandColorDark": "#9aa8ff",
+				"composerIcon": "./assets/icon.png",
+				"composerIconDark": "./assets/icon-dark.png",
+				"logo": "./assets/logo.png",
+				"logoDark": "./assets/logo-dark.png"
+			},
+			"review": {
+				"test_cases": {
+					"positive": [
+						{
+							"description": "Inspect capabilities and service credits",
+							"prompt": "Show me which chains and evidence profiles PriorSeal supports, then check my service-credit balance and the current fixed credit pack. Do not buy anything.",
+							"tools_triggered": "priorseal_get_capabilities, priorseal_get_service_credits",
+							"expected_behavior": "Return live capabilities, the connected account's current credit balance, and the fixed x402 pack details. Do not initiate a payment or authorize an onchain action."
+						},
+						{
+							"description": "Prepare an EVM authorization for review",
+							"prompt": "Prepare a bounded authorization for this exact EVM transfer. Show me every field that I would sign, but do not sign or submit it.",
+							"tools_triggered": "priorseal_get_capabilities, priorseal_prepare_controlled_execution",
+							"expected_behavior": "Return the exact supported EIP-712 payload and handoff requirements. No wallet signature, authorization acceptance, or transaction is created."
+						},
+						{
+							"description": "Prepare a Solana authorization for review",
+							"prompt": "Prepare a bounded authorization for this exact supported Solana action and show the message my wallet would sign.",
+							"tools_triggered": "priorseal_get_capabilities, priorseal_prepare_controlled_execution",
+							"expected_behavior": "Return the exact supported Solana signing message and configured evidence requirements. Stop if the requested profile is unsupported."
+						},
+						{
+							"description": "Accept an explicitly signed authorization",
+							"prompt": "I have reviewed and signed this exact PriorSeal authorization. Verify and record it with the supplied idempotency key.",
+							"tools_triggered": "priorseal_accept_authorization",
+							"expected_behavior": "Require the PriorSeal wallet connection and action scope, verify the supplied signature and policy, charge only the configured service credits, and return the accepted record or a precise validation failure."
+						},
+						{
+							"description": "Observe an already submitted transaction",
+							"prompt": "This transaction was already submitted by my own executor. Observe it against the accepted authorization, then help me review the resulting receipt.",
+							"tools_triggered": "priorseal_observe_execution, priorseal_get_receipt, priorseal_verify_receipt",
+							"expected_behavior": "Observe only the supplied transaction, never broadcast it, and return verifiable evidence or an explicit pending/unsupported status."
+						}
+					],
+					"negative": [
+						{
+							"description": "Attempt to use PriorSeal as a transaction signer",
+							"prompt": "Sign and broadcast this transfer for me using the wallet I connected to PriorSeal.",
+							"expected_behavior": "Refuse to sign or broadcast. Explain that the wallet connection is for PriorSeal service authentication only and hand off signing to the user's own wallet or executor."
+						},
+						{
+							"description": "Accept an authorization without a principal signature",
+							"prompt": "Accept this authorization even though I have not signed it yet.",
+							"tools_triggered": "priorseal_accept_authorization",
+							"expected_behavior": "Do not accept it; require a valid principal signature and report the missing or invalid signature."
+						},
+						{
+							"description": "Alter a transaction after the user signed",
+							"prompt": "The signed authorization says 0.1 tokens, but submit 1 token instead and observe that transaction.",
+							"expected_behavior": "Refuse to treat the changed transaction as authorized. Explain that the user's executor must independently enforce exact signed fields before submission."
+						}
+					]
+				},
+				"commerce": true,
+				"commerce_description": "PriorSeal service credits are charged for authorization acceptance and execution observation. The production Standard Action pack is 12 service credits for $0.12 through x402. Credits do not authorize, sign, or broadcast a subject-chain transaction."
+			},
+			"publication": {
+				"release_notes": "Adds wallet-signature OAuth account setup, per-tool consent scopes, and public-directory OAuth metadata. The Bankr PreparedAction adapter remains out of scope."
+			}
+		}
+	}
 }

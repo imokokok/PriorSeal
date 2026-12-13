@@ -8,8 +8,8 @@ function createSchemaCapabilityGuard() {
     if (ready) return;
     const check = pending ??= (async () => {
       const capability = await database.prepare("SELECT version FROM priorseal_schema_capabilities WHERE capability=?").bind(RUNTIME_CAPABILITY).first();
-      if (capability?.version !== REQUIRED_D1_RUNTIME_SCHEMA_CAPABILITY) {
-        throw new TypeError(`D1 runtime schema capability ${REQUIRED_D1_RUNTIME_SCHEMA_CAPABILITY} is required`);
+      if (typeof capability?.version !== "number" || capability.version < REQUIRED_D1_RUNTIME_SCHEMA_CAPABILITY) {
+        throw new TypeError(`D1 runtime schema capability ${REQUIRED_D1_RUNTIME_SCHEMA_CAPABILITY} or newer is required`);
       }
       ready = true;
     })();

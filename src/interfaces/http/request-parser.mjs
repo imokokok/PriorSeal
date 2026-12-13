@@ -25,10 +25,36 @@ async function readJsonBody(req, maxBodyBytes, signal) {
   }
   return body;
 }
+async function readFormBody(req, maxBodyBytes, signal) {
+  const mediaType = String(req.headers["content-type"] ?? "").split(";", 1)[0].trim().toLowerCase();
+  if (mediaType !== "application/x-www-form-urlencoded") throw new PriorSealError("UNSUPPORTED_MEDIA_TYPE", "Content-Type must be application/x-www-form-urlencoded");
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    if (signal?.aborted) throw new PriorSealError("REQUEST_ABORTED", "Request was aborted");
+    size += chunk.length;
+    if (size > maxBodyBytes) throw new PriorSealError("REQUEST_TOO_LARGE", "Request body exceeds limit");
+    chunks.push(chunk);
+  }
+  let decoded;
+  try {
+    decoded = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+  } catch {
+    throw new PriorSealError("INVALID_REQUEST", "Form body must be valid UTF-8");
+  }
+  const form = new URLSearchParams(decoded);
+  const result = new URLSearchParams();
+  for (const [key, value] of form) {
+    if (result.has(key)) throw new PriorSealError("INVALID_REQUEST", `Duplicate form field: ${key}`);
+    result.set(key, value);
+  }
+  return result;
+}
 function requestPath(req) {
   return new URL(req.url ?? "/", "http://priorseal.local").pathname;
 }
 export {
+  readFormBody,
   readJsonBody,
   requestPath
 };

@@ -40,12 +40,12 @@ export function McpPage() {
         <aside className="mcp-guide__endpoint" aria-label="PriorSeal MCP endpoint">
           <div><span>REMOTE ENDPOINT</span><b>STREAMABLE HTTP</b></div>
           <code>{endpoint}</code>
-          <dl><div><dt>Protocol</dt><dd>2026-07-28</dd></div><div><dt>Fallback handshake</dt><dd>2025-11-25</dd></div><div><dt>Tools</dt><dd>10</dd></div></dl>
+          <dl><div><dt>Protocol</dt><dd>2026-07-28</dd></div><div><dt>Fallback handshake</dt><dd>2025-11-25</dd></div><div><dt>Tools</dt><dd>11</dd></div></dl>
         </aside>
       </section>
 
       <section className="mcp-guide__connect" id="connect">
-        <header><p className="mcp-guide__kicker">01 / CONNECT</p><h2>A remote server,<br />not a wallet.</h2><p>In a client that supports remote Streamable HTTP, create a PriorSeal server with the configuration below. Keep any Agent credit credential in the client’s secret store, never in a prompt or browser page.</p></header>
+        <header><p className="mcp-guide__kicker">01 / CONNECT</p><h2>A remote server,<br />not a wallet.</h2><p>In a client that supports remote Streamable HTTP, create a PriorSeal server with the configuration below. Hosts that support OAuth can connect an EVM or Solana wallet with a one-time login signature; it never authorizes an onchain action. Keep access tokens in the host’s protected credential store.</p></header>
         <div className="mcp-guide__code"><div><span>priorseal.mcp.json</span><CopyButton value={config} label="Copy configuration" /></div><pre><code>{config}</code></pre><p>Endpoint <code>{endpoint}</code></p><p>For a bundled skill and a one-step Codex or ChatGPT desktop install, see the <a href="https://github.com/imokokok/PriorSeal/blob/main/docs/integrations/priorseal-verified-action.md" target="_blank" rel="noreferrer">PriorSeal Verified Action plugin guide</a>.</p></div>
       </section>
 

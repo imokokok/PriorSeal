@@ -83,7 +83,7 @@ export type AgentMeterStore = {
 };
 
 export type AgentMeter = {
-  authorize: (input: { method: string | undefined; pathname: string; credential: string | undefined; requestKey: string | undefined; now: number }) => Promise<{ accountId: string; reservation: AgentUsageReservation } | null>;
+  authorize: (input: { method: string | undefined; pathname: string; credential: string | undefined; accountId?: string; requestKey: string | undefined; now: number }) => Promise<{ accountId: string; reservation: AgentUsageReservation } | null>;
   settle: (reservation: AgentUsageReservation, outcome: 'CONSUMED' | 'RELEASED') => Promise<AgentUsageReservation | null>;
   routes: AgentMeterRoute[];
   config: Pick<AgentMeterConfig, 'creditUnitUsd'>;
@@ -94,11 +94,14 @@ export type AgentMeter = {
     revoke: (input: { operatorCredential: string | undefined; accountId: string }) => Promise<AgentMeterAccountState>;
   };
   inspect: (credential: string | undefined) => Promise<AgentMeterAccountState>;
+  inspectAccount: (accountId: string) => Promise<AgentMeterAccountState>;
   usage: (credential: string | undefined, limit: number) => Promise<AgentUsageReservation[]>;
+  usageAccount: (accountId: string, limit: number) => Promise<AgentUsageReservation[]>;
+  onboarding: { createWalletAccount: (accountId: string) => Promise<AgentMeterAccountState> };
   commerce: {
-    authorizeX402CreditPack: (input: { credential: string | undefined; purchaseId: string; paymentLedgerId: string; packId: string; credits: string; priceUsd: string; resourceUrl: string; authorizedAt: number }) => Promise<X402CreditPurchase>;
+    authorizeX402CreditPack: (input: { credential: string | undefined; accountId?: string; purchaseId: string; paymentLedgerId: string; packId: string; credits: string; priceUsd: string; resourceUrl: string; authorizedAt: number }) => Promise<X402CreditPurchase>;
     settleX402CreditPack: (input: { purchaseId: string; settledAt: number; settlementNetwork: string; settlementTransaction: string }) => Promise<{ purchase: X402CreditPurchase; account: AgentMeterAccountState }>;
-    getX402CreditPackPurchase: (input: { credential: string | undefined; purchaseId: string }) => Promise<X402CreditPurchase>;
+    getX402CreditPackPurchase: (input: { credential: string | undefined; accountId?: string; purchaseId: string }) => Promise<X402CreditPurchase>;
   };
 };
 
@@ -176,14 +179,20 @@ export function createAgentMeter(config: AgentMeterConfig | undefined, store: Ag
     if (!account || account.status !== 'active') throw commercialError('AGENT_CREDENTIAL_INVALID', 'The Agent service credential is invalid or revoked');
     return account;
   };
+  const requireAccountId = async (accountId: string) => {
+    if (!IDENTIFIER.test(accountId)) throw commercialError('AGENT_CREDENTIAL_INVALID', 'The Agent service account is invalid or revoked');
+    const state = await store.getAgentMeterAccount(accountId);
+    if (!state || state.status !== 'active') throw commercialError('AGENT_CREDENTIAL_INVALID', 'The Agent service account is invalid or revoked');
+    return state;
+  };
   return {
     config: { creditUnitUsd: config.creditUnitUsd },
     routes: config.routes.map(route => ({ ...route })),
-    async authorize({ method, pathname, credential, requestKey, now }) {
+    async authorize({ method, pathname, credential, accountId, requestKey, now }) {
       const route = config.routes.find(candidate => candidate.method === method && routeMatches(candidate.path, pathname));
       if (!route) return null;
-      if (!credential || !requestKey || !IDENTIFIER.test(requestKey)) throw commercialError('AGENT_CREDENTIAL_REQUIRED', 'A metered Agent call requires x-priorseal-agent-key and idempotency-key headers');
-      const account = await requireAccount(credential);
+      if ((!credential && !accountId) || !requestKey || !IDENTIFIER.test(requestKey)) throw commercialError('AGENT_CREDENTIAL_REQUIRED', 'A metered Agent call requires an authenticated service account and idempotency-key');
+      const account = accountId ? await requireAccountId(accountId) : await requireAccount(credential);
       const result = await store.reserveAgentUsage({ accountId: account.accountId, routeId: route.routeId, requestKey, credits: route.credits, reservedAt: now });
       if (result.kind === 'insufficient') throw commercialError('AGENT_CREDITS_EXHAUSTED', 'The Agent service account has insufficient credits');
       return { accountId: account.accountId, reservation: result.reservation };
@@ -195,13 +204,34 @@ export function createAgentMeter(config: AgentMeterConfig | undefined, store: Ag
       if (!state) throw commercialError('AGENT_CREDENTIAL_INVALID', 'The Agent service account is unavailable');
       return state;
     },
+    async inspectAccount(accountId) { return requireAccountId(accountId); },
     async usage(credential, limit) {
       const account = await requireAccount(credential);
       return store.listAgentMeterUsage(account.accountId, limit);
     },
+    async usageAccount(accountId, limit) {
+      await requireAccountId(accountId);
+      return store.listAgentMeterUsage(accountId, limit);
+    },
+    onboarding: {
+      async createWalletAccount(accountId) {
+        if (!/^wallet-[0-9a-f]{40,64}$/.test(accountId)) throw commercialError('AGENT_ACCOUNT_INVALID', 'Invalid wallet service account identifier');
+        const current = await store.getAgentMeterAccount(accountId);
+        if (current) {
+          if (current.status !== 'active') throw commercialError('AGENT_CREDENTIAL_INVALID', 'The Agent service account is revoked');
+          return current;
+        }
+        const internalCredential = `psa_${randomBytes(32).toString('base64url')}`;
+        const account: AgentMeterAccount = { accountId, credentialHash: agentCredentialHash(internalCredential), provisionedCredits: '0', status: 'active' };
+        await store.createAgentMeterAccount(account);
+        const created = await store.getAgentMeterAccount(accountId);
+        if (!created || created.status !== 'active') throw commercialError('AGENT_CREDENTIAL_INVALID', 'The Agent service account could not be created');
+        return created;
+      },
+    },
     commerce: {
-      async authorizeX402CreditPack({ credential, purchaseId, paymentLedgerId, packId, credits, priceUsd, resourceUrl, authorizedAt }) {
-        const account = await requireAccount(credential);
+      async authorizeX402CreditPack({ credential, accountId, purchaseId, paymentLedgerId, packId, credits, priceUsd, resourceUrl, authorizedAt }) {
+        const account = accountId ? await requireAccountId(accountId) : await requireAccount(credential);
         if (!/^xcp_[0-9a-f]{32}$/.test(purchaseId) || !/^xpl_[0-9a-f]{32}$/.test(paymentLedgerId) || !IDENTIFIER.test(packId) || !positiveUint(credits) || !positiveUsd(priceUsd) || !validHttpsResourceUrl(resourceUrl) || !Number.isSafeInteger(authorizedAt) || authorizedAt <= 0) {
           throw commercialError('AGENT_ACCOUNT_INVALID', 'Invalid x402 credit-pack purchase');
         }
@@ -215,8 +245,8 @@ export function createAgentMeter(config: AgentMeterConfig | undefined, store: Ag
         if (!result) throw commercialError('AGENT_ACCOUNT_NOT_FOUND', 'The Agent service account is unavailable for this payment');
         return result;
       },
-      async getX402CreditPackPurchase({ credential, purchaseId }) {
-        const account = await requireAccount(credential);
+      async getX402CreditPackPurchase({ credential, accountId, purchaseId }) {
+        const account = accountId ? await requireAccountId(accountId) : await requireAccount(credential);
         if (!/^xcp_[0-9a-f]{32}$/.test(purchaseId)) throw commercialError('AGENT_ACCOUNT_INVALID', 'Invalid x402 credit-pack purchase identifier');
         const purchase = await store.getX402CreditPurchase(purchaseId);
         if (!purchase || purchase.accountId !== account.accountId) throw commercialError('AGENT_ACCOUNT_NOT_FOUND', 'x402 credit-pack purchase was not found');

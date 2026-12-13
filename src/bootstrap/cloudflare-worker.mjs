@@ -11,6 +11,7 @@ import { corsHeaders } from "../interfaces/http/cors-headers.mjs";
 import { versionPayload } from "../interfaces/http/http-metadata.mjs";
 import { agentIntegrationManifest, openApiSpec } from "../interfaces/http/create-http-server.mjs";
 import { pruneExpiredIdempotencyRecords } from "../infrastructure/persistence/d1-store.mjs";
+import { pruneExpiredMcpOAuthRecords } from "../infrastructure/persistence/d1-mcp-oauth-store.mjs";
 import { handleMcpInitializedNotificationFastPath, isMcpInitializedNotificationCandidate } from "./cloudflare-mcp-notification-fast-path.mjs";
 const assertSchemaCapability = createSchemaCapabilityGuard();
 const SECURITY_HEADERS = Object.freeze({
@@ -30,7 +31,8 @@ function withSecurityHeaders(response) {
 function isWorkerRoute(pathname) {
   if (pathname === "/.well-known/mcp-registry-auth") return false;
   if (pathname === "/.well-known/glama.json") return false;
-  return pathname === "/mcp" || pathname.startsWith("/v1/") || pathname.startsWith("/health/") || pathname.startsWith("/.well-known/") || pathname.startsWith("/openapi/") || pathname === "/openapi.json";
+  if (pathname === "/oauth/authorize") return false;
+  return pathname === "/mcp" || pathname.startsWith("/v1/") || pathname.startsWith("/health/") || pathname.startsWith("/.well-known/") || pathname.startsWith("/openapi/") || pathname.startsWith("/oauth/") || pathname === "/openapi.json";
 }
 function httpsRedirect(request) {
   const target = new URL(request.url);
@@ -199,6 +201,11 @@ var stdin_default = {
         await pruneExpiredIdempotencyRecords(environment.DB, now);
       } catch (error) {
         console.error(JSON.stringify({ level: "error", event: "idempotency.expiry_cleanup_failed", message: errorMessage(error) }));
+      }
+      try {
+        await pruneExpiredMcpOAuthRecords(environment.DB, now);
+      } catch (error) {
+        console.error(JSON.stringify({ level: "error", event: "oauth.expiry_cleanup_failed", message: errorMessage(error) }));
       }
       const jobs = await runtime.baseObservationWorker?.runOnce() ?? [];
       for (const job of jobs.filter((candidate) => candidate.state === "RETRY_WAIT")) {

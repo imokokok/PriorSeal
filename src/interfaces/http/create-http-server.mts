@@ -15,7 +15,7 @@ import { authorizeIntent } from '../../application/authorizations/authorize-inte
 import { AUTHORIZATION_SCHEMA, assertIssuableAuthorization, authorizationTypedData, buildAuthorization, verifyAuthorizedReceipt, type Authorization } from '../../domain/authorization.mjs';
 import { observeExecution, type ExecutionObserver } from '../../application/observations/observe-execution.mjs';
 import { createMemoryRateLimiter } from './rate-limiter.mjs';
-import { readJsonBody, requestPath } from './request-parser.mjs';
+import { readFormBody, readJsonBody, requestPath } from './request-parser.mjs';
 import { errorBody, sendJson } from './response-writer.mjs';
 import { hashJson } from '../../domain/hashing.mjs';
 import { buildX402PaymentLedgerEvent, x402PaymentLedgerId } from '../../domain/x402-payment-ledger.mjs';
@@ -39,21 +39,29 @@ import { x402CreditPurchaseId, type X402CreditPacks } from '../../application/co
 import { handlePriorSealMcpRequest } from '../mcp/priorseal-mcp.mjs';
 import { corsHeaders } from './cors-headers.mjs';
 import { versionPayload } from './http-metadata.mjs';
+import { createMcpWalletOAuth, McpOAuthAccessError, PRIORSEAL_MCP_RESOURCE, PRIORSEAL_OAUTH_ISSUER, PRIORSEAL_OAUTH_SCOPES, WalletOAuthError } from '../../application/auth/mcp-wallet-oauth.mjs';
+import type { createD1McpOAuthStore } from '../../infrastructure/persistence/d1-mcp-oauth-store.mjs';
 
 const ERROR_STATUS = Object.freeze({ AGENT_CREDENTIAL_REQUIRED: 401, AGENT_CREDENTIAL_INVALID: 403, AGENT_CREDITS_EXHAUSTED: 402, INVALID_JSON: 400, INVALID_REQUEST: 400, UNKNOWN_FIELD: 400, DANGEROUS_JSON_KEY: 400, JSON_TOO_DEEP: 400, INVALID_INTENT: 400, UNSUPPORTED_ACTION_PROFILE: 400, INVALID_AUTHORIZATION: 400, MISSING_AUTHORIZATION_SIGNATURE: 400, INVALID_AUTHORIZATION_SIGNATURE: 400, AUTHORIZATION_AUDIENCE_MISMATCH: 400, AUTHORIZATION_NOT_YET_VALID: 400, AUTHORIZATION_ISSUED_IN_FUTURE: 400, AUTHORIZATION_POLICY_MISMATCH: 409, AUTHORIZATION_EXPIRED: 410, AUTHORIZATION_ALREADY_USED: 409, AUTHORIZATION_NONCE_REUSED: 409, INVALID_TIMESTAMP_EVIDENCE: 400, INVALID_TIMESTAMP_PROFILE: 400, TIMESTAMP_POLICY_MISMATCH: 409, TIMESTAMP_AUTHORIZATION_MISMATCH: 409, TIMESTAMP_RESPONSE_HASH_MISMATCH: 409, TIMESTAMP_METADATA_MISMATCH: 409, INVALID_TIMESTAMP_POLICY: 400, TIMESTAMP_CLOCK_SKEW: 409, TIMESTAMP_AFTER_EXECUTION: 409, INVALID_TIMESTAMP_SIGNATURE: 409, INVALID_TIMESTAMP_CERTIFICATE_USAGE: 409, UNTRUSTED_TIMESTAMP_ROOT: 409, TIMESTAMP_SERVICE_UNAVAILABLE: 503, TIMESTAMP_NOT_CONFIGURED: 503, INVALID_TIMESTAMP_RESPONSE: 502, INVALID_WITNESS_POLICY: 400, INVALID_WITNESS_EVIDENCE: 400, WITNESS_POLICY_MISMATCH: 409, WITNESS_AUTHORIZATION_MISMATCH: 409, WITNESS_ACCEPTANCE_MISMATCH: 409, WITNESS_QUORUM_NOT_MET: 409, WITNESS_QUORUM_UNAVAILABLE: 503, WITNESS_NOT_CONFIGURED: 503, TRANSPARENCY_ANCHOR_REQUIRED: 409, TRANSPARENCY_AFTER_EXECUTION: 409, INVALID_CHAIN_ID: 400, INVALID_TX_HASH: 400, INVALID_ADDRESS: 400, INVALID_ASSET: 400, INVALID_UINT: 400, INVALID_TIME: 400, INVALID_IDENTIFIER: 400, INVALID_CONSTRAINT: 400, UNSUPPORTED_EXECUTION_ADAPTER: 400, INVALID_IDEMPOTENCY_KEY: 400, UNSUPPORTED_MEDIA_TYPE: 415, REQUEST_TOO_LARGE: 413, IDEMPOTENCY_CONFLICT: 409, POLICY_REJECTED: 403, INTENT_NOT_FOUND: 404, AUTHORIZATION_NOT_FOUND: 404, RECEIPT_NOT_FOUND: 404, NOT_FOUND: 404, REQUEST_TIMEOUT: 504, ISSUER_NOT_CONFIGURED: 503, AUTHORIZATION_VERIFIER_UNAVAILABLE: 503, RATE_LIMITER_UNAVAILABLE: 503, RPC_NOT_CONFIGURED: 503, RPC_TIMEOUT: 503, RPC_FAILURE: 503, RPC_UNAVAILABLE: 503, RPC_HTTP_ERROR: 502, RPC_CALL_FAILED: 502, RPC_INVALID_RESPONSE: 502, SOLANA_CLUSTER_MISMATCH: 502 });
 const AGENT_ACCOUNT_ERROR_STATUS = Object.freeze({ AGENT_OPERATOR_CREDENTIAL_INVALID: 403, AGENT_ACCOUNT_INVALID: 400, AGENT_ACCOUNT_NOT_FOUND: 404, AGENT_ACCOUNT_EXISTS: 409, AGENT_IDEMPOTENCY_REQUIRED: 400 });
 
 function requester(req: IncomingMessage, trustProxy: boolean) { return trustProxy ? String(req.headers['cf-connecting-ip'] ?? '').trim() || String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown' : req.socket.remoteAddress || 'unknown'; }
+function bearerToken(value: string | string[] | undefined) {
+  if (typeof value !== 'string' || value.length > 520) return undefined;
+  const match = /^Bearer ([A-Za-z0-9_-]+)$/i.exec(value);
+  return match?.[1];
+}
 
 type HttpStore = ReturnType<typeof createMemoryStore> | ReturnType<typeof createPostgresStore> | ReturnType<typeof createD1Store>;
-type HttpServerOptions = { rpcChainIds?: number[]; proofMode?: string; store?: HttpStore; agentMeter?: AgentMeter | null; x402CreditPacks?: X402CreditPacks; issuer?: string; privateKeyPem?: string; publicKeyPem?: string; keyId?: string; keyRegistry?: ReturnType<typeof createKeyRegistry>; policy?: ReturnType<typeof parsePolicyDocument>; authorizationAudience?: string; verifyContractSignature?: (input: { authorization: Authorization; digest: `0x${string}`; signature: string }) => Promise<boolean> | boolean; timestampProvider?: ReturnType<typeof createDigiCertTimestampProvider> | null; requireTimestamp?: boolean; witnessProvider?: ReturnType<typeof createHttpWitnessProvider> | null; requireWitnessQuorum?: boolean; transparencyProvider?: ((acceptance: AuthorizationAcceptance, options?: { before?: number }) => Promise<{ checkpoint?: { anchor?: { anchoredAt: number } | null } | null }>) | null; observationWorker?: ReturnType<typeof createObservationWorker> | null; maxBodyBytes?: number; rateLimit?: number; rateLimiter?: { allow: (key: string, now: number) => boolean | Promise<boolean> }; requestTimeoutMs?: number; observer?: ExecutionObserver; corsOrigins?: string[]; trustProxy?: boolean; publicPaidCommerceEnabled?: boolean; x402?: X402Config; version?: string; staticDir?: string; logger?: { error?: (entry: Record<string, unknown>) => void; info?: (entry: Record<string, unknown>) => void } | null; now?: () => number };
+type HttpServerOptions = { rpcChainIds?: number[]; proofMode?: string; store?: HttpStore; agentMeter?: AgentMeter | null; oauthStore?: ReturnType<typeof createD1McpOAuthStore>; x402CreditPacks?: X402CreditPacks; issuer?: string; privateKeyPem?: string; publicKeyPem?: string; keyId?: string; keyRegistry?: ReturnType<typeof createKeyRegistry>; policy?: ReturnType<typeof parsePolicyDocument>; authorizationAudience?: string; verifyContractSignature?: (input: { authorization: Authorization; digest: `0x${string}`; signature: string }) => Promise<boolean> | boolean; timestampProvider?: ReturnType<typeof createDigiCertTimestampProvider> | null; requireTimestamp?: boolean; witnessProvider?: ReturnType<typeof createHttpWitnessProvider> | null; requireWitnessQuorum?: boolean; transparencyProvider?: ((acceptance: AuthorizationAcceptance, options?: { before?: number }) => Promise<{ checkpoint?: { anchor?: { anchoredAt: number } | null } | null }>) | null; observationWorker?: ReturnType<typeof createObservationWorker> | null; maxBodyBytes?: number; rateLimit?: number; rateLimiter?: { allow: (key: string, now: number) => boolean | Promise<boolean> }; requestTimeoutMs?: number; observer?: ExecutionObserver; corsOrigins?: string[]; trustProxy?: boolean; publicPaidCommerceEnabled?: boolean; x402?: X402Config; version?: string; staticDir?: string; logger?: { error?: (entry: Record<string, unknown>) => void; info?: (entry: Record<string, unknown>) => void } | null; now?: () => number };
 
-export function createHttpServer({ rpcChainIds, proofMode, store = createMemoryStore(), agentMeter = null, x402CreditPacks, issuer = 'priorseal-local', privateKeyPem, publicKeyPem, keyId = 'default', keyRegistry = createKeyRegistry(publicKeyPem ? [{ issuer, keyId, algorithm: 'Ed25519', publicKey: publicKeyPem, status: 'active', validFrom: null, validUntil: null }] : []), policy = null, authorizationAudience = 'priorseal', verifyContractSignature, timestampProvider = null, requireTimestamp = false, witnessProvider = null, requireWitnessQuorum = false, transparencyProvider = null, observationWorker = null, maxBodyBytes = 64 * 1024, rateLimit = 60, rateLimiter = createMemoryRateLimiter({ limit: rateLimit }), requestTimeoutMs = 15_000, observer = async (request) => { if (request.kind !== 'evm-transaction') throw new PriorSealError('UNSUPPORTED_EXECUTION_ADAPTER', `No default HTTP observer for ${request.kind}`); return observeEvm(request); }, corsOrigins = [], trustProxy = false, publicPaidCommerceEnabled = true, x402, version = process.env.PRIORSEAL_BUILD_VERSION ?? 'dev', staticDir, logger = null, now = () => Date.now() }: HttpServerOptions = {}) {
+export function createHttpServer({ rpcChainIds, proofMode, store = createMemoryStore(), agentMeter = null, oauthStore, x402CreditPacks, issuer = 'priorseal-local', privateKeyPem, publicKeyPem, keyId = 'default', keyRegistry = createKeyRegistry(publicKeyPem ? [{ issuer, keyId, algorithm: 'Ed25519', publicKey: publicKeyPem, status: 'active', validFrom: null, validUntil: null }] : []), policy = null, authorizationAudience = 'priorseal', verifyContractSignature, timestampProvider = null, requireTimestamp = false, witnessProvider = null, requireWitnessQuorum = false, transparencyProvider = null, observationWorker = null, maxBodyBytes = 64 * 1024, rateLimit = 60, rateLimiter = createMemoryRateLimiter({ limit: rateLimit }), requestTimeoutMs = 15_000, observer = async (request) => { if (request.kind !== 'evm-transaction') throw new PriorSealError('UNSUPPORTED_EXECUTION_ADAPTER', `No default HTTP observer for ${request.kind}`); return observeEvm(request); }, corsOrigins = [], trustProxy = false, publicPaidCommerceEnabled = true, x402, version = process.env.PRIORSEAL_BUILD_VERSION ?? 'dev', staticDir, logger = null, now = () => Date.now() }: HttpServerOptions = {}) {
   if (privateKeyPem || publicKeyPem) {
     if (!privateKeyPem || !publicKeyPem) throw new TypeError('Issuer private and public keys must be configured together');
     assertEd25519KeyPair(privateKeyPem, publicKeyPem);
   }
   const serveStaticAsset = staticDir ? createStaticAssetHandler(staticDir) : null;
+  const walletOAuth = oauthStore && agentMeter ? createMcpWalletOAuth({ store: oauthStore, createWalletAccount: (accountId) => agentMeter.onboarding.createWalletAccount(accountId), now }) : null;
   const x402Payments = x402 ? createX402PaymentService(x402) : null;
   const readDeploymentCapabilities = async () => {
     // A facilitator outage must not turn a discovery request into a false
@@ -88,6 +96,58 @@ export function createHttpServer({ rpcChainIds, proofMode, store = createMemoryS
       if (['GET', 'HEAD'].includes(req.method ?? '') && path === '/health/ready') return respond(200, { status: 'ready', storage: 'health' in store ? await store.health() : 'unknown', requestId });
       if (!paidRoute && req.method === 'GET' && serveStaticAsset && await serveStaticAsset({ pathname: path, req, res })) return;
       if (!paidRoute && !await rateLimiter.allow(requester(req, trustProxy), now())) return respond(429, errorBody('RATE_LIMITED', 'Too many requests', requestId), { 'retry-after': '60' });
+      if (req.method === 'GET' && path === '/.well-known/oauth-protected-resource') return respond(200, {
+        resource: PRIORSEAL_MCP_RESOURCE,
+        authorization_servers: [PRIORSEAL_OAUTH_ISSUER],
+        bearer_methods_supported: ['header'],
+        scopes_supported: [...PRIORSEAL_OAUTH_SCOPES],
+        resource_documentation: 'https://priorseal.xyz/integrations/mcp',
+      }, { 'cache-control': 'public, max-age=300' });
+      if (req.method === 'GET' && path === '/.well-known/oauth-authorization-server') return respond(200, {
+        issuer: PRIORSEAL_OAUTH_ISSUER,
+        authorization_endpoint: `${PRIORSEAL_OAUTH_ISSUER}/oauth/authorize`,
+        token_endpoint: `${PRIORSEAL_OAUTH_ISSUER}/oauth/token`,
+        registration_endpoint: `${PRIORSEAL_OAUTH_ISSUER}/oauth/register`,
+        revocation_endpoint: `${PRIORSEAL_OAUTH_ISSUER}/oauth/revoke`,
+        response_types_supported: ['code'],
+        grant_types_supported: ['authorization_code', 'refresh_token'],
+        code_challenge_methods_supported: ['S256'],
+        token_endpoint_auth_methods_supported: ['none'],
+        scopes_supported: [...PRIORSEAL_OAUTH_SCOPES],
+        authorization_response_iss_parameter_supported: true,
+      }, { 'cache-control': 'public, max-age=300' });
+      if (path.startsWith('/oauth/')) {
+        if (!walletOAuth) return respond(404, { error: 'server_error', error_description: 'Wallet OAuth is not configured' });
+        try {
+          if (req.method === 'POST' && path === '/oauth/register') {
+            const result = await walletOAuth.registerClient(await readJsonBody(req, maxBodyBytes, deadline.signal));
+            return respond(201, result, { 'cache-control': 'no-store' });
+          }
+          if (req.method === 'POST' && path === '/oauth/authorize/challenge') {
+            const result = await walletOAuth.createWalletChallenge(await readJsonBody(req, maxBodyBytes, deadline.signal));
+            return respond(200, result, { 'cache-control': 'no-store' });
+          }
+          if (req.method === 'POST' && path === '/oauth/authorize/approve') {
+            const result = await walletOAuth.approveWalletChallenge(await readJsonBody(req, maxBodyBytes, deadline.signal));
+            return respond(200, result, { 'cache-control': 'no-store' });
+          }
+          if (req.method === 'POST' && path === '/oauth/token') {
+            const result = await walletOAuth.exchangeToken(await readFormBody(req, maxBodyBytes, deadline.signal));
+            return respond(200, result, { 'cache-control': 'no-store', pragma: 'no-cache' });
+          }
+          if (req.method === 'POST' && path === '/oauth/revoke') {
+            await walletOAuth.revokeToken(await readFormBody(req, maxBodyBytes, deadline.signal));
+            return respond(200, {}, { 'cache-control': 'no-store' });
+          }
+          return respond(405, { error: 'invalid_request', error_description: 'Unsupported OAuth endpoint or method' }, { allow: 'POST, OPTIONS' });
+        } catch (error) {
+          if (error instanceof WalletOAuthError) return respond(error.status, { error: error.oauthError, error_description: error.message }, { 'cache-control': 'no-store', pragma: 'no-cache' });
+          throw error;
+        }
+      }
+      const bearer = bearerToken(req.headers.authorization);
+      const oauthPrincipal = bearer && walletOAuth ? await walletOAuth.authenticateAccessToken(bearer) : null;
+      if (bearer && walletOAuth && !oauthPrincipal && path !== '/mcp') return respond(401, { error: 'invalid_token', error_description: 'PriorSeal access token is invalid or expired' }, { 'www-authenticate': 'Bearer resource_metadata="https://priorseal.xyz/.well-known/oauth-protected-resource", error="invalid_token"' });
       const body = req.method === 'POST' ? await readJsonBody(req, maxBodyBytes, deadline.signal) : {};
       if (req.method === 'POST' && path === '/mcp') {
         const response = await handlePriorSealMcpRequest(body, {
@@ -99,11 +159,24 @@ export function createHttpServer({ rpcChainIds, proofMode, store = createMemoryS
             accept: typeof req.headers.accept === 'string' ? req.headers.accept : undefined,
           },
           execute: async ({ name, arguments: toolArguments }) => {
+            if (name === 'priorseal_get_service_credits') {
+              const scopes = ['priorseal:read'];
+              if (bearer && !oauthPrincipal) throw new McpOAuthAccessError('invalid_token', 'Reconnect PriorSeal with your wallet to view service credits.', scopes);
+              if (!oauthPrincipal) throw new McpOAuthAccessError('invalid_token', 'Connect an EVM or Solana wallet to view your PriorSeal service credits.', scopes);
+              if (!oauthPrincipal.scopes.includes('priorseal:read')) throw new McpOAuthAccessError('insufficient_scope', 'Reconnect PriorSeal and approve the read scope.', scopes);
+            }
+            if (name === 'priorseal_accept_authorization' || name === 'priorseal_observe_execution') {
+              const scopes = ['priorseal:act'];
+              if (bearer && !oauthPrincipal) throw new McpOAuthAccessError('invalid_token', 'Connect a wallet to authorize this PriorSeal service action.', scopes);
+              if (oauthPrincipal && !oauthPrincipal.scopes.includes('priorseal:act')) throw new McpOAuthAccessError('insufficient_scope', 'Reconnect PriorSeal and approve the action scope.', scopes);
+              const legacyCredential = typeof req.headers['x-priorseal-agent-key'] === 'string' ? req.headers['x-priorseal-agent-key'] : undefined;
+              if (!oauthPrincipal && !legacyCredential) throw new McpOAuthAccessError('invalid_token', 'Connect an EVM or Solana wallet to authorize this PriorSeal service action.', scopes);
+            }
             const metered = async <T,>(meteredPath: string, operation: () => Promise<T>, requestKeyOverride?: string) => {
               if (agentMeter) {
                 const credential = typeof req.headers['x-priorseal-agent-key'] === 'string' ? req.headers['x-priorseal-agent-key'] : undefined;
                 const requestKey = requestKeyOverride ?? (typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'] : undefined);
-                const authorized = await agentMeter.authorize({ method: 'POST', pathname: meteredPath, credential, requestKey, now: now() });
+                const authorized = await agentMeter.authorize({ method: 'POST', pathname: meteredPath, credential, accountId: oauthPrincipal?.accountId, requestKey, now: now() });
                 meterReservation = authorized?.reservation;
                 meterOutcome = false;
               }
@@ -114,6 +187,13 @@ export function createHttpServer({ rpcChainIds, proofMode, store = createMemoryS
             if (name === 'priorseal_get_capabilities') {
               assertOnlyFields(toolArguments, [], 'PriorSeal MCP capabilities arguments');
               return readDeploymentCapabilities();
+            }
+            if (name === 'priorseal_get_service_credits') {
+              assertOnlyFields(toolArguments, [], 'PriorSeal service-credit arguments');
+              if (!oauthPrincipal || !agentMeter) throw new PriorSealError('AGENT_CREDENTIAL_INVALID', 'PriorSeal service account is unavailable');
+              const account = await agentMeter.inspectAccount(oauthPrincipal.accountId);
+              const pack = x402CreditPacks?.packs.find((candidate) => candidate.packId === 'standard-action');
+              return { schema: 'priorseal.agent-service-credits.v1', status: account.status, provisionedCredits: account.provisionedCredits, remainingCredits: account.remainingCredits, creditPack: pack ? { packId: pack.packId, credits: pack.credits, priceUsd: pack.priceUsd, checkoutUrl: 'https://priorseal.xyz/v1/verified-action?operation=standard-action', paymentRail: 'x402' } : null, note: 'Credits pay only for PriorSeal service work. This MCP tool does not start a payment or authorize a subject-chain action.' };
             }
             if (name === 'priorseal_prepare_authorization' || name === 'priorseal_prepare_controlled_execution') {
               const input = mcpInput(toolArguments, name === 'priorseal_prepare_controlled_execution' ? 'controlled-execution preparation' : 'authorization preparation');
@@ -204,9 +284,9 @@ export function createHttpServer({ rpcChainIds, proofMode, store = createMemoryS
       }
       if (agentMeter && req.method === 'GET' && path === '/v1/agent-accounts/self/usage') {
         const limit = agentUsageLimit(new URL(req.url ?? '/', 'http://priorseal.local').searchParams.get('limit'));
-        return respond(200, { items: await agentMeter.usage(typeof req.headers['x-priorseal-agent-key'] === 'string' ? req.headers['x-priorseal-agent-key'] : undefined, limit), requestId }, { 'cache-control': 'private, no-store' });
+        return respond(200, { items: oauthPrincipal ? await agentMeter.usageAccount(oauthPrincipal.accountId, limit) : await agentMeter.usage(typeof req.headers['x-priorseal-agent-key'] === 'string' ? req.headers['x-priorseal-agent-key'] : undefined, limit), requestId }, { 'cache-control': 'private, no-store' });
       }
-      if (agentMeter && req.method === 'GET' && path === '/v1/agent-accounts/self') return respond(200, { account: await agentMeter.inspect(typeof req.headers['x-priorseal-agent-key'] === 'string' ? req.headers['x-priorseal-agent-key'] : undefined), requestId }, { 'cache-control': 'private, no-store' });
+      if (agentMeter && req.method === 'GET' && path === '/v1/agent-accounts/self') return respond(200, { account: oauthPrincipal ? await agentMeter.inspectAccount(oauthPrincipal.accountId) : await agentMeter.inspect(typeof req.headers['x-priorseal-agent-key'] === 'string' ? req.headers['x-priorseal-agent-key'] : undefined), requestId }, { 'cache-control': 'private, no-store' });
       if (agentMeter && req.method === 'POST' && path === '/v1/agent-accounts') {
         assertOnlyFields(body, ['accountId', 'provisionedCredits'], 'agent account create');
         const result = await agentMeter.operator.issue({ operatorCredential: typeof req.headers['x-priorseal-operator-key'] === 'string' ? req.headers['x-priorseal-operator-key'] : undefined, accountId: String(body.accountId ?? ''), provisionedCredits: String(body.provisionedCredits ?? '') });
@@ -227,7 +307,7 @@ export function createHttpServer({ rpcChainIds, proofMode, store = createMemoryS
       }
       const creditPurchaseMatch = agentMeter && req.method === 'GET' && path.match(/^\/v1\/agent-credit-packs\/purchases\/(xcp_[0-9a-f]{32})$/);
       if (creditPurchaseMatch) {
-        const purchase = await agentMeter.commerce.getX402CreditPackPurchase({ credential: typeof req.headers['x-priorseal-agent-key'] === 'string' ? req.headers['x-priorseal-agent-key'] : undefined, purchaseId: creditPurchaseMatch[1] });
+        const purchase = await agentMeter.commerce.getX402CreditPackPurchase({ credential: typeof req.headers['x-priorseal-agent-key'] === 'string' ? req.headers['x-priorseal-agent-key'] : undefined, accountId: oauthPrincipal?.accountId, purchaseId: creditPurchaseMatch[1] });
         return respond(200, { purchase, requestId }, { 'cache-control': 'private, no-store' });
       }
       const creditPack = req.method === 'GET' ? x402CreditPacks?.findByPath(req.url ?? path) : undefined;
@@ -236,6 +316,7 @@ export function createHttpServer({ rpcChainIds, proofMode, store = createMemoryS
         const paymentLedgerId = x402PaymentLedgerId(paymentContext, paymentResourceUrl);
         const purchase = await agentMeter.commerce.authorizeX402CreditPack({
           credential: typeof req.headers['x-priorseal-agent-key'] === 'string' ? req.headers['x-priorseal-agent-key'] : undefined,
+          accountId: oauthPrincipal?.accountId,
           purchaseId: x402CreditPurchaseId(paymentLedgerId),
           paymentLedgerId,
           packId: creditPack.packId,

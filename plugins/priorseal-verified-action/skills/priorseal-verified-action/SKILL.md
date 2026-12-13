@@ -24,7 +24,8 @@ Use the PriorSeal MCP tools to connect one exact, principal-approved action to i
 
 ## Credentials and stop conditions
 
-- Keep `x-priorseal-agent-key` in the Agent client's protected credential store. Never put it in a prompt, skill file, source control, or user-visible transcript. Read-only and preparation calls may work without it; metered acceptance and observation may require it.
+- For OpenAI plugin installs, connect an EVM or Solana wallet through PriorSeal OAuth when the host requests access. The wallet signs a one-time service login message; it does not authorize or submit the subject-chain transaction. The host keeps OAuth tokens in its protected credential store. For custom clients, an operator-issued `x-priorseal-agent-key` remains supported; never put that key or an OAuth token in a prompt, skill file, source control, or user-visible transcript.
+- New wallet accounts start with 0 service credits. Call `priorseal_get_service_credits` before metered actions. The current production Standard Action pack is 12 credits for $0.12 through x402. The balance tool only displays the pack; it does not pay. A user must explicitly use an x402-capable payment client to purchase credits. Do not initiate a payment, imply a free grant, or proceed with a metered action when the account is unfunded.
 - Acceptance and observation persist service state and may consume credits. If the host has not already authorized that charge and state change, explain the known cost and ask before making the call.
 - Stop when the profile is unsupported, the principal has not signed, the action is expired or mismatched, required evidence is unavailable, or the issuer key is not independently trusted. Do not silently weaken checks, reuse an expired authorization, or switch to a different transaction.
 - The package provides PriorSeal MCP and this workflow skill. It does not provide a wallet, transaction executor, risk oracle, or a Bankr `PreparedAction` adapter.
