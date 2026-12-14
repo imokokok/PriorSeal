@@ -46,16 +46,21 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .public-tool-shell { min-height: 100vh; color: var(--ink); background: var(--stone); }
 .public-tool-header { position: sticky; top: 0; z-index: 40; min-height: 78px; padding: 12px clamp(18px,4vw,58px); display: flex; align-items: center; justify-content: space-between; gap: 24px; background: var(--porcelain); border-bottom: 1px solid var(--ink); }
 .public-tool-header nav { display: flex; align-items: center; flex-wrap: wrap; gap: clamp(12px,2vw,27px); }
-.public-tool-header nav a { padding: 8px 0; color: var(--muted); border-bottom: 1px solid transparent; font: 600 11px "JetBrains Mono", monospace; letter-spacing: .055em; text-transform: uppercase; }
-.public-tool-header nav a:hover { color: var(--wine); border-bottom-color: currentColor; }
-.public-tool-header nav a[aria-current="page"], .public-tool-header nav a.is-current { color: var(--ink); border-bottom-color: var(--wine); }
+.public-tool-header nav > a, .public-tool-header .developer-menu > a { padding: 8px 0; color: var(--muted); border-bottom: 1px solid transparent; font: 600 11px "JetBrains Mono", monospace; letter-spacing: .055em; text-transform: uppercase; }
+.public-tool-header nav > a:hover, .public-tool-header .developer-menu > a:hover { color: var(--wine); border-bottom-color: currentColor; }
+.public-tool-header nav > a[aria-current="page"], .public-tool-header nav > a.is-current, .public-tool-header .developer-menu > a[aria-current="page"], .public-tool-header .developer-menu > a.is-current { color: var(--ink); border-bottom-color: var(--wine); }
+.developer-menu { position: relative; display: flex; align-items: center; gap: 4px; }
+.developer-menu__toggle { width: 26px; height: 34px; padding: 0 4px; display: grid; place-items: center; color: var(--muted); background: transparent; border: 0; }
+.developer-menu__toggle:hover, .developer-menu__toggle.is-open { color: var(--wine); }
+.developer-menu__toggle svg { width: 11px; height: 8px; fill: none; stroke: currentColor; stroke-width: 1.5; transition: transform 180ms ease; }
+.developer-menu__toggle.is-open svg { transform: rotate(180deg); }
+.developer-menu__links { position: absolute; z-index: 60; top: calc(100% + 15px); right: 0; width: min(310px, calc(100vw - 36px)); padding: 7px; display: grid; gap: 2px; background: var(--porcelain); border: 1px solid var(--ink); box-shadow: 0 14px 32px rgb(23 23 20 / 14%); }
+.developer-menu__links[hidden] { display: none; }
+.developer-menu__links a { min-width: 0; padding: 12px 13px; display: grid; gap: 4px; color: var(--muted); border-left: 2px solid transparent; }
+.developer-menu__links a:hover, .developer-menu__links a[aria-current="page"] { color: var(--ink); background: #efede6; border-left-color: var(--wine); }
+.developer-menu__links a span { font: 600 11px/1.4 "JetBrains Mono", monospace; letter-spacing: .04em; text-transform: uppercase; }
+.developer-menu__links a small { color: var(--muted); font-size: 11px; line-height: 1.45; }
 .public-tool-main { width: min(1490px, 100%); margin: 0 auto; padding: 44px clamp(24px, 3.6vw, 54px) 96px; animation: page-enter 160ms cubic-bezier(.22,1,.36,1); }
-.integration-nav { position: static; margin: 35px 0 42px; padding: 12px 0; display: flex; align-items: center; justify-content: space-between; gap: 20px; background: transparent; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
-.integration-nav__label { flex: 0 0 auto; color: var(--wine); font: 600 10px/1.5 "JetBrains Mono", monospace; letter-spacing: .12em; }
-.integration-nav__links { min-width: 0; display: flex; align-items: center; gap: 5px; }
-.integration-nav__links a { padding: 8px 11px; color: var(--muted); border-bottom: 2px solid transparent; font: 600 11px/1.3 "JetBrains Mono", monospace; white-space: nowrap; }
-.integration-nav__links a:hover { color: var(--wine); }
-.integration-nav__links a[aria-current="page"] { color: var(--ink); background: var(--porcelain); border-bottom-color: var(--wine); }
 
 /* Shared Agent integration page language */
 .page { width: min(1490px, 100%); margin: 0 auto; padding: 44px clamp(24px, 3.6vw, 54px) 96px; animation: page-enter 160ms cubic-bezier(.22,1,.36,1); }
@@ -224,11 +229,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   html { scroll-padding-top: 124px; }
   .public-tool-header { align-items: flex-start; flex-direction: column; gap: 10px; }
   .public-tool-header nav { width: 100%; justify-content: space-between; gap: 8px; }
-  .public-tool-header nav a { font-size: 10px; }
+  .public-tool-header nav > a, .public-tool-header .developer-menu > a { font-size: 10px; }
   .public-tool-main { padding: 32px 18px 72px; }
-  .integration-nav { margin: 27px 0 32px; padding: 9px 0; align-items: flex-start; flex-direction: column; gap: 5px; }
-  .integration-nav__links { width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; }
-  .integration-nav__links a { flex: 0 0 auto; padding-inline: 10px; }
   .page { padding: 32px 18px 72px; }
   .page-header { min-height: 0; padding-bottom: 24px; align-items: flex-start; flex-direction: column; gap: 23px; }
   .page-header h1 { font-size: clamp(41px,13vw,59px); }

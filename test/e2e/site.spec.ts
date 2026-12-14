@@ -18,39 +18,44 @@ async function openPublicPage(page: Page, path: string) {
   }
 }
 
-async function expectIntegrationNavigation(page: Page, activeLabel: string) {
-  const navigation = page.getByRole('navigation', { name: 'Integration guide navigation' });
+async function openDeveloperDropdown(page: Page, activeLabel: string) {
+  const primaryNavigation = page.getByRole('navigation', { name: 'PriorSeal navigation' })
+  const toggle = primaryNavigation.getByRole('button', { name: 'Open developer pages' })
+  await toggle.click()
+  await expect(primaryNavigation.getByRole('button', { name: 'Close developer pages' })).toHaveAttribute('aria-expanded', 'true')
+  const dropdown = page.getByRole('group', { name: 'Developer pages' })
   for (const label of ['Overview', 'TypeScript SDK', 'REST API', 'MCP']) {
-    await expect(navigation.getByRole('link', { name: label })).toBeVisible();
+    await expect(dropdown.getByRole('link', { name: label, exact: false })).toBeVisible()
   }
-  await expect(navigation.getByRole('link', { name: activeLabel })).toHaveAttribute('aria-current', 'page');
+  await expect(dropdown.getByRole('link', { name: activeLabel, exact: false })).toHaveAttribute('aria-current', 'page')
+  return dropdown
 }
 
 test('the Agent path leads to focused integration and review surfaces', async ({ page }) => {
   await openPublicPage(page, '/developers')
-  await expectIntegrationNavigation(page, 'Overview')
+  let dropdown = await openDeveloperDropdown(page, 'Overview')
   await expect(page.getByRole('heading', { level: 1, name: 'Add verifiable action evidence to your Agent flow.' })).toBeVisible()
   await expect(page.getByRole('heading', { level: 2, name: 'Confirm what is supported now.' })).toBeVisible()
   await expect(page.getByText(/Your wallet or signing service keeps the keys/)).toBeVisible()
 
-  await page.getByRole('navigation', { name: 'Integration guide navigation' }).getByRole('link', { name: 'MCP' }).click()
+  await dropdown.getByRole('link', { name: 'MCP', exact: false }).click()
   await expect(page).toHaveURL(/\/integrations\/mcp$/)
-  await expectIntegrationNavigation(page, 'MCP')
+  dropdown = await openDeveloperDropdown(page, 'MCP')
   await expect(page.getByRole('heading', { level: 1, name: /Controlled actions,.*ready for agents\./ })).toBeVisible()
 
-  await page.getByRole('navigation', { name: 'Integration guide navigation' }).getByRole('link', { name: 'REST API' }).click()
+  await dropdown.getByRole('link', { name: 'REST API', exact: false }).click()
   await expect(page).toHaveURL(/\/api$/)
-  await expectIntegrationNavigation(page, 'REST API')
+  dropdown = await openDeveloperDropdown(page, 'REST API')
   await expect(page.getByRole('heading', { level: 1, name: 'Use the API at a clear boundary.' })).toBeVisible()
 
-  await page.getByRole('navigation', { name: 'Integration guide navigation' }).getByRole('link', { name: 'TypeScript SDK' }).click()
+  await dropdown.getByRole('link', { name: 'TypeScript SDK', exact: false }).click()
   await expect(page).toHaveURL(/\/sdk$/)
-  await expectIntegrationNavigation(page, 'TypeScript SDK')
+  dropdown = await openDeveloperDropdown(page, 'TypeScript SDK')
   await expect(page.getByRole('heading', { level: 1, name: 'Add evidence to the path you own.' })).toBeVisible()
 
-  await page.getByRole('navigation', { name: 'Integration guide navigation' }).getByRole('link', { name: 'Overview' }).click()
+  await dropdown.getByRole('link', { name: 'Overview', exact: false }).click()
   await expect(page).toHaveURL(/\/developers$/)
-  await expectIntegrationNavigation(page, 'Overview')
+  await expect(page.getByRole('navigation', { name: 'PriorSeal navigation' }).getByRole('button', { name: 'Open developer pages' })).toHaveAttribute('aria-expanded', 'false')
 
   await page.goto('/verify')
   await expect(page.getByRole('heading', { level: 1, name: 'Verify a PriorSeal receipt.' })).toBeVisible()
@@ -77,6 +82,8 @@ test('public routes use one shared header and keep the active global section cle
     await openPublicPage(page, route.path)
     const navigation = page.getByRole('navigation', { name: 'PriorSeal navigation' })
     await expect(navigation).toHaveCount(1)
+    await expect(navigation.getByRole('button', { name: 'Open developer pages' })).toBeVisible()
+    await expect(page.locator('.integration-nav')).toHaveCount(0)
     for (const label of ['Overview', 'Verify', 'Developers', 'Pricing']) {
       await expect(navigation.getByRole('link', { name: label })).toBeVisible()
     }
@@ -144,7 +151,14 @@ test('the shared navigation stays available on the mobile MCP guide', async ({ p
   await expect(navigation).toHaveCount(1)
   await expect(navigation.getByRole('link', { name: 'Developers' })).toBeVisible()
   await expect(navigation.getByRole('link', { name: 'Verify' })).toBeVisible()
-  await expectIntegrationNavigation(page, 'MCP')
+  const dropdown = await openDeveloperDropdown(page, 'MCP')
+  await expect(dropdown).toBeVisible()
+  const dropdownBounds = await dropdown.boundingBox()
+  expect(dropdownBounds?.x).toBeGreaterThanOrEqual(0)
+  expect((dropdownBounds?.x ?? 0) + (dropdownBounds?.width ?? 0)).toBeLessThanOrEqual(390)
+  await page.keyboard.press('Escape')
+  await expect(dropdown).toBeHidden()
+  await expect(navigation.getByRole('button', { name: 'Open developer pages' })).toBeFocused()
 
   await openPublicPage(page, '/')
   await expect(page.getByRole('heading', { level: 1, name: 'Authority, before action.' })).toBeVisible()

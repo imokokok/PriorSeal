@@ -1,5 +1,5 @@
-import { cloneElement, isValidElement, useId, useState, type ReactElement, type ReactNode } from 'react'
-import { Link, NavLink, useLocation } from 'react-router-dom'
+import { cloneElement, isValidElement, useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import { PriorSealMark } from './brand'
 import { short } from './lib/format'
 
@@ -28,24 +28,41 @@ export function Field({ label, hint, error, children }: { label: string; hint?: 
 }
 export function PageHeader({ eyebrow, title, children, actions }: { eyebrow?: string; title: string; children?: ReactNode; actions?: ReactNode }) { return <div className="page-header"><div className="page-heading">{eyebrow && <p className="eyebrow">{eyebrow}</p>}<h1 data-route-heading tabIndex={-1}>{title}</h1>{children && <p className="lede">{children}</p>}</div>{actions && <div className="header-actions">{actions}</div>}</div> }
 
-export function IntegrationNav({ className = '' }: { className?: string } = {}) {
-  return <nav className={['integration-nav', className].filter(Boolean).join(' ')} aria-label="Integration guide navigation">
-    <span className="integration-nav__label">INTEGRATION</span>
-    <div className="integration-nav__links">
-      <NavLink to="/developers" end>Overview</NavLink>
-      <NavLink to="/sdk">TypeScript SDK</NavLink>
-      <NavLink to="/api">REST API</NavLink>
-      <NavLink to="/integrations/mcp">MCP</NavLink>
-    </div>
-  </nav>
-}
-
 export function PublicToolShell({ children, className = '' }: { children: ReactNode; className?: string }) {
   const { pathname } = useLocation()
+  const [developersMenuOpen, setDevelopersMenuOpen] = useState(false)
+  const developersMenuId = useId()
+  const developersMenuRef = useRef<HTMLDivElement>(null)
+  const developersToggleRef = useRef<HTMLButtonElement>(null)
   const overviewActive = pathname === '/'
   const verifyActive = pathname === '/verify' || pathname.startsWith('/verify/')
   const developersActive = pathname === '/developers' || pathname === '/sdk' || pathname === '/api' || pathname.startsWith('/integrations/') || pathname === '/oauth/authorize'
   const pricingActive = pathname === '/pricing' || pathname.startsWith('/pricing/')
+
+  useEffect(() => {
+    setDevelopersMenuOpen(false)
+  }, [pathname])
+
+  useEffect(() => {
+    if (!developersMenuOpen) return
+    const handlePointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !developersMenuRef.current?.contains(event.target)) {
+        setDevelopersMenuOpen(false)
+      }
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setDevelopersMenuOpen(false)
+        developersToggleRef.current?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [developersMenuOpen])
 
   return <div className="public-tool-shell">
     <header className="public-tool-header">
@@ -53,7 +70,24 @@ export function PublicToolShell({ children, className = '' }: { children: ReactN
       <nav aria-label="PriorSeal navigation">
         <Link to="/" className={overviewActive ? 'is-current' : undefined} aria-current={overviewActive ? 'page' : undefined}>Overview</Link>
         <Link to="/verify" className={verifyActive ? 'is-current' : undefined} aria-current={verifyActive ? 'page' : undefined}>Verify</Link>
-        <Link to="/developers" className={developersActive ? 'is-current' : undefined} aria-current={developersActive ? 'page' : undefined}>Developers</Link>
+        <div className="developer-menu" ref={developersMenuRef}>
+          <Link to="/developers" className={developersActive ? 'is-current' : undefined} aria-current={developersActive ? 'page' : undefined}>Developers</Link>
+          <button
+            ref={developersToggleRef}
+            type="button"
+            className={'developer-menu__toggle' + (developersMenuOpen ? ' is-open' : '')}
+            aria-label={developersMenuOpen ? 'Close developer pages' : 'Open developer pages'}
+            aria-expanded={developersMenuOpen}
+            aria-controls={developersMenuId}
+            onClick={() => setDevelopersMenuOpen((open) => !open)}
+          ><svg aria-hidden="true" viewBox="0 0 12 8"><path d="m1 1.5 5 5 5-5" /></svg></button>
+          <div id={developersMenuId} className="developer-menu__links" role="group" aria-label="Developer pages" hidden={!developersMenuOpen}>
+            <Link to="/developers" aria-current={pathname === '/developers' ? 'page' : undefined} onClick={() => setDevelopersMenuOpen(false)}><span>Overview</span><small>Workflow &amp; capabilities</small></Link>
+            <Link to="/sdk" aria-current={pathname === '/sdk' ? 'page' : undefined} onClick={() => setDevelopersMenuOpen(false)}><span>TypeScript SDK</span><small>Typed client for browser &amp; Node</small></Link>
+            <Link to="/api" aria-current={pathname === '/api' ? 'page' : undefined} onClick={() => setDevelopersMenuOpen(false)}><span>REST API</span><small>Endpoints, requests &amp; responses</small></Link>
+            <Link to="/integrations/mcp" aria-current={pathname === '/integrations/mcp' ? 'page' : undefined} onClick={() => setDevelopersMenuOpen(false)}><span>MCP</span><small>Agent tools &amp; evidence</small></Link>
+          </div>
+        </div>
         <Link to="/pricing" className={pricingActive ? 'is-current' : undefined} aria-current={pricingActive ? 'page' : undefined}>Pricing</Link>
       </nav>
     </header>

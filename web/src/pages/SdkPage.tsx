@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { IntegrationNav, PublicToolShell, CopyButton, Notice, PageHeader, Status } from '../components'
+import { PublicToolShell, CopyButton, Notice, PageHeader, Status } from '../components'
 import { api } from '../lib/api'
 import '../sdk.css'
 
@@ -88,8 +88,6 @@ export function SdkPage() {
 
   return <PublicToolShell>
     <PageHeader eyebrow="BUILD / TYPESCRIPT SDK" title="Add evidence to the path you own." actions={<><Link className="button secondary" to="/developers">Developer guide</Link><CopyButton value={install} label="Copy install command" /></>}>One typed client prepares bounded authorization, collects a wallet signature, records configured ordering evidence, matches EVM execution and retrieves portable proof. It never evaluates risk, submits a transaction or receives a transaction-signing key.</PageHeader>
-
-    <IntegrationNav />
 
     <div className="sdk-path" aria-label="Controlled action integration path"><div><span>01 / INPUT</span><strong>Verify decision evidence</strong></div><div><span>02 / AUTHORITY</span><strong>Prepare bounded approval</strong></div><div><span>03 / EXECUTION</span><strong>Observe your submission</strong></div><div><span>04 / REVIEW</span><strong>Check evidence locally</strong></div></div>
 

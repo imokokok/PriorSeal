@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { IntegrationNav, LoadingState, Notice, PageHeader, PublicToolShell, Status } from '../components'
+import { LoadingState, Notice, PageHeader, PublicToolShell, Status } from '../components'
 import { publishedCapabilityFeatures } from '../features/capabilities/feature-registry'
 import { getCapabilities, type Capabilities } from '../lib/api'
 import { chains, dateTime } from '../lib/format'
@@ -45,8 +45,6 @@ export function DeveloperHubPage() {
       actions={<Link className="button secondary" to="/verify">Open receipt verifier</Link>}
     >Connect PriorSeal to the authorization and execution flow you already operate. Your wallet or signing service keeps the keys; your integration keeps policy and transaction submission.
     </PageHeader>
-
-    <IntegrationNav />
 
     <section className="developer-path" aria-label="PriorSeal Agent action flow">
       {actionSteps.map((step) => <article key={step.index}>
