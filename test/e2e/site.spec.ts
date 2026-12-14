@@ -66,7 +66,7 @@ test('the homepage explains PriorSeal and links to verification and integration'
   const museumPhoto = page.locator('.home-hero__visual img')
   await expect(museumPhoto).toHaveAttribute('alt', 'Visitors viewing works inside a contemporary museum gallery')
   await expect(page.locator('.home-hero__visual figcaption')).toContainText('FIELD REFERENCE / 01')
-  await expect(page.getByRole('link', { name: 'MONA, Tasmania · Neon Wang ↗' })).toHaveAttribute('href', /unsplash\.com\/photos/)
+  await expect(page.getByRole('link', { name: 'MONA, Tasmania · Neon Wang ↗' })).toHaveAttribute('href', /^https:\/\/unsplash\.com\/photos\//)
   await expect(page.getByRole('heading', { level: 2, name: 'Evidence you can carry and inspect.' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'View mcp guide →' })).toHaveAttribute('href', '/integrations/mcp')
 })
