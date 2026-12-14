@@ -57,6 +57,37 @@ test('the Agent path leads to focused integration and review surfaces', async ({
   await expect(page.locator('#issuer-trust summary')).toHaveText('Published issuer keys')
 })
 
+test('public routes use one shared header and keep the active global section clear', async ({ page }) => {
+  const routes = [
+    { path: '/', active: 'Overview' },
+    { path: '/developers', active: 'Developers' },
+    { path: '/sdk', active: 'Developers' },
+    { path: '/api', active: 'Developers' },
+    { path: '/integrations/mcp', active: 'Developers' },
+    { path: '/oauth/authorize', active: 'Developers' },
+    { path: '/verify', active: 'Verify' },
+    { path: '/pricing', active: 'Pricing' },
+    { path: '/privacy', active: null },
+    { path: '/terms', active: null },
+    { path: '/support', active: null },
+    { path: '/missing-public-page', active: null },
+  ] as const
+
+  for (const route of routes) {
+    await openPublicPage(page, route.path)
+    const navigation = page.getByRole('navigation', { name: 'PriorSeal navigation' })
+    await expect(navigation).toHaveCount(1)
+    for (const label of ['Overview', 'Verify', 'Developers', 'Pricing']) {
+      await expect(navigation.getByRole('link', { name: label })).toBeVisible()
+    }
+    if (route.active) {
+      await expect(navigation.getByRole('link', { name: route.active })).toHaveAttribute('aria-current', 'page')
+    } else {
+      await expect(navigation.locator('[aria-current="page"]')).toHaveCount(0)
+    }
+  }
+})
+
 test('the homepage shows the evidence journey, receipt specimen and supported action profiles', async ({ page }) => {
   await openPublicPage(page, '/')
   await expect(page).toHaveURL(/\/$/)
@@ -110,7 +141,8 @@ test('the shared navigation stays available on the mobile MCP guide', async ({ p
   await page.setViewportSize({ width: 390, height: 844 })
   await openPublicPage(page, '/integrations/mcp')
   const navigation = page.getByRole('navigation', { name: 'PriorSeal navigation' })
-  await expect(navigation.getByRole('link', { name: 'Integrate' })).toBeVisible()
+  await expect(navigation).toHaveCount(1)
+  await expect(navigation.getByRole('link', { name: 'Developers' })).toBeVisible()
   await expect(navigation.getByRole('link', { name: 'Verify' })).toBeVisible()
   await expectIntegrationNavigation(page, 'MCP')
 
@@ -124,7 +156,7 @@ test('the shared navigation stays available on the mobile MCP guide', async ({ p
 
 test('support and terms expose the public service boundary', async ({ page }) => {
   await openPublicPage(page, '/support')
-  await expect(page.getByRole('heading', { level: 1, name: 'Contact PriorSeal.' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: /A clear route.*to the right help/ })).toBeVisible()
   await expect(page.getByRole('link', { name: 'contact@priorseal.xyz' }).first()).toHaveAttribute('href', /mailto:contact@priorseal\.xyz/)
   await expect(page.locator('main')).toContainText('PriorSeal will never ask for them')
 
@@ -137,8 +169,8 @@ test('support and terms expose the public service boundary', async ({ page }) =>
 test('unknown public paths link back to Agent guidance and receipt verification', async ({ page }) => {
   await openPublicPage(page, '/missing-public-page')
   await expect(page.getByRole('heading', { level: 1, name: 'This page is not available.' })).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Verify a receipt' })).toHaveAttribute('href', '/verify')
-  await page.getByRole('link', { name: 'Agent integration guide' }).click()
+  await expect(page.getByRole('link', { name: 'Review a receipt locally' })).toHaveAttribute('href', '/verify')
+  await page.getByRole('link', { name: 'Build with PriorSeal' }).click()
   await expect(page).toHaveURL(/\/developers$/)
   await expect(page.getByRole('heading', { level: 1, name: 'Add verifiable action evidence to your Agent flow.' })).toBeFocused()
 })

@@ -1,10 +1,12 @@
-.oauth-page { min-height: 100vh; padding: clamp(24px, 6vw, 72px) 20px; display: grid; place-items: center; color: var(--ink); background: var(--porcelain); }
-.oauth-card { width: min(100%, 620px); padding: clamp(26px, 5vw, 54px); background: #fffefa; border: 1px solid var(--rule); box-shadow: 10px 10px 0 var(--wine); }
-.oauth-brand { display: inline-flex; align-items: center; gap: 12px; color: var(--ink); text-decoration: none; font: 700 15px/1.1 "DM Sans", sans-serif; }
-.oauth-brand small { display: block; margin-top: 5px; color: var(--muted); font: 500 10px "JetBrains Mono", monospace; letter-spacing: .04em; }
-.oauth-mark { width: 38px; height: 38px; display: grid; place-items: center; color: white; background: var(--wine); font: 700 18px "DM Sans", sans-serif; }
-.oauth-kicker { margin: 48px 0 10px; color: var(--wine); font: 600 10px "JetBrains Mono", monospace; letter-spacing: .12em; }
-.oauth-card h1 { margin: 0; font: 600 clamp(38px, 7vw, 58px)/1.02 "DM Sans", sans-serif; letter-spacing: -.055em; }
+.page-oauth { max-width: 1080px; }
+.oauth-page { min-height: 62vh; padding: 8px 0 22px; display: grid; place-items: center; color: var(--ink); }
+.oauth-card { width: min(100%, 680px); padding: clamp(26px, 5vw, 54px); background: #fffefa; border: 1px solid var(--rule); box-shadow: 10px 10px 0 var(--wine); }
+.oauth-kicker { margin: 0 0 17px; color: var(--wine); font: 600 10px "JetBrains Mono", monospace; letter-spacing: .12em; }
+.oauth-steps { margin: 0 0 28px; padding: 13px 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; list-style: none; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+.oauth-steps li { display: grid; gap: 5px; }
+.oauth-steps li span { color: var(--wine); font: 600 9px "JetBrains Mono", monospace; letter-spacing: .08em; }
+.oauth-steps li strong { font-size: 11px; font-weight: 600; }
+.oauth-card h1 { margin: 0; font: 400 clamp(40px, 7vw, 64px)/.98 "Iowan Old Style", Baskerville, Georgia, serif; letter-spacing: -.055em; }
 .oauth-intro { margin: 18px 0 28px; color: var(--muted); font-size: 15px; line-height: 1.7; }
 .oauth-permissions { border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
 .oauth-permissions h2 { margin: 18px 0 10px; font: 650 14px "DM Sans", sans-serif; }
@@ -20,4 +22,4 @@
 .oauth-error, .oauth-notice { margin: 16px 0; padding: 13px; color: #7a271f; background: #f7e8e4; font-size: 12px; line-height: 1.55; }
 .oauth-card footer { display: flex; gap: 18px; margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--rule); }
 .oauth-card footer a { color: var(--muted); font: 500 10px "JetBrains Mono", monospace; text-decoration: none; }
-@media (max-width: 540px) { .oauth-card { box-shadow: 5px 5px 0 var(--wine); } .oauth-permissions li { grid-template-columns: 1fr; gap: 6px; } .oauth-actions { grid-template-columns: 1fr; } }
+@media (max-width: 540px) { .oauth-card { box-shadow: 5px 5px 0 var(--wine); } .oauth-permissions li { grid-template-columns: 1fr; gap: 6px; } .oauth-actions { grid-template-columns: 1fr; } .oauth-steps { grid-template-columns: 1fr; gap: 8px; } .oauth-steps li { grid-template-columns: 26px 1fr; align-items: baseline; } }

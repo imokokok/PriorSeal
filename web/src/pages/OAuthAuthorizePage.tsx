@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
+import { PublicToolShell } from '../components'
 import './oauth-authorize.css'
 
 type OAuthWindow = Window & {
@@ -78,10 +79,10 @@ export function OAuthAuthorizePage() {
     }
   }
 
-  return <main id="main-content" className="oauth-page">
+  return <PublicToolShell className="page-oauth"><div className="oauth-page">
     <section className="oauth-card" aria-labelledby="oauth-title">
-      <Link to="/" className="oauth-brand" aria-label="PriorSeal home"><span className="oauth-mark">P</span><span>PriorSeal<small>Verified Action</small></span></Link>
       <p className="oauth-kicker">WALLET SIGN-IN / MCP</p>
+      <ol className="oauth-steps" aria-label="Connection steps"><li><span>01</span><strong>Review request</strong></li><li><span>02</span><strong>Sign in with wallet</strong></li><li><span>03</span><strong>Return to client</strong></li></ol>
       <h1 id="oauth-title" data-route-heading tabIndex={-1}>{success ? 'Wallet connected' : 'Connect your wallet'}</h1>
       {!validRequest ? <div className="oauth-notice" role="alert">This authorization request is incomplete or invalid. Return to the Agent and start the connection again.</div> : <>
         <p className="oauth-intro">An Agent is requesting access to PriorSeal under your wallet identity. Review the permissions, then sign a short login message in your wallet.</p>
@@ -93,7 +94,7 @@ export function OAuthAuthorizePage() {
       </>}
       <footer><Link to="/privacy">Privacy</Link><Link to="/terms">Terms</Link><Link to="/support">Support</Link></footer>
     </section>
-  </main>
+  </div></PublicToolShell>
 }
 
 async function postJson(path: string, value: Record<string, unknown>) {

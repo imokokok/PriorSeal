@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { PriorSealMark } from '../brand'
+import { PublicToolShell } from '../components'
 import { getStoragePreference, openStoragePreferences, storagePreferenceEvent } from '../lib/storage'
+import '../public-information.css'
 import '../privacy-document.css'
 
 export function PrivacyPage() {
@@ -13,8 +14,7 @@ export function PrivacyPage() {
     return () => window.removeEventListener(storagePreferenceEvent, update)
   }, [])
 
-  return <main id="main-content" className="public-document privacy-document">
-    <header className="public-document__nav"><Link className="logo" to="/" aria-label="PriorSeal home"><span className="logo-symbol"><PriorSealMark /></span><span className="logo-type">PriorSeal<small>Verified Action</small></span></Link><Link to="/developers">Agent developer guide →</Link></header>
+  return <PublicToolShell className="public-document public-info-document privacy-document">
     <article>
       <div className="privacy-document__hero">
         <p className="eyebrow">PRIVACY &amp; STORAGE / 001</p>
@@ -28,7 +28,7 @@ export function PrivacyPage() {
       </div>
 
       <div className="privacy-document__body">
-        <aside className="privacy-index" aria-label="On this page"><span>IN THIS DOCUMENT</span><nav><a href="#tracking">01 / Cookies and tracking</a><a href="#local-storage">02 / Trust-profile storage</a><a href="#choice-record">03 / Your choice record</a><a href="#data-transfer">04 / When data is sent</a><a href="#your-controls">05 / Your controls</a><a href="#contact">06 / Contact and requests</a></nav><small>Current web application<br />13 December 2026 revision</small></aside>
+        <aside className="privacy-index" aria-label="On this page"><span>IN THIS DOCUMENT</span><nav aria-label="Privacy sections"><a href="#tracking">01 / Cookies and tracking</a><a href="#local-storage">02 / Trust-profile storage</a><a href="#choice-record">03 / Your choice record</a><a href="#data-transfer">04 / When data is sent</a><a href="#your-controls">05 / Your controls</a><a href="#contact">06 / Contact and requests</a></nav><small>Current web application<br />13 December 2026 revision</small></aside>
         <div className="privacy-sections">
           <section id="tracking" className="privacy-section"><span className="privacy-section__number">01 / TRACKING</span><div><h2>Cookies and tracking</h2><p>The current PriorSeal web application does not set cookies, include advertising or cross-site tracking scripts, or send browser interaction analytics. It has no third-party analytics SDK.</p></div></section>
           <section id="local-storage" className="privacy-section"><span className="privacy-section__number">02 / LOCAL STORAGE</span><div><h2>Trust-profile storage</h2><p>If you choose “Allow trust-profile saving”, PriorSeal can use browser local storage to retain up to 20 confirmed issuer trust profiles, including public keys, audiences and key validity windows. These profiles support later verification on this device. They stay here until you delete them or clear browser storage.</p><p>If you choose “Use without saving”, trust profiles are not saved persistently. Verification inputs and results stay in the current page.</p></div></section>
@@ -40,5 +40,5 @@ export function PrivacyPage() {
         </div>
       </div>
     </article>
-  </main>
+  </PublicToolShell>
 }
