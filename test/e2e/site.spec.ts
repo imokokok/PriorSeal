@@ -18,20 +18,39 @@ async function openPublicPage(page: Page, path: string) {
   }
 }
 
+async function expectIntegrationNavigation(page: Page, activeLabel: string) {
+  const navigation = page.getByRole('navigation', { name: 'Integration guide navigation' });
+  for (const label of ['Overview', 'TypeScript SDK', 'REST API', 'MCP']) {
+    await expect(navigation.getByRole('link', { name: label })).toBeVisible();
+  }
+  await expect(navigation.getByRole('link', { name: activeLabel })).toHaveAttribute('aria-current', 'page');
+}
+
 test('the Agent path leads to focused integration and review surfaces', async ({ page }) => {
   await openPublicPage(page, '/developers')
+  await expectIntegrationNavigation(page, 'Overview')
   await expect(page.getByRole('heading', { level: 1, name: 'Add verifiable action evidence to your Agent flow.' })).toBeVisible()
   await expect(page.getByRole('heading', { level: 2, name: 'Confirm what is supported now.' })).toBeVisible()
   await expect(page.getByText(/Your wallet or signing service keeps the keys/)).toBeVisible()
 
-  await page.goto('/integrations/mcp')
+  await page.getByRole('navigation', { name: 'Integration guide navigation' }).getByRole('link', { name: 'MCP' }).click()
+  await expect(page).toHaveURL(/\/integrations\/mcp$/)
+  await expectIntegrationNavigation(page, 'MCP')
   await expect(page.getByRole('heading', { level: 1, name: /Controlled actions,.*ready for agents\./ })).toBeVisible()
 
-  await page.goto('/api')
+  await page.getByRole('navigation', { name: 'Integration guide navigation' }).getByRole('link', { name: 'REST API' }).click()
+  await expect(page).toHaveURL(/\/api$/)
+  await expectIntegrationNavigation(page, 'REST API')
   await expect(page.getByRole('heading', { level: 1, name: 'Use the API at a clear boundary.' })).toBeVisible()
 
-  await page.goto('/sdk')
+  await page.getByRole('navigation', { name: 'Integration guide navigation' }).getByRole('link', { name: 'TypeScript SDK' }).click()
+  await expect(page).toHaveURL(/\/sdk$/)
+  await expectIntegrationNavigation(page, 'TypeScript SDK')
   await expect(page.getByRole('heading', { level: 1, name: 'Add evidence to the path you own.' })).toBeVisible()
+
+  await page.getByRole('navigation', { name: 'Integration guide navigation' }).getByRole('link', { name: 'Overview' }).click()
+  await expect(page).toHaveURL(/\/developers$/)
+  await expectIntegrationNavigation(page, 'Overview')
 
   await page.goto('/verify')
   await expect(page.getByRole('heading', { level: 1, name: 'Verify a PriorSeal receipt.' })).toBeVisible()
@@ -69,6 +88,7 @@ test('the shared navigation stays available on the mobile MCP guide', async ({ p
   const navigation = page.getByRole('navigation', { name: 'PriorSeal navigation' })
   await expect(navigation.getByRole('link', { name: 'Integrate' })).toBeVisible()
   await expect(navigation.getByRole('link', { name: 'Verify' })).toBeVisible()
+  await expectIntegrationNavigation(page, 'MCP')
 })
 
 test('support and terms expose the public service boundary', async ({ page }) => {

@@ -28,6 +28,18 @@ export function Field({ label, hint, error, children }: { label: string; hint?: 
 }
 export function PageHeader({ eyebrow, title, children, actions }: { eyebrow?: string; title: string; children?: ReactNode; actions?: ReactNode }) { return <div className="page-header"><div className="page-heading">{eyebrow && <p className="eyebrow">{eyebrow}</p>}<h1 data-route-heading tabIndex={-1}>{title}</h1>{children && <p className="lede">{children}</p>}</div>{actions && <div className="header-actions">{actions}</div>}</div> }
 
+export function IntegrationNav({ className = '' }: { className?: string } = {}) {
+  return <nav className={['integration-nav', className].filter(Boolean).join(' ')} aria-label="Integration guide navigation">
+    <span className="integration-nav__label">INTEGRATION</span>
+    <div className="integration-nav__links">
+      <NavLink to="/developers" end>Overview</NavLink>
+      <NavLink to="/sdk">TypeScript SDK</NavLink>
+      <NavLink to="/api">REST API</NavLink>
+      <NavLink to="/integrations/mcp">MCP</NavLink>
+    </div>
+  </nav>
+}
+
 export function PublicToolShell({ children, className = '' }: { children: ReactNode; className?: string }) {
   return <div className="public-tool-shell">
     <header className="public-tool-header">

@@ -50,6 +50,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .public-tool-header nav a:hover { color: var(--wine); border-bottom-color: currentColor; }
 .public-tool-header nav a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--wine); }
 .public-tool-main { width: min(1490px, 100%); margin: 0 auto; padding: 44px clamp(24px, 3.6vw, 54px) 96px; animation: page-enter 160ms cubic-bezier(.22,1,.36,1); }
+.integration-nav { position: sticky; top: 0; z-index: 30; margin: -44px 0 34px; padding: 11px 0; display: flex; align-items: center; justify-content: space-between; gap: 20px; background: var(--stone); border-bottom: 1px solid var(--rule); }
+.integration-nav__label { flex: 0 0 auto; color: var(--wine); font: 600 10px/1.5 "JetBrains Mono", monospace; letter-spacing: .12em; }
+.integration-nav__links { min-width: 0; display: flex; align-items: center; gap: 5px; }
+.integration-nav__links a { padding: 8px 11px; color: var(--muted); border-bottom: 2px solid transparent; font: 600 11px/1.3 "JetBrains Mono", monospace; white-space: nowrap; }
+.integration-nav__links a:hover { color: var(--wine); }
+.integration-nav__links a[aria-current="page"] { color: var(--ink); background: var(--porcelain); border-bottom-color: var(--wine); }
 
 /* Shared Agent integration page language */
 .page { width: min(1490px, 100%); margin: 0 auto; padding: 44px clamp(24px, 3.6vw, 54px) 96px; animation: page-enter 160ms cubic-bezier(.22,1,.36,1); }
@@ -219,6 +225,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .public-tool-header nav { width: 100%; justify-content: space-between; gap: 8px; }
   .public-tool-header nav a { font-size: 10px; }
   .public-tool-main { padding: 32px 18px 72px; }
+  .integration-nav { margin: -32px -18px 25px; padding: 9px 18px 8px; align-items: flex-start; flex-direction: column; gap: 5px; }
+  .integration-nav__links { width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; }
+  .integration-nav__links a { flex: 0 0 auto; padding-inline: 10px; }
   .page { padding: 32px 18px 72px; }
   .page-header { min-height: 0; padding-bottom: 24px; align-items: flex-start; flex-direction: column; gap: 23px; }
   .page-header h1 { font-size: clamp(41px,13vw,59px); }
