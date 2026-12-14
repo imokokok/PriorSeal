@@ -335,34 +335,58 @@ export function createD1Store(database: D1Database) {
     },
     async getAuthorization(id: string) { const row = await first<AuthorizationRow>('SELECT * FROM authorizations WHERE authorization_id=?', id); return row ? authorizationRecord(row) : undefined; },
     async claimAuthorization(id: string, txHash: string) {
-      const row = await first<AuthorizationRow>(`UPDATE authorizations SET bound_tx_hash=?,uses=1,status='BOUND' WHERE authorization_id=? AND bound_tx_hash IS NULL AND uses=0 AND status='ACCEPTED' RETURNING *`, txHash, id);
-      if (row) return { ok: true as const, record: authorizationRecord(row) };
-      return { ok: false as const, code: await first('SELECT 1 FROM authorizations WHERE authorization_id=?', id) ? 'AUTHORIZATION_ALREADY_USED' : 'AUTHORIZATION_NOT_FOUND' };
+      const result = await this.bindAuthorization(id, txHash);
+      return result.ok && result.replay ? { ok: false as const, code: 'AUTHORIZATION_ALREADY_USED' } : result;
     },
     async bindAuthorization(id: string, txHash: string) {
-      const row = await first<AuthorizationRow>(`UPDATE authorizations SET bound_tx_hash=COALESCE(bound_tx_hash,?),uses=CASE WHEN bound_tx_hash IS NULL THEN 1 ELSE uses END,status='BOUND' WHERE authorization_id=? AND (bound_tx_hash IS NULL OR bound_tx_hash=?) RETURNING *`, txHash, id, txHash);
-      if (row) return { ok: true as const, record: authorizationRecord(row) };
+      const authorization = await this.getAuthorization(id);
+      if (!authorization) return { ok: false as const, code: 'AUTHORIZATION_NOT_FOUND' };
+      const executionKey = d1ExecutionKey(authorization.authorization, txHash);
+      const results = await batch([
+        statement(`UPDATE authorizations SET bound_tx_hash=COALESCE(bound_tx_hash,?),uses=CASE WHEN bound_tx_hash IS NULL THEN 1 ELSE uses END,status='BOUND' WHERE authorization_id=? AND (bound_tx_hash IS NULL OR bound_tx_hash=?) AND NOT EXISTS (SELECT 1 FROM execution_bindings WHERE execution_key=? AND authorization_id<>?) RETURNING authorization_id`, txHash, id, txHash, executionKey, id),
+        statement(`INSERT INTO execution_bindings (execution_key,authorization_id,chain_id,tx_hash) SELECT ?,authorization_id,?,? FROM authorizations WHERE authorization_id=? AND bound_tx_hash=? AND NOT EXISTS (SELECT 1 FROM execution_bindings WHERE execution_key=? AND authorization_id<>?) ON CONFLICT (execution_key) DO NOTHING RETURNING execution_key`, executionKey, String(authorization.authorization.intent.chainId), txHash, id, txHash, executionKey, id),
+        statement(`INSERT INTO execution_binding_conflicts (execution_key,winner_authorization_id,claimant_authorization_id) SELECT ?,authorization_id,? FROM execution_bindings WHERE execution_key=? AND authorization_id<>? ON CONFLICT (execution_key,claimant_authorization_id) DO NOTHING`, executionKey, id, executionKey, id),
+      ]);
+      const binding = await first<{ authorization_id: string }>('SELECT authorization_id FROM execution_bindings WHERE execution_key=?', executionKey);
+      if (binding?.authorization_id !== id && binding) return { ok: false as const, code: 'EXECUTION_ALREADY_BOUND', winnerAuthorizationId: binding.authorization_id };
+      if (binding?.authorization_id === id) return { ok: true as const, replay: !results[1].results.length, record: await this.getAuthorization(id) };
       return { ok: false as const, code: await first('SELECT 1 FROM authorizations WHERE authorization_id=?', id) ? 'AUTHORIZATION_ALREADY_USED' : 'AUTHORIZATION_NOT_FOUND' };
     },
-    async saveObservationReceipt({ authorizationId, claimAuthorization, observation, receipt }: { authorizationId?: string; claimAuthorization: boolean; observation: Observation; receipt: Receipt | null }) {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const existing = receipt && await first<{ receipt_json: string }>('SELECT receipt_json FROM receipts WHERE receipt_id=?', receipt.receiptId);
-        if (existing && receipt) assertReceiptIdentity(persistedReceipt(existing.receipt_json), receipt);
-        const statements: D1PreparedStatement[] = [];
-        if (claimAuthorization) statements.push(statement(`UPDATE authorizations SET bound_tx_hash=COALESCE(bound_tx_hash,?),uses=CASE WHEN bound_tx_hash IS NULL THEN 1 ELSE uses END,status='BOUND' WHERE authorization_id=? AND (bound_tx_hash IS NULL OR bound_tx_hash=?) RETURNING authorization_id`, observation.txHash, authorizationId ?? null, observation.txHash));
-        const guard = claimAuthorization ? ' WHERE EXISTS (SELECT 1 FROM authorizations WHERE authorization_id=? AND bound_tx_hash=?)' : ' WHERE 1';
-        statements.push(statement(`INSERT INTO execution_observations (intent_hash,chain_id,tx_hash,status,block_number,observed_at,finality_state,observation_json,observation_hash) SELECT ?,?,?,?,?,?,?,?,?${guard} ON CONFLICT(chain_id,tx_hash,observation_hash) DO NOTHING`, String(observation.intentHash ?? '') || null, Number(observation.chainId), observation.txHash, observation.status, numeric(observation.blockNumber), numeric(observation.observedAt), typeof observation.finalityState === 'string' ? observation.finalityState : null, json(observation), hashJson(observation), ...(claimAuthorization ? [authorizationId ?? null, observation.txHash] : [])));
-        if (receipt && !existing) statements.push(statement(`INSERT INTO receipts (receipt_id,intent_hash,tx_hash,schema,issuer,key_id,outcome,receipt_json,signature) SELECT ?,?,?,?,?,?,?,?,?${guard}`, receipt.receiptId, receipt.intentHash, receipt.execution.txHash, receipt.schema, receipt.issuer, receipt.keyId, receipt.outcome, json(receipt), receipt.signature ?? null, ...(claimAuthorization ? [authorizationId ?? null, observation.txHash] : [])));
-        try {
-          const results = await batch(statements);
-          if (claimAuthorization && !results[0].results.length) return { ok: false as const, code: await first('SELECT 1 FROM authorizations WHERE authorization_id=?', authorizationId ?? null) ? 'AUTHORIZATION_ALREADY_USED' : 'AUTHORIZATION_NOT_FOUND' };
-          return { ok: true as const };
-        } catch (error) {
-          if (receipt && attempt === 0 && await first('SELECT receipt_json FROM receipts WHERE receipt_id=?', receipt.receiptId)) continue;
-          throw error;
-        }
+    async saveObservationReceipt({ authorizationId, claimAuthorization, executionKey, observation, receipt }: { authorizationId?: string; claimAuthorization: boolean; executionKey?: string; observation: Observation; receipt: Receipt | null }) {
+      const bindingKey = claimAuthorization ? executionKey ?? `evm:${String(observation.chainId)}:${observation.txHash.toLowerCase()}` : undefined;
+      const existingReceipt = receipt && await first<{ receipt_json: string }>('SELECT receipt_json FROM receipts WHERE receipt_id=?', receipt.receiptId);
+      if (existingReceipt && receipt) assertReceiptIdentity(persistedReceipt(existingReceipt.receipt_json), receipt);
+      const statements: D1PreparedStatement[] = [];
+      if (claimAuthorization && bindingKey) {
+        statements.push(statement(`UPDATE authorizations SET bound_tx_hash=COALESCE(bound_tx_hash,?),uses=CASE WHEN bound_tx_hash IS NULL THEN 1 ELSE uses END,status='BOUND' WHERE authorization_id=? AND (bound_tx_hash IS NULL OR bound_tx_hash=?) AND NOT EXISTS (SELECT 1 FROM execution_bindings WHERE execution_key=? AND authorization_id<>?) RETURNING authorization_id`, observation.txHash, authorizationId ?? null, observation.txHash, bindingKey, authorizationId ?? null));
+        statements.push(statement(`INSERT INTO execution_bindings (execution_key,authorization_id,chain_id,tx_hash) SELECT ?,authorization_id,?,? FROM authorizations WHERE authorization_id=? AND bound_tx_hash=? AND NOT EXISTS (SELECT 1 FROM execution_bindings WHERE execution_key=? AND authorization_id<>?) ON CONFLICT (execution_key) DO NOTHING RETURNING execution_key`, bindingKey, String(observation.chainId), observation.txHash, authorizationId ?? null, observation.txHash, bindingKey, authorizationId ?? null));
+        statements.push(statement(`INSERT INTO execution_binding_conflicts (execution_key,winner_authorization_id,claimant_authorization_id) SELECT ?,authorization_id,? FROM execution_bindings WHERE execution_key=? AND authorization_id<>? ON CONFLICT (execution_key,claimant_authorization_id) DO NOTHING`, bindingKey, authorizationId ?? null, bindingKey, authorizationId ?? null));
       }
-      throw new Error('Receipt persistence retry exhausted');
+      const guard = claimAuthorization && bindingKey
+        ? ' WHERE EXISTS (SELECT 1 FROM authorizations a JOIN execution_bindings b ON b.authorization_id=a.authorization_id WHERE a.authorization_id=? AND a.bound_tx_hash=? AND b.execution_key=? AND b.observation_hash IS NULL)'
+        : ' WHERE 1';
+      statements.push(statement(`INSERT INTO execution_observations (intent_hash,chain_id,tx_hash,status,block_number,observed_at,finality_state,observation_json,observation_hash) SELECT ?,?,?,?,?,?,?,?,?${guard} ON CONFLICT(chain_id,tx_hash,observation_hash) DO NOTHING`, String(observation.intentHash ?? '') || null, Number(observation.chainId), observation.txHash, observation.status, numeric(observation.blockNumber), numeric(observation.observedAt), typeof observation.finalityState === 'string' ? observation.finalityState : null, json(observation), hashJson(observation), ...(guard === ' WHERE 1' ? [] : [authorizationId ?? null, observation.txHash, bindingKey!])));
+      if (receipt) statements.push(statement(`INSERT INTO receipts (receipt_id,intent_hash,tx_hash,schema,issuer,key_id,outcome,receipt_json,signature) SELECT ?,?,?,?,?,?,?,?,?${guard} ON CONFLICT (receipt_id) DO NOTHING`, receipt.receiptId, receipt.intentHash, receipt.execution.txHash, receipt.schema, receipt.issuer, receipt.keyId, receipt.outcome, json(receipt), receipt.signature ?? null, ...(guard === ' WHERE 1' ? [] : [authorizationId ?? null, observation.txHash, bindingKey!])));
+      if (claimAuthorization && bindingKey) statements.push(statement(`UPDATE execution_bindings SET observation_hash=COALESCE(observation_hash,?),receipt_id=COALESCE(receipt_id,?) WHERE execution_key=? AND authorization_id=?`, hashJson(observation), receipt?.receiptId ?? null, bindingKey, authorizationId ?? null));
+      const results = await batch(statements);
+      if (claimAuthorization && bindingKey) {
+        const binding = await first<{ authorization_id: string; observation_hash: string | null; receipt_id: string | null }>('SELECT authorization_id,observation_hash,receipt_id FROM execution_bindings WHERE execution_key=?', bindingKey);
+        if (binding && binding.authorization_id !== authorizationId) return { ok: false as const, code: 'EXECUTION_ALREADY_BOUND', winnerAuthorizationId: binding.authorization_id };
+        if (!binding) return { ok: false as const, code: await first('SELECT 1 FROM authorizations WHERE authorization_id=?', authorizationId ?? null) ? 'AUTHORIZATION_ALREADY_USED' : 'AUTHORIZATION_NOT_FOUND' };
+        if (!results[1]?.results.length) {
+          const originalObservation = binding.observation_hash ? await first<{ observation_json: string }>('SELECT observation_json FROM execution_observations WHERE chain_id=? AND tx_hash=? AND observation_hash=? ORDER BY id DESC LIMIT 1', Number(observation.chainId), observation.txHash, binding.observation_hash) : await first<{ observation_json: string }>('SELECT observation_json FROM execution_observations WHERE chain_id=? AND tx_hash=? ORDER BY id DESC LIMIT 1', Number(observation.chainId), observation.txHash);
+          const originalReceipt = binding.receipt_id ? await first<{ receipt_json: string }>('SELECT receipt_json FROM receipts WHERE receipt_id=?', binding.receipt_id) : authorizationId ? await first<{ receipt_json: string }>(`SELECT receipt_json FROM receipts WHERE tx_hash=? AND json_extract(receipt_json,'$.authorizationEvidence.authorization.authorizationId')=? ORDER BY created_at LIMIT 1`, observation.txHash, authorizationId) : undefined;
+          if (originalReceipt) assertReceiptIdentity(persistedReceipt(originalReceipt.receipt_json), receipt ?? persistedReceipt(originalReceipt.receipt_json));
+          return { ok: true as const, replay: true, observation: originalObservation ? persistedObservation(originalObservation.observation_json) as Observation : undefined, receipt: originalReceipt ? persistedReceipt(originalReceipt.receipt_json) as Receipt : null };
+        }
+      } else if (claimAuthorization && !results[0]?.results.length) {
+        return { ok: false as const, code: await first('SELECT 1 FROM authorizations WHERE authorization_id=?', authorizationId ?? null) ? 'AUTHORIZATION_ALREADY_USED' : 'AUTHORIZATION_NOT_FOUND' };
+      }
+      if (receipt) {
+        const stored = await first<{ receipt_json: string }>('SELECT receipt_json FROM receipts WHERE receipt_id=?', receipt.receiptId);
+        if (stored) assertReceiptIdentity(persistedReceipt(stored.receipt_json), receipt);
+      }
+      return { ok: true as const, replay: false };
     },
     async saveReceipt(receipt: Receipt) {
       await run('INSERT INTO receipts (receipt_id,intent_hash,tx_hash,schema,issuer,key_id,outcome,receipt_json,signature) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(receipt_id) DO NOTHING', receipt.receiptId, receipt.intentHash, receipt.execution.txHash, receipt.schema, receipt.issuer, receipt.keyId, receipt.outcome, json(receipt), receipt.signature ?? null);
@@ -416,4 +440,10 @@ export function createD1Store(database: D1Database) {
     async health() { await first('SELECT 1'); return 'd1'; },
   };
   return store;
+}
+
+function d1ExecutionKey(authorization: AuthorizationRecord['authorization'], txHash: string) {
+  return authorization.intent.executionProfile === 'priorseal.execution-profile.solana-transaction.v2'
+    ? `solana:${txHash}`
+    : `evm:${String(authorization.intent.chainId)}:${txHash.toLowerCase()}`;
 }

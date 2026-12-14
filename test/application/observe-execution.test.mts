@@ -21,8 +21,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-async function acceptAuthorization({ intentId, nonce, store, privateKeyPem, keyId = 'key-1' }: { intentId: string; nonce: string; store: MemoryStore; privateKeyPem: string; keyId?: string }) {
-  const draft = buildAuthorization({ intent: { intentId, chainId: 8453, action: 'TRANSFER', asset: 'eip155:8453/native', amount: '10', sender, recipient, validUntil: 2_000, nonce }, principal: { type: 'user', id: 'user-1', account: authorizer.address }, authorizer: { type: 'eip712', address: authorizer.address }, delegate: { agentId: 'agent-1', executor: sender }, issuedAt: 1_000, expiresAt: 2_000, authorizationNonce: `0x${nonce.repeat(64)}`, maxUses: '1', audience: 'priorseal', policyHash: `0x${'0'.repeat(64)}` });
+async function acceptAuthorization({ intentId, nonce, store, privateKeyPem, keyId = 'key-1', authorizationNonce = `0x${nonce.repeat(64)}` }: { intentId: string; nonce: string; store: MemoryStore; privateKeyPem: string; keyId?: string; authorizationNonce?: string }) {
+  const draft = buildAuthorization({ intent: { intentId, chainId: 8453, action: 'TRANSFER', asset: 'eip155:8453/native', amount: '10', sender, recipient, validUntil: 2_000, nonce }, principal: { type: 'user', id: 'user-1', account: authorizer.address }, authorizer: { type: 'eip712', address: authorizer.address }, delegate: { agentId: 'agent-1', executor: sender }, issuedAt: 1_000, expiresAt: 2_000, authorizationNonce, maxUses: '1', audience: 'priorseal', policyHash: `0x${'0'.repeat(64)}` });
   const authorization = buildAuthorization({ ...draft, signature: await authorizer.signTypedData(authorizationTypedData(draft)) });
   await authorizeIntent({ input: authorization, store, privateKeyPem, issuer: 'test', keyId, now: () => 1_001_000 });
   return authorization;
@@ -258,4 +258,29 @@ test('intent rejects impossible confirmation floors and cross-chain assets', () 
 test('intent rejects malformed chainIds with a protocol error', () => {
   const base = { intentId: 'invalid-chain-list', chainId: 8453, action: 'TRANSFER', asset: 'eip155:8453/native', amount: '1', sender, recipient, validUntil: 2_000 };
   assert.throws(() => buildIntent({ ...base, chainIds: '8453' }), (error) => hasCode(error, 'INVALID_INTENT'));
+});
+
+test('execution bindings distinguish first claims, exact replays, and cross-authorization conflicts', async () => {
+  const keys = generateKeyPairSync('ed25519');
+  const privateKeyPem = keys.privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const publicKeyPem = keys.publicKey.export({ type: 'spki', format: 'pem' });
+  const store = createMemoryStore({ clock: () => 1_000_000 });
+  const winner = await acceptAuthorization({ intentId: 'execution-binding-1', nonce: '7', store, privateKeyPem });
+  const contender = await acceptAuthorization({ intentId: 'execution-binding-1', nonce: '7', authorizationNonce: `0x${'8'.repeat(64)}`, store, privateKeyPem });
+  assert.notEqual(winner.authorizationId, contender.authorizationId);
+  let observationNumber = 0;
+  const observer = async () => ({ schema: 'priorseal.execution-observation.v1', chainId: 8453, txHash, status: 'CONFIRMED', action: 'TRANSFER', executedAt: 900, observedAt: 1_000 + ++observationNumber, sender, recipient, asset: 'eip155:8453/native', amount: '10', nonce: '7', confirmations: 12, gasUsed: '21000', transfers: [], finalityState: 'CONFIRMED', blockNumber: 10, blockHash: `0x${'a'.repeat(64)}`, observationSource: 'test' });
+  const input = (authorizationId: string) => ({ authorizationId, chainId: 8453, txHash, confirmations: 12 });
+  const first = await observeExecution({ input: input(winner.authorizationId), store, observer, privateKeyPem, publicKeyPem, issuer: 'test', keyId: 'key-1', now: () => 1_000_000 });
+  const replay = await observeExecution({ input: input(winner.authorizationId), store, observer, privateKeyPem, publicKeyPem, issuer: 'test', keyId: 'key-1', now: () => 1_000_000 });
+  assert.equal(first.response.authorizationAssociation, 'FINAL');
+  const directReplay = await store.bindAuthorization(winner.authorizationId, txHash);
+  assert.equal(directReplay.ok && directReplay.replay, true);
+  assert.equal(first.response.replay, false);
+  assert.equal(replay.response.replay, true);
+  assert.deepEqual(replay.response.observation, first.response.observation);
+  assert.deepEqual(replay.response.receipt, first.response.receipt);
+  await assert.rejects(() => observeExecution({ input: input(contender.authorizationId), store, observer, privateKeyPem, publicKeyPem, issuer: 'test', keyId: 'key-1', now: () => 1_000_000 }), (error) => {
+    return hasCode(error, 'EXECUTION_ALREADY_BOUND') && 'details' in error && typeof error.details === 'object' && error.details !== null && 'winnerAuthorizationId' in error.details && error.details.winnerAuthorizationId === winner.authorizationId;
+  });
 });

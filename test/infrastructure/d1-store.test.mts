@@ -4,13 +4,27 @@ import { createD1Store, pruneExpiredIdempotencyRecords } from '../../src/infrast
 import { createMemoryStore } from '../../src/infrastructure/persistence/memory-store.mjs';
 import type { ObservationJob } from '../../src/application/observations/observation-worker.mjs';
 import { buildX402PaymentLedgerEvent } from '../../src/domain/x402-payment-ledger.mjs';
+import { authorizeIntent, authorizationTypedData, buildAuthorization } from '../../src/index.mjs';
 import { testD1 } from '../support/d1.mjs';
+import { generateKeyPairSync } from 'node:crypto';
+import { privateKeyToAccount } from 'viem/accounts';
 
 const txHash = `0x${'a'.repeat(64)}`;
+const sender = `0x${'b'.repeat(40)}`;
+const recipient = `0x${'c'.repeat(40)}`;
 const x402LedgerContext = {
   payload: { x402Version: 2 as const, accepted: { scheme: 'exact' as const, network: 'eip155:8453', amount: '10000', asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', payTo: `0x${'b'.repeat(40)}`, maxTimeoutSeconds: 300, extra: { name: 'USD Coin', version: '2' } }, payload: { opaque: 'payment' } },
   requirement: { scheme: 'exact' as const, network: 'eip155:8453', amount: '10000', asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', payTo: `0x${'b'.repeat(40)}`, maxTimeoutSeconds: 300, extra: { name: 'USD Coin', version: '2' } },
 };
+
+async function acceptTestAuthorization(store: ReturnType<typeof createD1Store>, authorizationNonce: string) {
+  const account = privateKeyToAccount(`0x${'1'.repeat(64)}`);
+  const draft = buildAuthorization({ intent: { intentId: 'execution-binding', chainId: 8453, action: 'TRANSFER', asset: 'eip155:8453/native', amount: '10', sender, recipient, validUntil: 2_000, nonce: '7' }, principal: { type: 'user', id: 'user-1', account: account.address }, authorizer: { type: 'eip712', address: account.address }, delegate: { agentId: 'agent-1', executor: sender }, issuedAt: 1_000, expiresAt: 2_000, authorizationNonce, maxUses: '1', audience: 'priorseal', policyHash: `0x${'0'.repeat(64)}` });
+  const authorization = buildAuthorization({ ...draft, signature: await account.signTypedData(authorizationTypedData(draft)) });
+  const keys = generateKeyPairSync('ed25519');
+  await authorizeIntent({ input: authorization, store, privateKeyPem: keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(), issuer: 'test', keyId: 'key-1', now: () => 1_001_000 });
+  return authorization;
+}
 
 test('D1 prunes a bounded batch of expired idempotency responses and retains live ones', async () => {
   const fixture = testD1();
@@ -93,6 +107,28 @@ test('D1 preserves receipt identity across direct and atomic observation writes'
       receipt: conflict,
     }), { code: 'RECEIPT_ID_CONFLICT' });
     assert.equal(fixture.sqlite.prepare('SELECT COUNT(*) AS total FROM execution_observations').get()?.total, 0);
+  } finally { fixture.sqlite.close(); }
+});
+
+test('D1 enforces execution-keyed authorization conflicts and returns the original result on replay', async () => {
+  const fixture = testD1();
+  try {
+    const store = createD1Store(fixture.database);
+    const winner = await acceptTestAuthorization(store, `0x${'1'.repeat(64)}`);
+    const contender = await acceptTestAuthorization(store, `0x${'2'.repeat(64)}`);
+    const observation = { intentHash: winner.intentHash, chainId: 8453, txHash, status: 'CONFIRMED', blockNumber: 10, observedAt: 1_100, finalityState: 'CONFIRMED' };
+    const receipt = { receiptId: 'psr_execution_binding', intentHash: winner.intentHash, execution: { txHash }, schema: 'v2', issuer: 'test', keyId: 'key-1', outcome: 'COMPLETED', signature: 'sig' };
+    const input = { executionKey: `evm:8453:${txHash}`, observation, receipt };
+    const first = await store.saveObservationReceipt({ authorizationId: winner.authorizationId, claimAuthorization: true, ...input });
+    assert.equal(first.ok && first.replay, false);
+    const replay = await store.saveObservationReceipt({ authorizationId: winner.authorizationId, claimAuthorization: true, ...input });
+    assert.equal(replay.ok && replay.replay, true);
+    if (!replay.ok) throw new Error('Expected the first authorization to replay');
+    assert.deepEqual(replay.observation, observation);
+    assert.deepEqual(replay.receipt, receipt);
+    const conflict = await store.saveObservationReceipt({ authorizationId: contender.authorizationId, claimAuthorization: true, executionKey: input.executionKey, observation: { ...observation, intentHash: contender.intentHash }, receipt: { ...receipt, receiptId: 'psr_execution_contender', intentHash: contender.intentHash } });
+    assert.deepEqual(conflict, { ok: false, code: 'EXECUTION_ALREADY_BOUND', winnerAuthorizationId: winner.authorizationId });
+    assert.equal(Number(fixture.sqlite.prepare('SELECT COUNT(*) AS count FROM execution_binding_conflicts').get()?.count), 1);
   } finally { fixture.sqlite.close(); }
 });
 
