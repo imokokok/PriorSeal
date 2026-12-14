@@ -1,7 +1,8 @@
-import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { PriorSealMark } from '../brand'
 import { PublicToolShell } from '../components'
+import museum800 from '../assets/images/priorseal-museum-800.jpg'
+import museum1200 from '../assets/images/priorseal-museum-1200.jpg'
+import museum1600 from '../assets/images/priorseal-museum-1600.jpg'
 import '../home.css'
 
 const evidenceStages = [
@@ -42,43 +43,28 @@ const integrationSurfaces = [
 ] as const
 
 export function HomePage() {
-  const [markAnimated, setMarkAnimated] = useState(false)
-
   return <PublicToolShell>
     <div className="home-page">
       <section className="home-hero" aria-labelledby="home-title">
         <div className="home-hero__copy">
           <p className="eyebrow">PRIORSEAL / VERIFIED ACTION</p>
-          <h1 id="home-title" data-route-heading tabIndex={-1}>Authority before action. Evidence after execution.</h1>
-          <p className="home-hero__lede">Connect what a person authorized to what an Agent did. PriorSeal links a bounded authorization with supported execution evidence and a receipt people can review independently.</p>
+          <h1 id="home-title" data-route-heading tabIndex={-1}>Authority,<br /><em>before action.</em></h1>
+          <p className="home-hero__lede">Link a person’s bounded authorization to an Agent’s observed onchain execution. PriorSeal preserves supported evidence in a signed receipt people can review outside the service.</p>
           <div className="home-hero__actions">
             <Link className="button primary" to="/developers">Build an integration <span aria-hidden="true">→</span></Link>
             <Link className="button secondary" to="/verify">Verify a receipt</Link>
           </div>
-          <p className="home-hero__boundary">Your wallet signs and your integration submits. PriorSeal records supported evidence; it does not custody assets or decide whether an action is safe.</p>
+          <p className="home-hero__boundary">Your wallet signs. Your integration submits. PriorSeal records supported evidence without custody or transaction-signing keys.</p>
         </div>
 
-        <aside className={`home-mark-stage${markAnimated ? ' is-activated' : ''}`} aria-label="Interactive PriorSeal mark">
-          <div className="home-mark-stage__header"><span>THE VERIFIED ACTION</span><span>01 — 04</span></div>
-          <div className="home-mark-stage__instrument">
-            <div className="home-mark-stage__orbit" aria-hidden="true"><i /><i /><i /></div>
-            <span className="home-mark-stage__label home-mark-stage__label--top" aria-hidden="true">AUTHORIZED</span>
-            <span className="home-mark-stage__label home-mark-stage__label--right" aria-hidden="true">OBSERVED</span>
-            <span className="home-mark-stage__label home-mark-stage__label--bottom" aria-hidden="true">REVIEWABLE</span>
-            <button
-              className="home-mark-trigger"
-              type="button"
-              aria-label="Animate the PriorSeal mark"
-              aria-pressed={markAnimated}
-              onClick={() => setMarkAnimated((active) => !active)}
-            ><PriorSealMark /></button>
-          </div>
-          <div className="home-mark-stage__caption">
-            <div><span>PRIORSEAL</span><strong>One action. A reviewable record.</strong></div>
-            <span className="home-mark-stage__hint">CLICK THE MARK ↗</span>
-          </div>
-          <p className="sr-only" aria-live="polite">{markAnimated ? 'The PriorSeal mark animation is active.' : ''}</p>
-        </aside>
+        <figure className="home-hero__visual">
+          <img src={museum1200} srcSet={`${museum800} 800w, ${museum1200} 1200w, ${museum1600} 1600w`} sizes="(max-width: 980px) 100vw, 54vw" width="1200" height="1600" fetchPriority="high" decoding="async" alt="Visitors viewing works inside a contemporary museum gallery" />
+          <figcaption>
+            <span>FIELD REFERENCE / 01</span>
+            <p>A record should remain legible beyond the system that produced it.</p>
+            <a href="https://unsplash.com/photos/people-observe-exhibits-in-a-modern-museum-interior-e11OulaSBzo" target="_blank" rel="noreferrer">MONA, Tasmania · Neon Wang ↗</a>
+          </figcaption>
+        </figure>
       </section>
 
       <section className="home-evidence-index" aria-label="Evidence layers">
