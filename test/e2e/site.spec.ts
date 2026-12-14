@@ -41,9 +41,16 @@ test('the Agent path leads to focused integration and review surfaces', async ({
 test('the homepage explains PriorSeal and links to verification and integration', async ({ page }) => {
   await openPublicPage(page, '/')
   await expect(page).toHaveURL(/\/$/)
-  await expect(page.getByRole('heading', { level: 1, name: 'Check whether an Agent’s action matched what a person authorized.' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: 'Authority before action. Evidence after execution.' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Verify a receipt' }).first()).toHaveAttribute('href', '/verify')
   await expect(page.getByRole('navigation', { name: 'PriorSeal navigation' }).getByRole('link', { name: 'Developers' })).toBeVisible()
+  const mark = page.getByRole('button', { name: 'Animate the PriorSeal mark' })
+  await expect(mark).toHaveAttribute('aria-pressed', 'false')
+  await mark.click()
+  await expect(mark).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByText('The PriorSeal mark animation is active.')).toBeAttached()
+  await expect(page.getByRole('heading', { level: 2, name: 'Evidence you can carry and inspect.' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'View mcp guide →' })).toHaveAttribute('href', '/integrations/mcp')
 })
 
 test('retired frontend aliases are removed', async ({ page }) => {
