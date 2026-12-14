@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { LoadingState, Notice, PageHeader, PublicToolShell, Status } from '../components'
+import { IntegrationNav, LoadingState, Notice, PageHeader, PublicToolShell, Status } from '../components'
 import { publishedCapabilityFeatures } from '../features/capabilities/feature-registry'
 import { getCapabilities, type Capabilities } from '../lib/api'
 import { chains, dateTime } from '../lib/format'
@@ -39,6 +39,7 @@ export function DeveloperHubPage() {
   }, [refresh])
 
   return <PublicToolShell>
+    <IntegrationNav />
     <PageHeader
       eyebrow="FOR AGENT BUILDERS"
       title="Add verifiable action evidence to your Agent flow."
