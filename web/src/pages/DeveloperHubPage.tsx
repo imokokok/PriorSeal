@@ -39,13 +39,14 @@ export function DeveloperHubPage() {
   }, [refresh])
 
   return <PublicToolShell>
-    <IntegrationNav />
     <PageHeader
       eyebrow="FOR AGENT BUILDERS"
       title="Add verifiable action evidence to your Agent flow."
       actions={<Link className="button secondary" to="/verify">Open receipt verifier</Link>}
     >Connect PriorSeal to the authorization and execution flow you already operate. Your wallet or signing service keeps the keys; your integration keeps policy and transaction submission.
     </PageHeader>
+
+    <IntegrationNav />
 
     <section className="developer-path" aria-label="PriorSeal Agent action flow">
       {actionSteps.map((step) => <article key={step.index}>

@@ -23,7 +23,9 @@
 .page-api .endpoint h2 { margin: 6px 22px 9px; font-size: clamp(27px,2.3vw,34px); letter-spacing: -.04em; }
 .page-api .endpoint > p { min-height: 0; margin: 0 22px 24px; color: var(--muted); font-size: 13px; line-height: 1.55; }
 .endpoint-example { margin-top: auto; background: #272624; }
-.page-api .endpoint-example > span { padding: 11px 22px; display: block; color: #c6a0a5; border-bottom: 1px solid #4c4646; }
+.page-api .endpoint-example__head { min-height: 42px; padding: 8px 16px 8px 22px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid #4c4646; }
+.page-api .endpoint-example__head > span { color: #c6a0a5; font: 600 10px/1.5 "JetBrains Mono", monospace; letter-spacing: .12em; }
+.page-api .endpoint-example__head .copy-button { padding: 6px 8px; color: #eee9e1; background: transparent; border: 1px solid #77716c; font: 600 9px "JetBrains Mono", monospace; }
 .page-api .endpoint-example pre { min-height: 86px; max-height: none; margin: 0; padding: 17px 22px 21px; color: #eee9e1; border: 0; background: transparent; font-size: 11px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .reference-errors { margin: 18px 0 27px; padding: 18px 21px; color: var(--muted); border-left: 4px solid var(--wine); background: #eee9e1; font: 500 11px/1.7 "JetBrains Mono", monospace; overflow-wrap: anywhere; }
 .reference-errors strong { margin-right: 18px; color: var(--ink); text-transform: uppercase; }

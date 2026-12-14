@@ -1,5 +1,5 @@
 import { cloneElement, isValidElement, useId, useState, type ReactElement, type ReactNode } from 'react'
-import { Link, NavLink } from 'react-router-dom'
+import { Link, NavLink, useLocation } from 'react-router-dom'
 import { PriorSealMark } from './brand'
 import { short } from './lib/format'
 
@@ -41,14 +41,20 @@ export function IntegrationNav({ className = '' }: { className?: string } = {}) 
 }
 
 export function PublicToolShell({ children, className = '' }: { children: ReactNode; className?: string }) {
+  const { pathname } = useLocation()
+  const overviewActive = pathname === '/'
+  const verifyActive = pathname === '/verify' || pathname.startsWith('/verify/')
+  const developersActive = pathname === '/developers' || pathname === '/sdk' || pathname === '/api' || pathname.startsWith('/integrations/') || pathname === '/oauth/authorize'
+  const pricingActive = pathname === '/pricing' || pathname.startsWith('/pricing/')
+
   return <div className="public-tool-shell">
     <header className="public-tool-header">
       <Logo />
       <nav aria-label="PriorSeal navigation">
-        <NavLink to="/" end>Overview</NavLink>
-        <NavLink to="/verify">Verify</NavLink>
-        <NavLink to="/developers">Developers</NavLink>
-        <NavLink to="/pricing">Pricing</NavLink>
+        <Link to="/" className={overviewActive ? 'is-current' : undefined} aria-current={overviewActive ? 'page' : undefined}>Overview</Link>
+        <Link to="/verify" className={verifyActive ? 'is-current' : undefined} aria-current={verifyActive ? 'page' : undefined}>Verify</Link>
+        <Link to="/developers" className={developersActive ? 'is-current' : undefined} aria-current={developersActive ? 'page' : undefined}>Developers</Link>
+        <Link to="/pricing" className={pricingActive ? 'is-current' : undefined} aria-current={pricingActive ? 'page' : undefined}>Pricing</Link>
       </nav>
     </header>
     <main id="main-content" className={'public-tool-main ' + className}>{children}</main>
