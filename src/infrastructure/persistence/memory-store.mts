@@ -1,4 +1,5 @@
 import { hashJson } from '../../domain/hashing.mjs';
+import { SOLANA_TRANSACTION_PROFILE } from '../../domain/solana.mjs';
 import { createMerkleProof, merkleAppendNodes, merkleNodeKey } from '../../domain/merkle-log.mjs';
 import { assertReceiptIdentity } from './receipt-identity.mjs';
 import { assertX402PaymentLedgerEvent, type X402PaymentLedgerEvent } from '../../domain/x402-payment-ledger.mjs';
@@ -19,6 +20,8 @@ function paymentLedgerEventOrder(type: X402PaymentLedgerEvent['type']) { return 
 
 export function createMemoryStore({ clock = () => Date.now() } = {}) {
   const intents = new Map<string, Intent>(), receipts = new Map<string, Receipt>(), observations = new Map<string, Observation[]>(), idempotency = new Map<string, IdempotencyRecord>(), jobs = new Map<string, ObservationJob>(), authorizations = new Map<string, AuthorizationRecord>();
+  const executionBindings = new Map<string, { authorizationId: string; chainId: string; txHash: string; observation?: Observation; receiptId?: string }>();
+  const executionBindingConflicts = new Map<string, { executionKey: string; winnerAuthorizationId: string; claimantAuthorizationId: string }>();
   const authorizationLog: LogEntry[] = [];
   const logByAuthorizationHash = new Map<string, LogEntry>(), merkleNodes = new Map<string, string>(), usedAuthorizationNonces = new Set<string>();
   const x402PaymentLedger = new Map<string, Map<string, X402PaymentLedgerEvent>>();
@@ -33,6 +36,12 @@ export function createMemoryStore({ clock = () => Date.now() } = {}) {
     authorizationLog.push(entry);
     logByAuthorizationHash.set(entry.authorizationHash, entry);
     for (const node of nodes) merkleNodes.set(merkleNodeKey(node.start, node.level), node.hash);
+  }
+
+  function recordMemoryExecutionConflict(executionKey: string, winnerAuthorizationId: string, claimantAuthorizationId: string) {
+    const conflictKey = `${executionKey}:${claimantAuthorizationId}`;
+    executionBindingConflicts.set(conflictKey, { executionKey, winnerAuthorizationId, claimantAuthorizationId });
+    return { ok: false as const, code: 'EXECUTION_ALREADY_BOUND', winnerAuthorizationId };
   }
 
   return {
@@ -178,18 +187,45 @@ export function createMemoryStore({ clock = () => Date.now() } = {}) {
   },
   async saveAuthorization(record: AuthorizationRecord) { if (authorizations.has(record.authorization.authorizationId)) return authorizations.get(record.authorization.authorizationId); if (usedAuthorizationNonces.has(record.authorization.authorizationNonce)) { const error: Error & { code?: string } = new Error('Authorization nonce has already been used'); error.code = 'AUTHORIZATION_NONCE_REUSED'; throw error; } authorizations.set(record.authorization.authorizationId, structuredClone(record)); usedAuthorizationNonces.add(record.authorization.authorizationNonce); return structuredClone(record); },
   async getAuthorization(id: string) { const record = authorizations.get(id); return record && structuredClone(record); },
-  async claimAuthorization(id: string, txHash: string) { const record = authorizations.get(id); if (!record) return { ok: false, code: 'AUTHORIZATION_NOT_FOUND' }; if (record.boundTxHash || record.uses !== 0 || record.status !== 'ACCEPTED') return { ok: false, code: 'AUTHORIZATION_ALREADY_USED' }; record.boundTxHash = txHash; record.uses = 1; record.status = 'BOUND'; return { ok: true, record: structuredClone(record) }; },
-  async bindAuthorization(id: string, txHash: string) { const record = authorizations.get(id); if (!record) return { ok: false, code: 'AUTHORIZATION_NOT_FOUND' }; if (record.boundTxHash && record.boundTxHash !== txHash) return { ok: false, code: 'AUTHORIZATION_ALREADY_USED' }; if (!record.boundTxHash) { record.boundTxHash = txHash; record.uses = 1; record.status = 'BOUND'; } return { ok: true, record: structuredClone(record) }; },
-  async saveObservationReceipt({ authorizationId, claimAuthorization, observation, receipt }: { authorizationId?: string; claimAuthorization: boolean; observation: Observation; receipt: Receipt | null }) {
+  async claimAuthorization(id: string, txHash: string) {
+    const record = authorizations.get(id); if (!record) return { ok: false, code: 'AUTHORIZATION_NOT_FOUND' };
+    const executionKey = memoryExecutionKey(record.authorization, txHash);
+    const existingBinding = executionBindings.get(executionKey);
+    if (existingBinding && existingBinding.authorizationId !== id) return recordMemoryExecutionConflict(executionKey, existingBinding.authorizationId, id);
+    if (record.boundTxHash || record.uses !== 0 || record.status !== 'ACCEPTED') return { ok: false, code: 'AUTHORIZATION_ALREADY_USED' };
+    record.boundTxHash = txHash; record.uses = 1; record.status = 'BOUND';
+    executionBindings.set(executionKey, { authorizationId: id, chainId: String(record.authorization.intent.chainId), txHash });
+    return { ok: true, record: structuredClone(record), replay: false };
+  },
+  async bindAuthorization(id: string, txHash: string) {
+    const record = authorizations.get(id); if (!record) return { ok: false, code: 'AUTHORIZATION_NOT_FOUND' };
+    const executionKey = memoryExecutionKey(record.authorization, txHash);
+    const existingBinding = executionBindings.get(executionKey);
+    if (existingBinding && existingBinding.authorizationId !== id) return recordMemoryExecutionConflict(executionKey, existingBinding.authorizationId, id);
+    if (record.boundTxHash && record.boundTxHash !== txHash) return { ok: false, code: 'AUTHORIZATION_ALREADY_USED' };
+    const replay = Boolean(existingBinding && existingBinding.authorizationId === id);
+    if (!record.boundTxHash) { record.boundTxHash = txHash; record.uses = 1; record.status = 'BOUND'; }
+    if (!existingBinding) executionBindings.set(executionKey, { authorizationId: id, chainId: String(record.authorization.intent.chainId), txHash });
+    return { ok: true, record: structuredClone(record), replay };
+  },
+  async saveObservationReceipt({ authorizationId, claimAuthorization, executionKey, observation, receipt }: { authorizationId?: string; claimAuthorization: boolean; executionKey?: string; observation: Observation; receipt: Receipt | null }) {
     const record = authorizationId ? authorizations.get(authorizationId) : null;
     assertReceiptIdentity(receipt ? receipts.get(receipt.receiptId) : undefined, receipt);
     if (claimAuthorization && !record) return { ok: false, code: 'AUTHORIZATION_NOT_FOUND' };
     if (claimAuthorization && record?.boundTxHash && record.boundTxHash !== observation.txHash) return { ok: false, code: 'AUTHORIZATION_ALREADY_USED' };
+    const bindingKey = claimAuthorization && record ? executionKey ?? memoryExecutionKey(record.authorization, observation.txHash) : undefined;
+    const existingBinding = bindingKey ? executionBindings.get(bindingKey) : undefined;
+    if (bindingKey && existingBinding && existingBinding.authorizationId !== authorizationId) return recordMemoryExecutionConflict(bindingKey, existingBinding.authorizationId, authorizationId!);
+    if (bindingKey && existingBinding && existingBinding.authorizationId === authorizationId) {
+      const originalReceipt = existingBinding.receiptId ? receipts.get(existingBinding.receiptId) : null;
+      return { ok: true, replay: true, observation: existingBinding.observation ? structuredClone(existingBinding.observation) : undefined, receipt: originalReceipt ? structuredClone(originalReceipt) : null };
+    }
     const compound = `${observation.chainId}:${observation.txHash}`; const versions = observations.get(compound) ?? [];
     if (claimAuthorization && record && !record.boundTxHash) { record.boundTxHash = observation.txHash; record.uses = 1; record.status = 'BOUND'; }
     versions.push(structuredClone(observation)); observations.set(compound, versions);
     if (receipt && !receipts.has(receipt.receiptId)) receipts.set(receipt.receiptId, structuredClone(receipt));
-    return { ok: true, record: record ? structuredClone(record) : null };
+    if (bindingKey && record) executionBindings.set(bindingKey, { authorizationId: record.authorization.authorizationId, chainId: String(observation.chainId), txHash: observation.txHash, observation: structuredClone(observation), ...(receipt ? { receiptId: receipt.receiptId } : {}) });
+    return { ok: true, replay: false, record: record ? structuredClone(record) : null };
   },
   async saveReceipt(value: Receipt) { const existing = receipts.get(value.receiptId); assertReceiptIdentity(existing, value); if (!existing) receipts.set(value.receiptId, value); return receipts.get(value.receiptId); }, async getReceipt(id: string) { return receipts.get(id); },
   async getIdempotency<Response>(scope: string, key: string) { return idempotency.get(`${scope}:${key}`) as (IdempotencyRecord & { response: Response }) | undefined; },
@@ -229,3 +265,8 @@ function assertSameX402CreditPurchase(existing: X402CreditPurchase, input: X402C
 }
 function commercialConflict(message: string) { return Object.assign(new Error(message), { code: 'IDEMPOTENCY_CONFLICT' }); }
 function commercialNotFound(message: string) { return Object.assign(new Error(message), { code: 'AGENT_ACCOUNT_NOT_FOUND' }); }
+function memoryExecutionKey(authorization: Authorization, txHash: string) {
+  return authorization.intent.executionProfile === SOLANA_TRANSACTION_PROFILE
+    ? `solana:${txHash}`
+    : `evm:${String(authorization.intent.chainId)}:${txHash.toLowerCase()}`;
+}

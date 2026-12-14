@@ -91,17 +91,38 @@ async function observeExecution({ input: inputValue, store, observer, signal, pr
     ...verification ? { verification } : {}
   };
   if (store.saveObservationReceipt) {
-    const committed = await store.saveObservationReceipt({ authorizationId: authorizationRecord?.authorization.authorizationId, claimAuthorization, observation, receipt });
-    if (!committed.ok) throw new PriorSealError(committed.code ?? "AUTHORIZATION_ALREADY_USED", "Authorization has already been bound to another transaction");
+    const executionKey = authorizationRecord ? executionBindingKey(authorizationRecord.authorization, observation.txHash) : void 0;
+    const committed = await store.saveObservationReceipt({ authorizationId: authorizationRecord?.authorization.authorizationId, claimAuthorization, executionKey, observation, receipt });
+    if (!committed.ok) throw new PriorSealError(committed.code ?? "AUTHORIZATION_ALREADY_USED", committed.code === "EXECUTION_ALREADY_BOUND" ? "Execution is already bound to another authorization" : "Authorization has already been bound to another transaction", committed.winnerAuthorizationId ? { winnerAuthorizationId: committed.winnerAuthorizationId } : void 0);
+    if (committed.replay) {
+      observation = committed.observation ?? observation;
+      receipt = committed.receipt == null ? null : committed.receipt;
+      verification = receipt && publicKeyPem ? authorizationRecord ? await verifyAuthorizedReceipt(receipt, publicKeyPem, { audience: authorizationAudience, verifyContractSignature }) : verifyReceipt(receipt, publicKeyPem, { keyId }) : null;
+      if (verification && !verification.valid) throw new PriorSealError(verification.code, "The stored receipt failed replay verification");
+      response.observation = observation;
+      response.receipt = receipt;
+      if (authorizationRecord) {
+        response.authorizationAssociation = classifyAuthorizationAssociation(authorizationRecord.authorization, observation);
+        response.executionCorrelation = classifyExecutionCorrelation(authorizationRecord.authorization, observation);
+      }
+      response.replay = true;
+      if (verification) response.verification = verification;
+      else delete response.verification;
+    } else {
+      response.replay = false;
+    }
   } else {
     if (claimAuthorization && authorizationRecord) {
       const binding = await store.bindAuthorization(authorizationRecord.authorization.authorizationId, observation.txHash);
-      if (!binding.ok) throw new PriorSealError(binding.code ?? "AUTHORIZATION_ALREADY_USED", "Authorization has already been bound to another transaction");
+      if (!binding.ok) throw new PriorSealError(binding.code ?? "AUTHORIZATION_ALREADY_USED", binding.code === "EXECUTION_ALREADY_BOUND" ? "Execution is already bound to another authorization" : "Authorization has already been bound to another transaction", "winnerAuthorizationId" in binding && binding.winnerAuthorizationId ? { winnerAuthorizationId: binding.winnerAuthorizationId } : void 0);
     }
     await store.saveObservation(observation);
     if (receipt) await store.saveReceipt(receipt);
   }
   return reserveIdempotentResponse({ scope: "observe-execution", key: idempotencyKey, request: input, requestHash: idempotency.requestHash, response, store, now });
+}
+function executionBindingKey(authorization, transactionId) {
+  return authorization.intent.executionProfile === SOLANA_TRANSACTION_PROFILE ? `solana:${transactionId}` : `evm:${String(authorization.intent.chainId)}:${transactionId.toLowerCase()}`;
 }
 function canClaimAuthorization(authorization, observation) {
   return classifyAuthorizationAssociation(authorization, observation) === "FINAL";
@@ -147,5 +168,6 @@ export {
   canClaimAuthorization,
   classifyAuthorizationAssociation,
   classifyExecutionCorrelation,
+  executionBindingKey,
   observeExecution
 };

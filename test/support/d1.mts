@@ -15,6 +15,7 @@ export function testD1() {
   sqlite.exec(readFileSync(new URL('../../d1/migrations/0011_runtime_schema_capability.sql', import.meta.url), 'utf8'));
   sqlite.exec(readFileSync(new URL('../../d1/migrations/0012_evidence_archive_r2_index.sql', import.meta.url), 'utf8'));
   sqlite.exec(readFileSync(new URL('../../d1/migrations/0013_mcp_wallet_oauth.sql', import.meta.url), 'utf8'));
+  sqlite.exec(readFileSync(new URL('../../d1/migrations/0014_execution_bindings.sql', import.meta.url), 'utf8'));
   const calls: { sql: string; values: SQLInputValue[] }[] = [];
   const batches: number[] = [];
   type Statement = D1PreparedStatement & { execute(): { results: unknown[]; meta: { changes: number } } };
