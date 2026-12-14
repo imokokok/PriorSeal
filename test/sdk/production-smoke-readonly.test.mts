@@ -15,7 +15,7 @@ const routeAssets = [
   'VerifyPage-current.js',
 ];
 
-async function createSmokeHarness({ stalePath, staleResponses = 0 }: { stalePath?: string; staleResponses?: number } = {}) {
+async function createSmokeHarness({ stalePath, staleResponses = 0, staleAssetPath, staleAssetResponses = 0 }: { stalePath?: string; staleResponses?: number; staleAssetPath?: string; staleAssetResponses?: number } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'priorseal-production-smoke-'));
   const assetsDirectory = join(root, 'assets');
   await mkdir(assetsDirectory);
@@ -25,6 +25,7 @@ async function createSmokeHarness({ stalePath, staleResponses = 0 }: { stalePath
   for (const [path, body] of assets) await writeFile(join(assetsDirectory, path.slice('/assets/'.length)), body);
 
   const pageReads = new Map<string, number>();
+  const assetReads = new Map<string, number>();
   const pauses: number[] = [];
   const expectedVersion = 'a'.repeat(40);
   const pagePaths = new Set(['/', '/developers', '/integrations/mcp', '/verify', '/api', '/sdk', '/capabilities', '/keys', '/privacy', '/terms', '/support']);
@@ -55,7 +56,12 @@ async function createSmokeHarness({ stalePath, staleResponses = 0 }: { stalePath
     }
     if (url.pathname === '/v1/archive') return Response.json({}, { status: 404 });
     const asset = assets.get(url.pathname);
-    if (asset !== undefined) return new Response(asset, { headers: { 'content-type': 'text/javascript; charset=utf-8' } });
+    if (asset !== undefined) {
+      const count = (assetReads.get(url.pathname) ?? 0) + 1;
+      assetReads.set(url.pathname, count);
+      const isStale = url.pathname === staleAssetPath && count <= staleAssetResponses;
+      return new Response(isStale ? currentHtml : asset, { headers: { 'content-type': isStale ? 'text/html; charset=utf-8' : 'text/javascript; charset=utf-8' } });
+    }
     throw new Error(`Unexpected smoke request: ${url.pathname}`);
   };
 
@@ -68,6 +74,7 @@ async function createSmokeHarness({ stalePath, staleResponses = 0 }: { stalePath
     },
     fetcher,
     pageReads,
+    assetReads,
     pauses,
     cleanup: () => rm(root, { recursive: true, force: true }),
   };
@@ -153,6 +160,31 @@ test('read-only smoke still fails when a static page never references the releas
   try {
     await assert.rejects(runReadOnlySmoke({ ...harness, log: () => {}, pause: async (durationMs) => { harness.pauses.push(durationMs); } }), /Static page \/developers does not reference the current build/);
     assert.equal(harness.pageReads.get('/developers'), 8);
+    assert.deepEqual(harness.pauses, Array(7).fill(2_000));
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('read-only smoke retries a stale route asset while Cloudflare propagates the release', async () => {
+  const staleAssetPath = '/assets/DeveloperHubPage-current.js';
+  const harness = await createSmokeHarness({ staleAssetPath, staleAssetResponses: 1 });
+  try {
+    const result = await runReadOnlySmoke({ ...harness, log: () => {}, pause: async (durationMs) => { harness.pauses.push(durationMs); } });
+    assert.equal(result.ok, true);
+    assert.equal(harness.assetReads.get(staleAssetPath), 2);
+    assert.deepEqual(harness.pauses, [2_000]);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('read-only smoke still fails when a route asset never matches the release build', async () => {
+  const staleAssetPath = '/assets/DeveloperHubPage-current.js';
+  const harness = await createSmokeHarness({ staleAssetPath, staleAssetResponses: 10 });
+  try {
+    await assert.rejects(runReadOnlySmoke({ ...harness, log: () => {}, pause: async (durationMs) => { harness.pauses.push(durationMs); } }), /Deployed route asset DeveloperHubPage-current\.js does not match the current release build/);
+    assert.equal(harness.assetReads.get(staleAssetPath), 8);
     assert.deepEqual(harness.pauses, Array(7).fill(2_000));
   } finally {
     await harness.cleanup();
