@@ -41,20 +41,20 @@ function LocalJsonFilePicker({ id, label, hint, onFile }: LocalJsonFilePickerPro
   const [fileName, setFileName] = useState("");
 
   return (
-    <div className="verify-file-picker">
+    <div className="panel verify-file-picker">
       <div className="verify-file-picker__heading">
-        <span className="verify-file-picker__label" id={`${id}-label`}>
+        <span className="field-label" id={`${id}-label`}>
           {label}
         </span>
-        <p className="verify-file-picker__hint" id={`${id}-hint`}>
+        <p className="panel-copy" id={`${id}-hint`}>
           {hint}
         </p>
       </div>
-      <div className="verify-file-picker__selection">
-        <label className="button secondary verify-file-picker__choose" htmlFor={id}>
+      <div className="header-actions verify-file-picker__selection">
+        <label className="button secondary" htmlFor={id}>
           Choose JSON file
         </label>
-        <span className="verify-file-picker__name" aria-live="polite">
+        <span className="mono muted verify-file-picker__name" aria-live="polite">
           {fileName || "No file chosen"}
         </span>
       </div>
