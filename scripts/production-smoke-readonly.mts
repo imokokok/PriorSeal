@@ -31,8 +31,8 @@ function string(value: unknown, label: string): string {
 }
 
 const exactCallProfile = 'priorseal.execution-profile.exact-call.v1';
-const versionPropagationAttempts = 8;
-const versionPropagationIntervalMs = 2_000;
+const deploymentPropagationAttempts = 8;
+const deploymentPropagationIntervalMs = 2_000;
 
 /** Selects the built public app entry: the first module script with a src attribute. */
 export function selectConsoleEntry(html: string): string | undefined {
@@ -95,11 +95,11 @@ export async function runReadOnlySmoke({ env = process.env, fetcher = fetch, log
   const ready = record((await get('/health/ready')).body, 'Readiness response');
   let versionResponse = await get('/v1/version');
   // A 100% Cloudflare deployment can briefly serve the previous version while it propagates.
-  for (let attempt = 1; attempt < versionPropagationAttempts; attempt += 1) {
+  for (let attempt = 1; attempt < deploymentPropagationAttempts; attempt += 1) {
     const observedVersion = optionalRecord(versionResponse.body);
     if (observedVersion?.service === 'priorseal' && observedVersion.version === expectedVersion) break;
-    log(`Waiting for Cloudflare deployment propagation before production version verification (${attempt}/${versionPropagationAttempts - 1})`);
-    await pause(versionPropagationIntervalMs);
+    log(`Waiting for Cloudflare deployment propagation before production version verification (${attempt}/${deploymentPropagationAttempts - 1})`);
+    await pause(deploymentPropagationIntervalMs);
     versionResponse = await get('/v1/version');
   }
   const version = record(versionResponse.body, 'Version response');
@@ -131,9 +131,9 @@ export async function runReadOnlySmoke({ env = process.env, fetcher = fetch, log
       && /PriorSeal/i.test(page.body)
       && page.body.includes(entry);
     let page = await get(path, { text: true });
-    for (let attempt = 1; attempt < versionPropagationAttempts && !referencesCurrentBuild(page); attempt += 1) {
-      log(`Waiting for Cloudflare deployment propagation before static page verification (${path}; ${attempt}/${versionPropagationAttempts - 1})`);
-      await pause(versionPropagationIntervalMs);
+    for (let attempt = 1; attempt < deploymentPropagationAttempts && !referencesCurrentBuild(page); attempt += 1) {
+      log(`Waiting for Cloudflare deployment propagation before static page verification (${path}; ${attempt}/${deploymentPropagationAttempts - 1})`);
+      await pause(deploymentPropagationIntervalMs);
       page = await get(path, { text: true });
     }
     assert(referencesCurrentBuild(page), `Static page ${path} does not reference the current build`);
@@ -143,8 +143,19 @@ export async function runReadOnlySmoke({ env = process.env, fetcher = fetch, log
   const routeAssets = (await readdir(join(dirname(htmlPath), 'assets'))).filter((name) => /^(?:McpPage|VerifyPage|ApiReferencePage|SdkPage|DeveloperHubPage)-[^/]+\.js$/.test(name));
   assert(['McpPage-', 'VerifyPage-', 'ApiReferencePage-', 'SdkPage-', 'DeveloperHubPage-'].every((prefix) => routeAssets.some((name) => name.startsWith(prefix))), 'The local release build is missing a required Agent integration route chunk');
   for (const name of routeAssets) {
-    const asset = await get(`/assets/${name}`, { text: true });
-    assert(typeof asset.body === 'string' && /(?:javascript|ecmascript)/i.test(asset.response.headers.get('content-type') ?? '') && asset.body === await readFile(join(dirname(htmlPath), 'assets', name), 'utf8'), `Deployed route asset ${name} does not match the current release build`);
+    const assetPath = `/assets/${name}`;
+    const expectedAsset = await readFile(join(dirname(htmlPath), 'assets', name), 'utf8');
+    const matchesCurrentBuild = (asset: { body: unknown; response: Response }) => asset.response.status === 200
+      && typeof asset.body === 'string'
+      && /(?:javascript|ecmascript)/i.test(asset.response.headers.get('content-type') ?? '')
+      && asset.body === expectedAsset;
+    let asset = await get(assetPath, { statuses: [200, 404], text: true });
+    for (let attempt = 1; attempt < deploymentPropagationAttempts && !matchesCurrentBuild(asset); attempt += 1) {
+      log(`Waiting for Cloudflare deployment propagation before route asset verification (${assetPath}; ${attempt}/${deploymentPropagationAttempts - 1})`);
+      await pause(deploymentPropagationIntervalMs);
+      asset = await get(assetPath, { statuses: [200, 404], text: true });
+    }
+    assert(matchesCurrentBuild(asset), `Deployed route asset ${name} does not match the current release build`);
   }
 
   const archiveRoute = await get('/v1/archive?limit=1', { statuses: [404] });
