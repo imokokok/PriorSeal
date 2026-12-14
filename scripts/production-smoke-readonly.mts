@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { hashJson } from '../src/domain/hashing.mjs';
 
 type GetOptions = { token?: string; statuses?: number[]; text?: boolean };
-type SmokeOptions = { env?: NodeJS.ProcessEnv; fetcher?: typeof fetch; log?: (message: string) => void };
+type SmokeOptions = { env?: NodeJS.ProcessEnv; fetcher?: typeof fetch; log?: (message: string) => void; pause?: (durationMs: number) => Promise<void> };
 
 type JsonObject = Record<string, unknown>;
 
@@ -31,6 +31,8 @@ function string(value: unknown, label: string): string {
 }
 
 const exactCallProfile = 'priorseal.execution-profile.exact-call.v1';
+const versionPropagationAttempts = 8;
+const versionPropagationIntervalMs = 2_000;
 
 /** Selects the built public app entry: the first module script with a src attribute. */
 export function selectConsoleEntry(html: string): string | undefined {
@@ -43,7 +45,7 @@ export function selectConsoleEntry(html: string): string | undefined {
 }
 
 /** Only GET requests are issued. Credentials and returned evidence are never logged. */
-export async function runReadOnlySmoke({ env = process.env, fetcher = fetch, log = console.log }: SmokeOptions = {}) {
+export async function runReadOnlySmoke({ env = process.env, fetcher = fetch, log = console.log, pause = (durationMs) => new Promise((resolve) => setTimeout(resolve, durationMs)) }: SmokeOptions = {}) {
   const baseUrl = new URL(env.PRIORSEAL_BASE_URL ?? 'https://priorseal.xyz');
   assert(!baseUrl.username && !baseUrl.password, 'The base URL must not contain credentials');
   assert(baseUrl.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(baseUrl.hostname), 'Use HTTPS outside local development');
@@ -91,7 +93,15 @@ export async function runReadOnlySmoke({ env = process.env, fetcher = fetch, log
 
   const live = record((await get('/health/live')).body, 'Liveness response');
   const ready = record((await get('/health/ready')).body, 'Readiness response');
-  const versionResponse = await get('/v1/version');
+  let versionResponse = await get('/v1/version');
+  // A 100% Cloudflare deployment can briefly serve the previous version while it propagates.
+  for (let attempt = 1; attempt < versionPropagationAttempts; attempt += 1) {
+    const observedVersion = optionalRecord(versionResponse.body);
+    if (observedVersion?.service === 'priorseal' && observedVersion.version === expectedVersion) break;
+    log(`Waiting for Cloudflare deployment propagation before production version verification (${attempt}/${versionPropagationAttempts - 1})`);
+    await pause(versionPropagationIntervalMs);
+    versionResponse = await get('/v1/version');
+  }
   const version = record(versionResponse.body, 'Version response');
   const registry = record((await get('/.well-known/priorseal-keys.json')).body, 'Key registry');
   const capabilities = record((await get('/v1/capabilities')).body, 'Capabilities response');
