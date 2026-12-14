@@ -126,8 +126,17 @@ export async function runReadOnlySmoke({ env = process.env, fetcher = fetch, log
   if (!entry || !/^\/assets\/[A-Za-z0-9._-]+\.js$/.test(entry)) throw new Error('Build the public site before checking its deployed asset identity');
   const pagePaths = ['/', '/developers', '/integrations/mcp', '/verify', '/api', '/sdk', '/capabilities', '/keys', '/privacy', '/terms', '/support'];
   for (const path of pagePaths) {
-    const page = await get(path, { text: true });
-    assert(typeof page.body === 'string' && /text\/html/i.test(page.response.headers.get('content-type') ?? '') && /PriorSeal/i.test(page.body) && page.body.includes(entry), `Static page ${path} does not reference the current build`);
+    const referencesCurrentBuild = (page: { body: unknown; response: Response }) => typeof page.body === 'string'
+      && /text\/html/i.test(page.response.headers.get('content-type') ?? '')
+      && /PriorSeal/i.test(page.body)
+      && page.body.includes(entry);
+    let page = await get(path, { text: true });
+    for (let attempt = 1; attempt < versionPropagationAttempts && !referencesCurrentBuild(page); attempt += 1) {
+      log(`Waiting for Cloudflare deployment propagation before static page verification (${path}; ${attempt}/${versionPropagationAttempts - 1})`);
+      await pause(versionPropagationIntervalMs);
+      page = await get(path, { text: true });
+    }
+    assert(referencesCurrentBuild(page), `Static page ${path} does not reference the current build`);
   }
   const javascript = await get(entry, { text: true });
   assert(typeof javascript.body === 'string' && /(?:javascript|ecmascript)/i.test(javascript.response.headers.get('content-type') ?? '') && !/^\s*<!doctype/i.test(javascript.body), 'The current JavaScript asset is not being served correctly');

@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { CopyButton } from '../components'
+import { CopyButton, IntegrationNav } from '../components'
 import { PriorSealMark } from '../brand'
 import './mcp-page.css'
 
@@ -30,6 +30,7 @@ export function McpPage() {
     </header>
 
     <main id="main-content">
+      <IntegrationNav className="integration-nav--mcp" />
       <section className="mcp-guide__hero">
         <div>
           <p className="mcp-guide__kicker">PRIORSEAL / VERIFIED ACTION / REMOTE MCP</p>
