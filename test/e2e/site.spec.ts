@@ -57,18 +57,43 @@ test('the Agent path leads to focused integration and review surfaces', async ({
   await expect(page.locator('#issuer-trust summary')).toHaveText('Published issuer keys')
 })
 
-test('the homepage explains PriorSeal and links to verification and integration', async ({ page }) => {
+test('the homepage shows the evidence journey, receipt specimen and supported action profiles', async ({ page }) => {
   await openPublicPage(page, '/')
   await expect(page).toHaveURL(/\/$/)
   await expect(page.getByRole('heading', { level: 1, name: 'Authority, before action.' })).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Verify a receipt' }).first()).toHaveAttribute('href', '/verify')
+  await expect(page.getByRole('link', { name: 'See how it works' })).toHaveAttribute('href', '#evidence-flow')
+  await expect(page.getByRole('link', { name: 'Build with PriorSeal' })).toHaveAttribute('href', '/developers')
   await expect(page.getByRole('navigation', { name: 'PriorSeal navigation' }).getByRole('link', { name: 'Developers' })).toBeVisible()
   const museumPhoto = page.locator('.home-hero__visual img')
   await expect(museumPhoto).toHaveAttribute('alt', 'Visitors viewing works inside a contemporary museum gallery')
   await expect(page.locator('.home-hero__visual figcaption')).toContainText('FIELD REFERENCE / 01')
   await expect(page.getByRole('link', { name: 'MONA, Tasmania · Neon Wang ↗' })).toHaveAttribute('href', /^https:\/\/unsplash\.com\/photos\//)
-  await expect(page.getByRole('heading', { level: 2, name: 'Evidence you can carry and inspect.' })).toBeVisible()
-  await expect(page.getByRole('link', { name: 'View mcp guide →' })).toHaveAttribute('href', '/integrations/mcp')
+  await expect(page.getByText('AUTHORIZE', { exact: false }).first()).toBeVisible()
+
+  const journey = page.locator('#home-journey-detail')
+  await expect(journey.getByRole('heading', { name: 'One action. One human signature.' })).toBeVisible()
+  await page.getByRole('button', { name: /WITNESS/ }).click()
+  await expect(journey.getByRole('heading', { name: 'Show when evidence was observed.' })).toBeVisible()
+  await page.getByRole('button', { name: /MATCH/ }).click()
+  await expect(journey.getByRole('heading', { name: 'Relate the signed intent to execution.' })).toBeVisible()
+
+  const receipt = page.getByRole('article', { name: 'Synthetic receipt result example' })
+  await expect(receipt).toContainText('SYNTHETIC')
+  await expect(receipt).toContainText('COMPLETED')
+  await expect(page.getByText(/no onchain transaction/)).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Open the receipt verifier' })).toHaveAttribute('href', '/verify')
+
+  const profile = page.locator('.home-profile-detail')
+  await expect(profile).toContainText('Agent')
+  await page.getByRole('button', { name: /Exact EVM call/ }).click()
+  await expect(profile).toContainText('Calldata hash')
+  await expect(profile).toContainText('contract safety')
+  await page.getByRole('button', { name: /Solana transaction/ }).click()
+  await expect(profile).toContainText('Complete compiled transaction message')
+
+  await expect(page.getByRole('link', { name: 'Open the MCP guide' })).toHaveAttribute('href', '/integrations/mcp')
+  await expect(page.getByRole('heading', { level: 2, name: 'Keep authority and keys in the right hands.' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Verify a receipt' })).toHaveAttribute('href', '/verify')
 })
 
 test('retired frontend aliases are removed', async ({ page }) => {
@@ -88,6 +113,13 @@ test('the shared navigation stays available on the mobile MCP guide', async ({ p
   await expect(navigation.getByRole('link', { name: 'Integrate' })).toBeVisible()
   await expect(navigation.getByRole('link', { name: 'Verify' })).toBeVisible()
   await expectIntegrationNavigation(page, 'MCP')
+
+  await openPublicPage(page, '/')
+  await expect(page.getByRole('heading', { level: 1, name: 'Authority, before action.' })).toBeVisible()
+  await expect(page.locator('.home-hero__visual img')).toBeVisible()
+  const width = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, page: document.documentElement.scrollWidth }))
+  expect(width.page).toBeLessThanOrEqual(width.viewport)
+  await expect(page.getByRole('link', { name: 'Verify a receipt' })).toBeVisible()
 })
 
 test('support and terms expose the public service boundary', async ({ page }) => {
