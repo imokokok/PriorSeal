@@ -30,6 +30,52 @@ import type { KeyEntry, KeyRegistry, Receipt, VerificationBundle } from "../type
 import "../verification-result.css";
 import "../verify.css";
 
+type LocalJsonFilePickerProps = {
+  id: string;
+  label: string;
+  hint: string;
+  onFile: (file: File) => void;
+};
+
+function LocalJsonFilePicker({ id, label, hint, onFile }: LocalJsonFilePickerProps) {
+  const [fileName, setFileName] = useState("");
+
+  return (
+    <div className="verify-file-picker">
+      <div className="verify-file-picker__heading">
+        <span className="verify-file-picker__label" id={`${id}-label`}>
+          {label}
+        </span>
+        <p className="verify-file-picker__hint" id={`${id}-hint`}>
+          {hint}
+        </p>
+      </div>
+      <div className="verify-file-picker__selection">
+        <label className="button secondary verify-file-picker__choose" htmlFor={id}>
+          Choose JSON file
+        </label>
+        <span className="verify-file-picker__name" aria-live="polite">
+          {fileName || "No file chosen"}
+        </span>
+      </div>
+      <input
+        className="sr-only verify-file-picker__input"
+        id={id}
+        type="file"
+        accept="application/json,.json"
+        aria-labelledby={`${id}-label`}
+        aria-describedby={`${id}-hint`}
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          if (!file) return;
+          setFileName(file.name);
+          onFile(file);
+        }}
+      />
+    </div>
+  );
+}
+
 export function VerifyPage() {
   const location = useLocation();
   const received = (location.state as { receipt?: Receipt } | null)?.receipt;
@@ -362,19 +408,17 @@ export function VerifyPage() {
                 rows={12}
               />
             </Field>
-            <Field label="Evidence JSON file">
-              <input
-                type="file"
-                accept="application/json,.json"
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  void readFile(file, (text) => {
-                    setRaw(text);
-                    setOriginalFile(file ?? null);
-                  });
-                }}
-              />
-            </Field>
+            <LocalJsonFilePicker
+              id="evidence-json-file"
+              label="Evidence JSON file"
+              hint="Choose a local receipt or verification bundle. Its contents stay in this browser."
+              onFile={(file) =>
+                void readFile(file, (text) => {
+                  setRaw(text);
+                  setOriginalFile(file);
+                })
+              }
+            />
             <div className="header-actions">
               <button className="button primary" disabled={busy || !raw.trim()}>
                 {busy ? "Verifying locally…" : "Verify locally →"}
@@ -442,22 +486,21 @@ export function VerifyPage() {
                 rows={5}
               />
             </Field>
-            <Field label="Trust profile file">
-              <input
-                type="file"
-                accept="application/json,.json"
-                onChange={(event) =>
-                  void readFile(event.target.files?.[0], (text) => {
-                    setProfileRaw(text);
-                    try {
-                      loadProfile(JSON.parse(text));
-                    } catch (caught) {
-                      setMessage((caught as Error).message);
-                    }
-                  })
-                }
-              />
-            </Field>
+            <LocalJsonFilePicker
+              id="trust-profile-file"
+              label="Trust profile file"
+              hint="Choose a local profile JSON file. Confirm its issuer, audience and keys through an independent source before trusting it."
+              onFile={(file) =>
+                void readFile(file, (text) => {
+                  setProfileRaw(text);
+                  try {
+                    loadProfile(JSON.parse(text));
+                  } catch (caught) {
+                    setMessage((caught as Error).message);
+                  }
+                })
+              }
+            />
             <button
               className="button secondary"
               onClick={() => {
