@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { CopyButton, IntegrationNav, PublicToolShell, Notice, PageHeader } from '../components'
+import { CopyButton, PublicToolShell, Notice, PageHeader } from '../components'
 import '../api-reference.css'
 
 export function ApiReferencePage() {
@@ -15,7 +15,6 @@ export function ApiReferencePage() {
  ];
  return <PublicToolShell className="page-api">
   <PageHeader eyebrow="BUILD / API SURFACE" title="Use the API at a clear boundary." actions={<><Link className="button secondary" to="/developers">Developer guide</Link><a className="button secondary" href="/openapi/v1.json" target="_blank" rel="noreferrer">OpenAPI index ↗</a></>}>The API records a bounded authorization for an Agent action and the execution that follows. Your integration owns the wallet interaction, any policy checks, and transaction submission.</PageHeader>
-  <IntegrationNav />
   <div className="reference-path" aria-label="PriorSeal Agent action API workflow"><div><span>01 / PROPOSAL</span><strong>Prepare the Agent action</strong></div><div><span>02 / AUTHORITY</span><strong>Prepare and accept</strong></div><div><span>03 / EXECUTION</span><strong>Observe your submission</strong></div><div><span>04 / REVIEW</span><strong>Retrieve and verify</strong></div></div>
   <Notice tone="warning" title="Verification endpoint is convenient, not authoritative">Validate signed receipt JSON locally whenever independent assurance matters. The verifier does not submit a transaction or replace the reviewer’s own trust decision.</Notice>
   <div className="reference-heading"><div><span>ENDPOINT DIRECTORY / V1</span><h2>Follow the evidence path.</h2></div><p>Each card shows the request shape or identifier needed at that step. Use the SDK for a typed integration.</p></div>

@@ -1,4 +1,4 @@
-import { CopyButton, IntegrationNav, PublicToolShell } from '../components'
+import { CopyButton, PublicToolShell } from '../components'
 import './mcp-page.css'
 
 const endpoint = 'https://priorseal.xyz/mcp'
@@ -34,8 +34,6 @@ export function McpPage() {
           <dl><div><dt>Protocol</dt><dd>2026-07-28</dd></div><div><dt>Fallback handshake</dt><dd>2025-11-25</dd></div><div><dt>Tools</dt><dd>11</dd></div></dl>
         </aside>
       </section>
-
-      <IntegrationNav />
 
       <section className="mcp-guide__connect" id="connect">
         <header><p className="mcp-guide__kicker">01 / CONNECT</p><h2>A remote server,<br />not a wallet.</h2><p>In a client that supports remote Streamable HTTP, create a PriorSeal server with the configuration below. Hosts that support OAuth can connect an EVM or Solana wallet with a one-time login signature; it never authorizes an onchain action. Keep access tokens in the host’s protected credential store.</p></header>
