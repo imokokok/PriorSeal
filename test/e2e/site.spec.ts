@@ -62,6 +62,24 @@ test('the Agent path leads to focused integration and review surfaces', async ({
   await expect(page.locator('#issuer-trust summary')).toHaveText('Published issuer keys')
 })
 
+test('the Developers dropdown opens on hover and closes after the pointer leaves', async ({ page }) => {
+  await openPublicPage(page, '/developers')
+  const navigation = page.getByRole('navigation', { name: 'PriorSeal navigation' })
+  const developerLink = navigation.getByRole('link', { name: 'Developers' })
+  await developerLink.hover()
+
+  const toggle = navigation.getByRole('button', { name: 'Close developer pages' })
+  const dropdown = page.getByRole('group', { name: 'Developer pages' })
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(dropdown.getByRole('link', { name: 'MCP', exact: false })).toBeVisible()
+
+  await dropdown.getByRole('link', { name: 'MCP', exact: false }).hover()
+  await expect(dropdown).toBeVisible()
+  await page.getByRole('heading', { level: 1, name: 'Add verifiable action evidence to your Agent flow.' }).hover()
+  await expect(dropdown).toBeHidden()
+  await expect(navigation.getByRole('button', { name: 'Open developer pages' })).toHaveAttribute('aria-expanded', 'false')
+})
+
 test('public routes use one shared header and keep the active global section clear', async ({ page }) => {
   const routes = [
     { path: '/', active: 'Overview' },
