@@ -34,6 +34,7 @@ export function PublicToolShell({ children, className = '' }: { children: ReactN
   const developersMenuId = useId()
   const developersMenuRef = useRef<HTMLDivElement>(null)
   const developersToggleRef = useRef<HTMLButtonElement>(null)
+  const developersPointerInsideRef = useRef(false)
   const overviewActive = pathname === '/'
   const verifyActive = pathname === '/verify' || pathname.startsWith('/verify/')
   const developersActive = pathname === '/developers' || pathname === '/sdk' || pathname === '/api' || pathname.startsWith('/integrations/') || pathname === '/oauth/authorize'
@@ -70,7 +71,20 @@ export function PublicToolShell({ children, className = '' }: { children: ReactN
       <nav aria-label="PriorSeal navigation">
         <Link to="/" className={overviewActive ? 'is-current' : undefined} aria-current={overviewActive ? 'page' : undefined}>Overview</Link>
         <Link to="/verify" className={verifyActive ? 'is-current' : undefined} aria-current={verifyActive ? 'page' : undefined}>Verify</Link>
-        <div className="developer-menu" ref={developersMenuRef}>
+        <div
+          className="developer-menu"
+          ref={developersMenuRef}
+          onPointerEnter={(event) => {
+            if (event.pointerType !== 'mouse') return
+            developersPointerInsideRef.current = true
+            setDevelopersMenuOpen(true)
+          }}
+          onPointerLeave={(event) => {
+            if (event.pointerType !== 'mouse') return
+            developersPointerInsideRef.current = false
+            setDevelopersMenuOpen(false)
+          }}
+        >
           <Link to="/developers" className={developersActive ? 'is-current' : undefined} aria-current={developersActive ? 'page' : undefined}>Developers</Link>
           <button
             ref={developersToggleRef}
@@ -79,7 +93,13 @@ export function PublicToolShell({ children, className = '' }: { children: ReactN
             aria-label={developersMenuOpen ? 'Close developer pages' : 'Open developer pages'}
             aria-expanded={developersMenuOpen}
             aria-controls={developersMenuId}
-            onClick={() => setDevelopersMenuOpen((open) => !open)}
+            onClick={() => {
+              if (developersPointerInsideRef.current) {
+                setDevelopersMenuOpen(true)
+                return
+              }
+              setDevelopersMenuOpen((open) => !open)
+            }}
           ><svg aria-hidden="true" viewBox="0 0 12 8"><path d="m1 1.5 5 5 5-5" /></svg></button>
           <div id={developersMenuId} className="developer-menu__links" role="group" aria-label="Developer pages" hidden={!developersMenuOpen}>
             <Link to="/developers" aria-current={pathname === '/developers' ? 'page' : undefined} onClick={() => setDevelopersMenuOpen(false)}><span>Overview</span><small>Workflow &amp; capabilities</small></Link>
