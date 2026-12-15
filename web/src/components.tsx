@@ -102,7 +102,6 @@ export function PublicToolShell({ children, className = '' }: { children: ReactN
             }}
           ><svg aria-hidden="true" viewBox="0 0 12 8"><path d="m1 1.5 5 5 5-5" /></svg></button>
           <div id={developersMenuId} className="developer-menu__links" role="group" aria-label="Developer pages" hidden={!developersMenuOpen}>
-            <Link to="/developers" aria-current={pathname === '/developers' ? 'page' : undefined} onClick={() => setDevelopersMenuOpen(false)}><span>Overview</span><small>Workflow &amp; capabilities</small></Link>
             <Link to="/sdk" aria-current={pathname === '/sdk' ? 'page' : undefined} onClick={() => setDevelopersMenuOpen(false)}><span>TypeScript SDK</span><small>Typed client for browser &amp; Node</small></Link>
             <Link to="/api" aria-current={pathname === '/api' ? 'page' : undefined} onClick={() => setDevelopersMenuOpen(false)}><span>REST API</span><small>Endpoints, requests &amp; responses</small></Link>
             <Link to="/integrations/mcp" aria-current={pathname === '/integrations/mcp' ? 'page' : undefined} onClick={() => setDevelopersMenuOpen(false)}><span>MCP</span><small>Agent tools &amp; evidence</small></Link>

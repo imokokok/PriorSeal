@@ -18,26 +18,31 @@ async function openPublicPage(page: Page, path: string) {
   }
 }
 
-async function openDeveloperDropdown(page: Page, activeLabel: string) {
+async function openDeveloperDropdown(page: Page, activeLabel?: string) {
   const primaryNavigation = page.getByRole('navigation', { name: 'PriorSeal navigation' })
   const toggle = primaryNavigation.getByRole('button', { name: 'Open developer pages' })
   await toggle.click()
   await expect(primaryNavigation.getByRole('button', { name: 'Close developer pages' })).toHaveAttribute('aria-expanded', 'true')
   const dropdown = page.getByRole('group', { name: 'Developer pages' })
-  for (const label of ['Overview', 'TypeScript SDK', 'REST API', 'MCP']) {
+  for (const label of ['TypeScript SDK', 'REST API', 'MCP']) {
     await expect(dropdown.getByRole('link', { name: label, exact: false })).toBeVisible()
   }
-  await expect(dropdown.getByRole('link', { name: activeLabel, exact: false })).toHaveAttribute('aria-current', 'page')
+  await expect(dropdown.getByRole('link', { name: 'Overview', exact: false })).toHaveCount(0)
+  if (activeLabel) {
+    await expect(dropdown.getByRole('link', { name: activeLabel, exact: false })).toHaveAttribute('aria-current', 'page')
+  }
   return dropdown
 }
 
 test('the Agent path leads to focused integration and review surfaces', async ({ page }) => {
   await openPublicPage(page, '/developers')
-  let dropdown = await openDeveloperDropdown(page, 'Overview')
+  const primaryNavigation = page.getByRole('navigation', { name: 'PriorSeal navigation' })
+  await expect(primaryNavigation.getByRole('link', { name: 'Developers' })).toHaveAttribute('aria-current', 'page')
   await expect(page.getByRole('heading', { level: 1, name: 'Add verifiable action evidence to your Agent flow.' })).toBeVisible()
   await expect(page.getByRole('heading', { level: 2, name: 'Confirm what is supported now.' })).toBeVisible()
   await expect(page.getByText(/Your wallet or signing service keeps the keys/)).toBeVisible()
 
+  let dropdown = await openDeveloperDropdown(page)
   await dropdown.getByRole('link', { name: 'MCP', exact: false }).click()
   await expect(page).toHaveURL(/\/integrations\/mcp$/)
   dropdown = await openDeveloperDropdown(page, 'MCP')
@@ -53,9 +58,10 @@ test('the Agent path leads to focused integration and review surfaces', async ({
   dropdown = await openDeveloperDropdown(page, 'TypeScript SDK')
   await expect(page.getByRole('heading', { level: 1, name: 'Add evidence to the path you own.' })).toBeVisible()
 
-  await dropdown.getByRole('link', { name: 'Overview', exact: false }).click()
+  await primaryNavigation.getByRole('link', { name: 'Developers' }).click()
   await expect(page).toHaveURL(/\/developers$/)
-  await expect(page.getByRole('navigation', { name: 'PriorSeal navigation' }).getByRole('button', { name: 'Open developer pages' })).toHaveAttribute('aria-expanded', 'false')
+  await expect(primaryNavigation.getByRole('button', { name: 'Open developer pages' })).toHaveAttribute('aria-expanded', 'false')
+  await expect(primaryNavigation.getByRole('link', { name: 'Developers' })).toHaveAttribute('aria-current', 'page')
 
   await page.goto('/verify')
   await expect(page.getByRole('heading', { level: 1, name: 'Verify a PriorSeal receipt.' })).toBeVisible()
