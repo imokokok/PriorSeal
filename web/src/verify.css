@@ -4,6 +4,11 @@
 .page-verify .verify-sequence > div:last-child { padding-right: 0; border-right: 0; }
 .page-verify .verify-sequence span { color: var(--wine); font: 600 9px "JetBrains Mono", monospace; letter-spacing: .08em; }
 .page-verify .verify-sequence strong { font: 400 19px/1.12 "Iowan Old Style", Baskerville, Georgia, serif; }
+.verify-file-picker { margin-top: 15px; }
+.verify-file-picker__selection { margin-top: 14px; }
+.verify-file-picker__name { overflow-wrap: anywhere; }
+.verify-file-picker label { cursor: pointer; }
+.verify-file-picker:focus-within { outline: 2px solid var(--wine); outline-offset: 3px; }
 .verifier-issuer-registry { scroll-margin-top: 24px; }
 .verifier-issuer-registry > summary { color: var(--wine); }
 .verifier-issuer-registry > .panel-copy { max-width: 720px; color: var(--muted); font-size: 12px; line-height: 1.6; }
@@ -21,5 +26,6 @@
   .page-verify .verify-sequence > div, .page-verify .verify-sequence > div:first-child, .page-verify .verify-sequence > div:last-child { padding: 11px 0; border-right: 0; border-bottom: 1px solid var(--rule-soft); }
   .page-verify .verify-sequence > div:last-child { border-bottom: 0; }
   .page-verify .verify-sequence strong { font-size: 17px; }
+  .verify-file-picker { padding: 15px; }
   .verify-layout > .verify-trust .verifier-registry-summary { grid-template-columns: 1fr; }
 }
