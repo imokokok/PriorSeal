@@ -4,6 +4,8 @@ PriorSeal Verified Action is distributed as an Agent Plugin package containing a
 
 The MCP service is hosted by PriorSeal at `https://priorseal.xyz/mcp` using Streamable HTTP. Installing the package does not deploy a server.
 
+The same remote endpoint is listed in the public MCP Registry under two active names: `io.github.imokokok/priorseal` (current 0.2.1) and `xyz.priorseal/priorseal` (current 1.0.1). Both are published entries for the same service, with independent version lines. Use the entry your client already trusts, and check the Registry for the latest published version before pinning one.
+
 ## Codex and ChatGPT desktop
 
 With the Codex CLI installed, add PriorSeal's repository marketplace:
