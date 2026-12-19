@@ -26,7 +26,7 @@ export function McpPage() {
           <p className="mcp-guide__kicker">PRIORSEAL / VERIFIED ACTION / REMOTE MCP</p>
           <h1 data-route-heading tabIndex={-1}>Controlled actions,<br /><em>ready for agents.</em></h1>
           <p>Connect an MCP client to prepare principal-reviewed authorizations, record configured ordering evidence, match already-submitted actions, and discover portable evidence resources. The server never evaluates risk, holds wallet keys, signs for a principal or broadcasts a transaction.</p>
-          <div className="mcp-guide__actions"><a href="#connect">Connect the endpoint <span>↓</span></a><a href="https://github.com/imokokok/PriorSeal/blob/main/docs/integrations/priorseal-verified-action.md" target="_blank" rel="noreferrer">Install the Agent plugin <span>↗</span></a><a href="https://registry.modelcontextprotocol.io/v0/servers/io.github.imokokok%2Fpriorseal/versions/0.1.1" target="_blank" rel="noreferrer">View in MCP Registry <span>↗</span></a></div>
+          <div className="mcp-guide__actions"><a href="#connect">Connect the endpoint <span>↓</span></a><a href="https://github.com/imokokok/PriorSeal/blob/main/docs/integrations/priorseal-verified-action.md" target="_blank" rel="noreferrer">Install the Agent plugin <span>↗</span></a><a href="https://registry.modelcontextprotocol.io/v0/servers/io.github.imokokok%2Fpriorseal/versions/0.2.1" target="_blank" rel="noreferrer">View in MCP Registry <span>↗</span></a></div>
         </div>
         <aside className="mcp-guide__endpoint" aria-label="PriorSeal MCP endpoint">
           <div><span>REMOTE ENDPOINT</span><b>STREAMABLE HTTP</b></div>
